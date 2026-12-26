@@ -384,20 +384,30 @@ public final class BydHal {
     public static Snapshot readSnapshot(Context c) {
         boolean hw = detect(c);
         boolean demo = isDemoMode(c);
+        Snapshot s;
         if (demo) {
             ensureDemoLoaded(c);
-            Snapshot s = buildDemoSnapshot(hw);
             if (c != null) {
                 String trim = BydHanDmiProfile.getSavedTrim(c);
                 synchronized (LOCK) { DEMO.trim = trim; }
-                s = buildDemoSnapshot(hw);
-                saveSummary(c, s);
             }
-            lastSnapshot = s;
-            return s;
+            s = buildDemoSnapshot(hw);
+        } else {
+            s = readHardwareSnapshot(c, hw);
         }
-        Snapshot s = readHardwareSnapshot(c, hw);
-        if (c != null) saveSummary(c, s);
+        if (c != null) {
+            saveSummary(c, s);
+            try {
+                BydTripLedger ledger = BydTripLedger.getInstance(c);
+                if (s.demoMode) {
+                    ledger.seedDemoHistoryIfEmpty(s.trim, s.timestampMs);
+                }
+                ledger.onSnapshot(s);
+            } catch (Throwable ignored) { }
+            try {
+                BydSentryTelemetry.getInstance(c).onSnapshot(c, s, s.timestampMs);
+            } catch (Throwable ignored) { }
+        }
         lastSnapshot = s;
         return s;
     }

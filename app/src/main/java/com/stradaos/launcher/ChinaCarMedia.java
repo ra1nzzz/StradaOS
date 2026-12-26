@@ -21,10 +21,14 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * China in-car media, app alias launcher, SodaMusic (汽水音乐车机版) BYD AutoVoice controller,
@@ -66,7 +70,46 @@ public final class ChinaCarMedia {
     public static final String EXTRA_CTRL_PARAM = "EXTRA_COMMON_CONTROL_PARAM";
     public static final long SODA_WARMUP_MS = 1800L;
 
+    // Kuwo Car Music (package kwmusiccar; broadcast action prefix kwmusicauto).
+    public static final String KUWO_PKG = "cn.kuwo.kwmusiccar";
+    public static final String ACTION_KUWO_SEARCH_MUSIC = "cn.kuwo.kwmusicauto.action.SEARCH_MUSIC";
+    public static final String ACTION_KUWO_PLAY_MUSIC = "cn.kuwo.kwmusicauto.action.PLAY_MUSIC";
+    public static final String ACTION_KUWO_PLAY_SONGLIST = "cn.kuwo.kwmusicauto.action.SEARCH_AND_PLAY_MUSIC_BY_SONGLISTID";
+    public static final String ACTION_KUWO_PLAY_ALBUM = "cn.kuwo.kwmusicauto.action.PLAY_ALBUM";
+    public static final String ACTION_KUWO_RANDOM_PLAY = "cn.kuwo.kwmusicauto.action.RANDOM_PLAY_MUSIC";
+    public static final String ACTION_KUWO_STARTAPP = "cn.kuwo.kwmusicauto.action.STARTAPP";
+    public static final String ACTION_KUWO_JUMP = "cn.kuwo.kwmusicauto.action.JUMP";
+    public static final String ACTION_KUWO_PLAY_INDEX = "cn.kuwo.kwmusicauto.action.PLAY_MUSIC_INDEX";
+    public static final String ACTION_KUWO_PLAY_BY_TYPE = "cn.kuwo.kwmusicauto.action.PLAY_MUSIC_BY_TYPE";
+    public static final String ACTION_KUWO_PAGE_OPERATION = "cn.kuwo.kwmusicauto.action.PAGE_OPERATION";
+    public static final String ACTION_KUWO_MEDIA_BUTTON = "cn.kuwo.kwmusicauto.action.MEDIA_BUTTON";
+
+    private static final Pattern LRC_TIME_PATTERN = Pattern.compile("^\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]");
+    private static final Pattern LRC_OFFSET_PATTERN = Pattern.compile("^\\[offset\\s*:\\s*([+-]?\\d+)\\s*\\]$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LRC_META_PATTERN = Pattern.compile("^\\[[a-zA-Z]+:.*\\]$");
+
     private static final String PREF_LAST_VOL = "cn_media_last_vol";
+
+    public static final class LrcLine implements Comparable<LrcLine> {
+        public final long timeMs;
+        public final String text;
+
+        public LrcLine(long timeMs, String text) {
+            this.timeMs = timeMs;
+            this.text = text == null ? "" : text;
+        }
+
+        @Override
+        public int compareTo(LrcLine other) {
+            if (other == null) return 1;
+            return timeMs < other.timeMs ? -1 : (timeMs > other.timeMs ? 1 : 0);
+        }
+
+        @Override
+        public String toString() {
+            return "[" + timeMs + "]" + text;
+        }
+    }
 
     public static final class LaunchResult {
         public final boolean ok;
@@ -388,6 +431,173 @@ public final class ChinaCarMedia {
         return sendSodaBroadcast(ctx, ACTION_BYD_CTRL,
                 EXTRA_CTRL_METHOD, collect ? "collect" : "uncollect",
                 EXTRA_CTRL_PARAM, param);
+    }
+
+    // ── Synchronized .lrc lyrics parser & lookup ──
+
+    /**
+     * Parses standard .lrc lyrics supporting [mm:ss.xx], [mm:ss.xxx], [mm:ss], [mm:ss:xx],
+     * multi-timestamp lines ([00:10.00][00:30.00]text), and [offset:+/-ms].
+     * Positive [offset:+N] shifts lyrics earlier by N ms (timestamp - offset, clamped >= 0).
+     * Metadata tags ([ti:...], [ar:...], [al:...], etc.) are ignored; result is sorted ascending.
+     */
+    public static List<LrcLine> parseLrc(String rawLrc) {
+        List<LrcLine> result = new ArrayList<LrcLine>();
+        if (rawLrc == null || rawLrc.length() == 0) return result;
+        String src = rawLrc;
+        if (src.charAt(0) == '\uFEFF') src = src.substring(1);
+
+        long offsetMs = 0L;
+        List<Long> rawTimes = new ArrayList<Long>();
+        List<String> rawTexts = new ArrayList<String>();
+
+        String[] lines = src.split("\\r\\n|\\r|\\n");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.length() == 0) continue;
+
+            Matcher offsetMatcher = LRC_OFFSET_PATTERN.matcher(line);
+            if (offsetMatcher.matches()) {
+                try { offsetMs = Long.parseLong(offsetMatcher.group(1)); }
+                catch (NumberFormatException ignored) { }
+                continue;
+            }
+
+            List<Long> stamps = new ArrayList<Long>();
+            String rest = line;
+            while (rest.length() > 0 && rest.charAt(0) == '[') {
+                Matcher tm = LRC_TIME_PATTERN.matcher(rest);
+                if (!tm.find()) break;
+                long min = Long.parseLong(tm.group(1));
+                long sec = Long.parseLong(tm.group(2));
+                String fracStr = tm.group(3);
+                long ms = 0L;
+                if (fracStr != null) {
+                    long frac = Long.parseLong(fracStr);
+                    if (fracStr.length() == 1) ms = frac * 100L;
+                    else if (fracStr.length() == 2) ms = frac * 10L;
+                    else ms = frac;
+                }
+                stamps.add(Long.valueOf(min * 60000L + sec * 1000L + ms));
+                rest = rest.substring(tm.end());
+            }
+
+            if (stamps.isEmpty()) {
+                if (LRC_META_PATTERN.matcher(line).matches()) continue;
+                continue;
+            }
+            String text = rest.trim();
+            if (text.length() == 0) continue;
+            for (int j = 0; j < stamps.size(); j++) {
+                rawTimes.add(stamps.get(j));
+                rawTexts.add(text);
+            }
+        }
+
+        for (int i = 0; i < rawTimes.size(); i++) {
+            long adjusted = rawTimes.get(i).longValue() - offsetMs;
+            if (adjusted < 0L) adjusted = 0L;
+            result.add(new LrcLine(adjusted, rawTexts.get(i)));
+        }
+        Collections.sort(result);
+        return result;
+    }
+
+    /**
+     * Binary-searches an ascending list of LrcLine entries for the active line at {@code positionMs}.
+     * Returns "" when the list is empty or {@code positionMs} precedes the first timestamp.
+     */
+    public static String findActiveLyricLine(List<LrcLine> lines, long positionMs) {
+        if (lines == null || lines.isEmpty() || positionMs < lines.get(0).timeMs) return "";
+        int lo = 0;
+        int hi = lines.size() - 1;
+        int ans = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (lines.get(mid).timeMs <= positionMs) {
+                ans = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return lines.get(ans).text;
+    }
+
+    // ── Kuwo Car Music (cn.kuwo.kwmusiccar / cn.kuwo.kwmusicauto) broadcasts ──
+
+    /**
+     * Builds a broadcast Intent targeting Kuwo Car Music ({@code cn.kuwo.kwmusiccar}).
+     * Uses SEARCH_MUSIC when keyword or artist is provided, otherwise PLAY_MUSIC to resume.
+     */
+    public static Intent buildKuwoPlayIntent(String keyword, String artist) {
+        String kw = safeTrim(keyword);
+        String ar = safeTrim(artist);
+        boolean hasQuery = kw.length() > 0 || ar.length() > 0;
+        Intent intent = new Intent(hasQuery ? ACTION_KUWO_SEARCH_MUSIC : ACTION_KUWO_PLAY_MUSIC);
+        intent.setPackage(KUWO_PKG);
+        if (hasQuery) {
+            if (kw.length() > 0) intent.putExtra("name", kw);
+            if (ar.length() > 0) intent.putExtra("singer", ar);
+            String combined = (ar + " " + kw).trim();
+            intent.putExtra("EXTRA_KEYWORDS_SEARCH", combined);
+            intent.putExtra("kuwo_key", combined);
+            intent.putExtra("kuwo_auto_play", true);
+        }
+        return intent;
+    }
+
+    /**
+     * Sends a verified Kuwo Car Music control broadcast ({@code play}/{@code pause}/{@code toggle}/
+     * {@code next}/{@code prev}/{@code exit}) to {@code cn.kuwo.kwmusiccar}.
+     */
+    public static boolean sendKuwoControlBroadcast(Context ctx, String cmd) {
+        if (ctx == null) return false;
+        String c = normalizeAppName(cmd);
+        try {
+            if ("exit".equals(c) || "close".equals(c) || "退出".equals(c)) {
+                Intent i = new Intent(ACTION_KUWO_PAGE_OPERATION);
+                i.setPackage(KUWO_PKG);
+                i.putExtra("EXTRA_PAGE_TYPE", "EXIT");
+                i.putExtra("EXTRA_OPERATION", "CLOSE");
+                ctx.sendBroadcast(i);
+                return true;
+            }
+            int keyCode;
+            String extraCmd;
+            if ("play".equals(c) || "播放".equals(c)) {
+                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
+                extraCmd = "PLAY";
+            } else if ("pause".equals(c) || "暂停".equals(c)) {
+                keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
+                extraCmd = "PAUSE";
+            } else if ("toggle".equals(c) || "playpause".equals(c) || "播放暂停".equals(c)) {
+                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                extraCmd = "PLAY_PAUSE";
+            } else if ("next".equals(c) || "下一首".equals(c)) {
+                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                extraCmd = "NEXT";
+            } else if ("prev".equals(c) || "previous".equals(c) || "上一首".equals(c)) {
+                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                extraCmd = "PRE";
+            } else {
+                return false;
+            }
+            long now = SystemClock.uptimeMillis();
+            Intent down = new Intent(ACTION_KUWO_MEDIA_BUTTON);
+            down.setPackage(KUWO_PKG);
+            down.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+            down.putExtra("EXTRA_CMD", extraCmd);
+            ctx.sendBroadcast(down);
+            Intent up = new Intent(ACTION_KUWO_MEDIA_BUTTON);
+            up.setPackage(KUWO_PKG);
+            up.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            up.putExtra("EXTRA_CMD", extraCmd);
+            ctx.sendBroadcast(up);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     // ── System media keys & volume control ──

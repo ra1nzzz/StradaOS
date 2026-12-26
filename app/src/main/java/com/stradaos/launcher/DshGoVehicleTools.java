@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Registry of all 16 BYD Han DM-i & China ecosystem tools, OpenAI/MCP JSON schemas,
+ * Registry of all 20 BYD Han DM-i & China ecosystem tools, OpenAI/MCP JSON schemas,
  * pluggable DshGoVehicleAdapter interface (with built-in DemoAdapter fallback), and
  * SafetyGate-enforced execution entrypoint.
  */
@@ -33,6 +33,10 @@ public final class DshGoVehicleTools {
         JSONObject maintenanceManager(JSONObject args);
         JSONObject weatherAndAir(JSONObject args);
         JSONObject runSceneMacro(String scene);
+        JSONObject queryTripEnergyLedger(JSONObject args);
+        JSONObject manageSentryGuardian(JSONObject args);
+        JSONObject pushTelemetryReport(JSONObject args);
+        JSONObject controlSplitInterconnect(JSONObject args);
     }
 
     public static final String[] TOOL_NAMES = {
@@ -51,7 +55,11 @@ public final class DshGoVehicleTools {
         "dmi_energy_advisor",
         "dmi_maintenance_manager",
         "china_weather_air",
-        "dshgo_scene_macro"
+        "dshgo_scene_macro",
+        "byd_trip_energy_ledger",
+        "byd_sentry_guardian",
+        "byd_telemetry_push",
+        "byd_split_interconnect"
     };
 
     private static final DemoAdapter DEFAULT_DEMO = new DemoAdapter();
@@ -170,6 +178,14 @@ public final class DshGoVehicleTools {
             return adapter.weatherAndAir(args);
         } else if ("dshgo_scene_macro".equals(name)) {
             return adapter.runSceneMacro(args.optString("scene", ""));
+        } else if ("byd_trip_energy_ledger".equals(name)) {
+            return adapter.queryTripEnergyLedger(args);
+        } else if ("byd_sentry_guardian".equals(name)) {
+            return adapter.manageSentryGuardian(args);
+        } else if ("byd_telemetry_push".equals(name)) {
+            return adapter.pushTelemetryReport(stripRawUrls(args));
+        } else if ("byd_split_interconnect".equals(name)) {
+            return adapter.controlSplitInterconnect(args);
         }
         JSONObject unknown = new JSONObject();
         put(unknown, "ok", false);
@@ -177,7 +193,16 @@ public final class DshGoVehicleTools {
         return unknown;
     }
 
-    /** OpenAI function-calling schema array for all 16 tools. */
+    private static JSONObject stripRawUrls(JSONObject args) {
+        JSONObject clean = new JSONObject();
+        if (args == null) return clean;
+        if (args.has("action")) put(clean, "action", args.optString("action", "preview"));
+        if (args.has("target")) put(clean, "target", args.optString("target", "configured"));
+        if (args.has("note")) put(clean, "note", args.optString("note", ""));
+        return clean;
+    }
+
+    /** OpenAI function-calling schema array for all 20 tools. */
     public static JSONArray toolSchemas() {
         JSONArray arr = new JSONArray();
         JSONArray defs = buildToolDefs();
@@ -196,7 +221,7 @@ public final class DshGoVehicleTools {
         return arr;
     }
 
-    /** MCP tools/list schema array for all 16 tools. */
+    /** MCP tools/list schema array for all 20 tools. */
     public static JSONArray mcpToolSchemas() {
         return buildToolDefs();
     }
@@ -307,6 +332,31 @@ public final class DshGoVehicleTools {
                 schema(new String[]{"scene"},
                         "scene", propEnum("string", "场景标识", new String[]{"cool_down", "warm_up", "purify_air", "highway_save", "camp_rest"}))));
 
+        arr.put(def("byd_trip_energy_ledger",
+                "查询 2022 汉 DM-i 行程账本、充电记录、驻车掉电（vampire drain）、7日能耗趋势及基于真实电耗的预估纯电续航。",
+                schema(new String[0],
+                        "scope", propEnum("string", "查询范围", new String[]{"summary", "trips", "charges", "drains", "daily", "range"}))));
+
+        arr.put(def("byd_sentry_guardian",
+                "管理本地驻车守卫/哨兵与 12V 电瓶保护（NORMAL / <12.2V告警 / <11.8V自动断电撤防）。",
+                schema(new String[0],
+                        "action", propEnum("string", "守卫操作", new String[]{"status", "events", "arm", "disarm"}))));
+
+        arr.put(def("byd_telemetry_push",
+                "预览或向本机已配置的安全 Webhook 通道推送车况遥测（禁止传入原始 URL，仅允许使用已配置的目标通道）。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "遥测动作", new String[]{"preview", "push"}),
+                        "target", propEnum("string", "推送目标通道", new String[]{"configured", "wecom", "dingtalk", "feishu", "home_assistant", "abrp"}),
+                        "note", prop("string", "可选备注说明"))));
+
+        arr.put(def("byd_split_interconnect",
+                "检测已安装的手机互联/投屏应用（DiPlay/DiAuto/HiCar/CarLife/Carlink 等）、发起互联或编排分屏（车速>30km/h时禁止分屏重排）。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "互联或分屏动作", new String[]{"detect", "interconnect", "split_screen"}),
+                        "protocol", propEnum("string", "互联协议", new String[]{"diplay", "diauto", "carplay", "androidauto", "hicar", "carlife", "carlink"}),
+                        "primary_pkg", prop("string", "分屏主应用包名（默认导航）"),
+                        "secondary_pkg", prop("string", "分屏副应用包名（默认音乐）"))));
+
         return arr;
     }
 
@@ -409,6 +459,9 @@ public final class DshGoVehicleTools {
         private boolean muted = false;
         private String lastScene = "";
         private final List<String> dtcs = new ArrayList<String>();
+        private boolean sentryArmed = false;
+        private boolean sentryAutoCutoff = false;
+        private final List<JSONObject> sentryEvents = new ArrayList<JSONObject>();
 
         public synchronized void reset() {
             trim = "121";
@@ -455,6 +508,9 @@ public final class DshGoVehicleTools {
             muted = false;
             lastScene = "";
             dtcs.clear();
+            sentryArmed = false;
+            sentryAutoCutoff = false;
+            sentryEvents.clear();
         }
 
         public synchronized void setTrim(String newTrim) {
@@ -468,6 +524,10 @@ public final class DshGoVehicleTools {
 
         public synchronized void setSocPct(int soc) {
             this.socPct = Math.max(0, Math.min(100, soc));
+        }
+
+        public synchronized void setVoltage12v(float volts) {
+            this.voltage12v = Math.max(0.0f, volts);
         }
 
         public synchronized void addDemoDtc(String code) {
@@ -947,6 +1007,277 @@ public final class DshGoVehicleTools {
             JSONObject o = new JSONObject();
             put(o, "scene", sc);
             put(o, "message", msg);
+            return o;
+        }
+
+        private String evaluateDemoBatteryHealth() {
+            if ((voltage12v > 1.0f && voltage12v < 11.8f) || (socPct > 0 && socPct < 15)) {
+                return "CRITICAL_CUTOFF";
+            }
+            if ((voltage12v > 1.0f && voltage12v < 12.2f) || (socPct > 0 && socPct < 20)) {
+                return "LOW_WARN";
+            }
+            return "NORMAL";
+        }
+
+        private void appendSentryEvent(String type, String detail) {
+            JSONObject ev = new JSONObject();
+            put(ev, "ts", System.currentTimeMillis());
+            put(ev, "type", type);
+            put(ev, "detail", detail);
+            sentryEvents.add(ev);
+            while (sentryEvents.size() > 50) sentryEvents.remove(0);
+        }
+
+        @Override
+        public synchronized JSONObject queryTripEnergyLedger(JSONObject args) {
+            String scope = args != null ? args.optString("scope", "summary").trim().toLowerCase(Locale.US) : "summary";
+            double batteryKwh = "242".equals(trim) ? 37.5 : 18.3;
+            double rollingKwh = "242".equals(trim) ? 15.8 : 15.2;
+            double recent50Kwh = "242".equals(trim) ? 15.4 : 14.9;
+            int bmsEv = evRangeKm();
+            double usableKwh = batteryKwh * Math.max(0, socPct - 5) / 100.0;
+            int projEv = (int) Math.round((usableKwh / rollingKwh) * 100.0);
+            double ratio = bmsEv > 0 ? Math.round((projEv / (double) bmsEv) * 100.0) / 100.0 : 1.0;
+
+            JSONArray trips = new JSONArray();
+            JSONObject t1 = new JSONObject();
+            put(t1, "distance_km", 28.4);
+            put(t1, "ev_km", 24.0);
+            put(t1, "hev_km", 4.4);
+            put(t1, "kwh_used", 4.2);
+            put(t1, "kwh_per_100km", 14.8);
+            put(t1, "avg_speed_kmh", 42.5);
+            trips.put(t1);
+            JSONObject t2 = new JSONObject();
+            put(t2, "distance_km", 16.2);
+            put(t2, "ev_km", 16.2);
+            put(t2, "hev_km", 0.0);
+            put(t2, "kwh_used", 2.5);
+            put(t2, "kwh_per_100km", 15.4);
+            put(t2, "avg_speed_kmh", 31.8);
+            trips.put(t2);
+
+            JSONArray charges = new JSONArray();
+            JSONObject c1 = new JSONObject();
+            put(c1, "start_soc", 32);
+            put(c1, "end_soc", 95);
+            put(c1, "kwh_added", Math.round(batteryKwh * 0.63 * 10.0) / 10.0);
+            put(c1, "peak_kw", "242".equals(trim) ? 68.0 : 18.0);
+            put(c1, "fast_charge", "242".equals(trim));
+            charges.put(c1);
+
+            JSONArray drains = new JSONArray();
+            JSONObject d1 = new JSONObject();
+            put(d1, "hours_parked", 14.5);
+            put(d1, "start_soc", 79);
+            put(d1, "end_soc", 78);
+            put(d1, "soc_drop_per_day", 1.66);
+            put(d1, "start_12v", 12.8);
+            put(d1, "end_12v", 12.6);
+            drains.put(d1);
+
+            JSONArray daily = new JSONArray();
+            double[] kms = {24.0, 38.5, 19.2, 44.6, 12.0, 31.4, 28.4};
+            for (int i = 0; i < kms.length; i++) {
+                JSONObject day = new JSONObject();
+                put(day, "day_offset", -(kms.length - 1 - i));
+                put(day, "total_km", kms[i]);
+                put(day, "kwh_used", Math.round(kms[i] * rollingKwh) / 100.0);
+                daily.put(day);
+            }
+
+            JSONObject o = new JSONObject();
+            put(o, "trim", trim);
+            put(o, "scope", scope);
+            put(o, "bms_ev_range_km", bmsEv);
+            put(o, "projected_ev_range_km", projEv);
+            put(o, "range_realism_ratio", ratio);
+            put(o, "rolling_kwh_per_100km", rollingKwh);
+            put(o, "recent_50km_kwh_per_100km", recent50Kwh);
+            put(o, "lfp_calibration_due", true);
+            put(o, "trips", trips);
+            put(o, "charges", charges);
+            put(o, "parked_drains", drains);
+            put(o, "daily_7d", daily);
+            put(o, "message", String.format(Locale.US,
+                    "汉 DM-i %sKM 行程账本：表显纯电 %d km，按近期 %.1f kWh/100km 预估实际 %d km（达成率 %.0f%%）；驻车掉电约 1.7%%/天，建议本月慢充至 100%% 校准。",
+                    trim, bmsEv, rollingKwh, projEv, ratio * 100.0));
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject manageSentryGuardian(JSONObject args) {
+            String action = args != null ? args.optString("action", "status").trim().toLowerCase(Locale.US) : "status";
+            String health = evaluateDemoBatteryHealth();
+            String msg;
+            boolean ok = true;
+
+            if ("CRITICAL_CUTOFF".equals(health) && sentryArmed) {
+                sentryArmed = false;
+                sentryAutoCutoff = true;
+                appendSentryEvent("LOW_12V_CUTOFF", String.format(Locale.US, "检测到低压风险（12V %.1fV / SOC %d%%），已自动断电撤防。", voltage12v, socPct));
+            }
+
+            if ("arm".equals(action)) {
+                if ("CRITICAL_CUTOFF".equals(health)) {
+                    ok = false;
+                    sentryArmed = false;
+                    sentryAutoCutoff = true;
+                    appendSentryEvent("LOW_12V_CUTOFF", "拒绝布防：当前 12V 或动力电池电量低于安全阈值。");
+                    msg = String.format(Locale.US, "拒绝开启哨兵：12V 电压 %.1fV / SOC %d%% 处于 CRITICAL_CUTOFF 保护状态。", voltage12v, socPct);
+                } else {
+                    sentryArmed = true;
+                    sentryAutoCutoff = false;
+                    appendSentryEvent("SENTRY_ARMED", "驾驶员已开启驻车守卫。");
+                    msg = "已开启驻车哨兵守卫（12V 保护阈值：告警 <12.2V / 自动撤防 <11.8V）。";
+                }
+            } else if ("disarm".equals(action)) {
+                sentryArmed = false;
+                appendSentryEvent("SENTRY_DISARMED", "驾驶员已关闭驻车守卫。");
+                msg = "已关闭驻车哨兵守卫。";
+            } else if ("events".equals(action)) {
+                msg = sentryEvents.isEmpty() ? "暂无驻车守卫异常事件。" : ("共记录 " + sentryEvents.size() + " 条驻车守卫事件。");
+            } else {
+                msg = String.format(Locale.US, "哨兵%s，12V 守卫状态：%s（%.1fV / SOC %d%%），事件 %d 条。",
+                        sentryArmed ? "已布防" : "未布防", health, voltage12v, socPct, sentryEvents.size());
+            }
+
+            JSONArray evArr = new JSONArray();
+            for (JSONObject ev : sentryEvents) evArr.put(ev);
+
+            JSONObject o = new JSONObject();
+            put(o, "ok", ok);
+            put(o, "armed", sentryArmed);
+            put(o, "auto_cutoff_triggered", sentryAutoCutoff);
+            put(o, "battery_health", health);
+            put(o, "voltage_12v", voltage12v);
+            put(o, "soc_pct", socPct);
+            put(o, "event_count", sentryEvents.size());
+            put(o, "events", evArr);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject pushTelemetryReport(JSONObject args) {
+            String action = args != null ? args.optString("action", "preview").trim().toLowerCase(Locale.US) : "preview";
+            String target = args != null ? args.optString("target", "configured").trim().toLowerCase(Locale.US) : "configured";
+            String note = args != null ? DshGoProviders.scrubSecrets(args.optString("note", "")) : "";
+            String health = evaluateDemoBatteryHealth();
+            boolean ok = true;
+            if ("push".equals(action) && "CRITICAL_CUTOFF".equals(health)) {
+                ok = false;
+            }
+
+            String summary = String.format(Locale.US,
+                    "2022 汉 DM-i %sKM | SOC %d%% | 12V %.1fV (%s) | 空调 %s %d°C | PM2.5 %d",
+                    trim, socPct, voltage12v, health, acOn ? "开" : "关", driverTempC, cabinPm25);
+            if (note.length() > 0) summary += " | 备注：" + note;
+
+            JSONObject payload = new JSONObject();
+            if ("wecom".equals(target) || "dingtalk".equals(target)) {
+                put(payload, "msgtype", "markdown");
+                JSONObject md = new JSONObject();
+                put(md, "title", "StradaOS 车况遥测");
+                put(md, "text", summary);
+                put(payload, "markdown", md);
+            } else if ("feishu".equals(target)) {
+                put(payload, "msg_type", "text");
+                JSONObject content = new JSONObject();
+                put(content, "text", summary);
+                put(payload, "content", content);
+            } else if ("home_assistant".equals(target)) {
+                put(payload, "state", driveMode);
+                JSONObject attr = new JSONObject();
+                put(attr, "soc_pct", socPct);
+                put(attr, "voltage_12v", voltage12v);
+                put(attr, "battery_health", health);
+                put(attr, "cabin_pm25", cabinPm25);
+                put(payload, "attributes", attr);
+            } else if ("abrp".equals(target)) {
+                JSONObject tlm = new JSONObject();
+                put(tlm, "soc", socPct);
+                put(tlm, "batt_volt", voltage12v);
+                put(tlm, "speed", speedKmh);
+                put(tlm, "ext_temp", outdoorTempC);
+                put(payload, "tlm", tlm);
+            } else {
+                put(payload, "summary", summary);
+            }
+
+            String msg;
+            if (!ok) {
+                msg = "12V 处于 CRITICAL_CUTOFF 保护状态，已阻止遥测推送。";
+            } else if ("push".equals(action)) {
+                msg = "演示模式：已生成发往 " + target + " 的车况遥测报文（未实际外发网络，且不接受外部原始 URL）。";
+            } else {
+                msg = "已预览 " + target + " 遥测报文：" + summary;
+            }
+
+            JSONObject o = new JSONObject();
+            put(o, "ok", ok);
+            put(o, "action", action);
+            put(o, "target", target);
+            put(o, "battery_health", health);
+            put(o, "simulated", true);
+            put(o, "payload", payload);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlSplitInterconnect(JSONObject args) {
+            String action = args != null ? args.optString("action", "detect").trim().toLowerCase(Locale.US) : "detect";
+            String protocol = args != null ? args.optString("protocol", "").trim().toLowerCase(Locale.US) : "";
+            JSONObject o = new JSONObject();
+            put(o, "action", action);
+            put(o, "simulated", true);
+
+            if ("split_screen".equals(action)) {
+                String primary = args != null ? args.optString("primary_pkg", "com.autonavi.amapauto") : "com.autonavi.amapauto";
+                String secondary = args != null ? args.optString("secondary_pkg", "com.luna.music.car") : "com.luna.music.car";
+                if (primary.isEmpty()) primary = "com.autonavi.amapauto";
+                if (secondary.isEmpty()) secondary = "com.luna.music.car";
+                put(o, "primary_pkg", primary);
+                put(o, "secondary_pkg", secondary);
+                put(o, "message", "演示模式：已编排导航与音乐分屏（" + primary + " + " + secondary + "）。");
+                return o;
+            }
+
+            if ("interconnect".equals(action)) {
+                String targetProto = protocol.isEmpty() ? "carplay" : protocol;
+                String pkg = "diplay".equals(targetProto) || "carplay".equals(targetProto) ? "com.shihab.diplay"
+                        : "diauto".equals(targetProto) ? "com.andrerinas.headunitrevived"
+                        : "androidauto".equals(targetProto) ? "com.google.android.projection.gearhead"
+                        : "hicar".equals(targetProto) ? "com.huawei.hicar"
+                        : "carlife".equals(targetProto) ? "com.baidu.carlifevehicle"
+                        : "carlink".equals(targetProto) ? "com.carlink.car"
+                        : "com.shihab.diplay";
+                put(o, "protocol", targetProto);
+                put(o, "pkg", pkg);
+                put(o, "message", "演示模式：已请求拉起互联协议 " + targetProto + "（" + pkg + "）。");
+                return o;
+            }
+
+            JSONArray apps = new JSONArray();
+            String[][] catalog = {
+                {"com.shihab.diplay", "DiPlay (CarPlay)", "carplay"},
+                {"com.andrerinas.headunitrevived", "DiAuto / OpenHeadunit", "androidauto"},
+                {"com.huawei.hicar", "Huawei HiCar", "hicar"},
+                {"com.baidu.carlifevehicle", "Baidu CarLife+", "carlife"},
+                {"com.carlink.car", "Carlink / ICCOA", "carlink"}
+            };
+            for (String[] row : catalog) {
+                JSONObject item = new JSONObject();
+                put(item, "pkg", row[0]);
+                put(item, "label", row[1]);
+                put(item, "protocol", row[2]);
+                apps.put(item);
+            }
+            put(o, "apps", apps);
+            put(o, "count", apps.length());
+            put(o, "message", "已列出 " + apps.length() + " 个常见比亚迪车机投屏互联通道（演示列表）。");
             return o;
         }
     }

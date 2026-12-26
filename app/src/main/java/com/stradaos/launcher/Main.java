@@ -1658,6 +1658,21 @@ public class Main extends Activity {
         closeDrawer(); // es la pantalla de inicio: atrás no la cierra
     }
 
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        if (prefs != null && event != null && event.getRepeatCount() == 0
+                && prefs.getBoolean(BydCabinAutomation.PREF_SW_VOICE_ASSIST, bydOn())) {
+            // 231=KEYCODE_VOICE_ASSIST (API 23+), 219=KEYCODE_ASSIST (API 16+), 84=KEYCODE_SEARCH,
+            // 320/328=BYD DiLink steering-wheel mic short/long press (leave 312 untouched for DiLink 5 compatibility).
+            if (keyCode == 231 || keyCode == 219 || keyCode == android.view.KeyEvent.KEYCODE_SEARCH
+                    || keyCode == 320 || keyCode == 328) {
+                openDshGoPanel();
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
     /**
      * Protección: si el tamaño de la ventana cambia una y otra vez (barras del sistema que aparecen y desaparecen
      * al pedir pantalla completa), StradaOS se reconstruiría sin parar. Tras 5 cambios en 6 s deja de pedir
@@ -16243,6 +16258,20 @@ public class Main extends Activity {
         }
     }
 
+    private static String maskWebhookUrl(String url) {
+        if (url == null) return "";
+        String t = url.trim();
+        if (t.length() == 0) return "";
+        try {
+            java.net.URI u = new java.net.URI(t);
+            if (u.getScheme() != null && u.getHost() != null) {
+                int port = u.getPort();
+                return u.getScheme() + "://" + u.getHost() + (port > 0 ? ":" + port : "") + "/…";
+            }
+        } catch (Throwable ignored) { }
+        return DshGoProviders.maskKey(t);
+    }
+
     private void editDshGoField(String title, String initial, final boolean secret, final StrCb cb) {
         final android.widget.EditText et = field();
         et.setSingleLine(true);
@@ -17658,6 +17687,44 @@ public class Main extends Activity {
         row(dshSec, "和风天气 Key（qweather_key）", "可选：留空则使用 Open-Meteo",
             prefs.getString("qweather_key", "").length() > 0 ? DshGoProviders.maskKey(prefs.getString("qweather_key", "")) : I18n.t("未设置"),
             edit("qweather_key", "qweather_key", ""));
+        toggle(dshSec, "方向盘语音键呼出 DSHGO", "支持 320/328 与系统语音键，不占用 312/返回/媒体键",
+            prefs.getBoolean(BydCabinAutomation.PREF_SW_VOICE_ASSIST, bydOn()), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean(BydCabinAutomation.PREF_SW_VOICE_ASSIST, i == 1).apply();
+                showSettings(settingsCat);
+            }});
+        toggle(dshSec, "上电自动座椅通风/加热", "≥30°C 开主驾高档通风，≤10°C 开座椅与方向盘加热",
+            prefs.getBoolean(BydCabinAutomation.PREF_AUTO_SEAT_THERMAL, false), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean(BydCabinAutomation.PREF_AUTO_SEAT_THERMAL, i == 1).apply();
+                showSettings(settingsCat);
+            }});
+        toggle(dshSec, "PM2.5 自动绿净", "车内 PM2.5 ≥ 75 µg/m³ 且电瓶健康时自动开启净化",
+            prefs.getBoolean(BydCabinAutomation.PREF_AUTO_PURIFIER_PM25, false), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean(BydCabinAutomation.PREF_AUTO_PURIFIER_PM25, i == 1).apply();
+                showSettings(settingsCat);
+            }});
+        final String[] whTypes = {"wecom", "dingtalk", "feishu", "home_assistant", "abrp"};
+        final String[] whLabels = {"企业微信", "钉钉机器人", "飞书机器人", "Home Assistant", "ABRP"};
+        String curWhType = prefs.getString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, "wecom");
+        choice(dshSec, "遥测 Webhook 渠道", "配合 DSHGO 工具与座舱测试推送使用",
+            whLabels, Math.max(0, java.util.Arrays.asList(whTypes).indexOf(curWhType)), new IntCb() { public void on(int i) {
+                prefs.edit().putString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, whTypes[i]).apply();
+                showSettings(settingsCat);
+            }});
+        final String curWhUrl = prefs.getString(BydSentryTelemetry.PREF_WEBHOOK_URL, "");
+        row(dshSec, "遥测 Webhook URL", "公网须 HTTPS；HTTP 仅限局域网私有 IP（禁止本机回环/元数据地址）",
+            curWhUrl.trim().length() > 0 ? maskWebhookUrl(curWhUrl) : I18n.t("未设置"),
+            new Runnable() { public void run() { editDshGoField("Webhook URL", curWhUrl, true, new StrCb() { public void on(String val) {
+                if (val.length() == 0) {
+                    prefs.edit().remove(BydSentryTelemetry.PREF_WEBHOOK_URL).apply();
+                    toast("已清除遥测 Webhook URL");
+                } else if (BydSentryTelemetry.isAllowedWebhookUrl(val)) {
+                    prefs.edit().putString(BydSentryTelemetry.PREF_WEBHOOK_URL, val).apply();
+                    toast("已保存遥测 Webhook URL");
+                } else {
+                    toast("URL 不安全或格式无效（公网需 HTTPS，拒绝回环/169.254/含账号密码地址）");
+                }
+                showSettings(settingsCat);
+            }}); }});
         // 2.26: escáner OBD-II (motor del PR #42 de Jaacern). Apagado por defecto: sin él, nada cambia en el inicio
         LinearLayout ob = section(body, "Escáner OBD-II");
         row(ob, "Guía del escáner", "Qué comprar, cómo conectarlo y qué significa cada cosa · sin internet", null, obdGo("obd_guide"));

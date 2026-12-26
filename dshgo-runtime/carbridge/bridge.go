@@ -214,6 +214,110 @@ func DefaultState(trim string) VehicleState {
 	}
 }
 
+// TripRecord captures one simulated P->D->P driving trip.
+type TripRecord struct {
+	StartMs     int64   `json:"start_ms"`
+	EndMs       int64   `json:"end_ms"`
+	DistanceKm  float64 `json:"distance_km"`
+	EVKm        float64 `json:"ev_km"`
+	HEVKm       float64 `json:"hev_km"`
+	StartSOC    int     `json:"start_soc"`
+	EndSOC      int     `json:"end_soc"`
+	KWhUsed     float64 `json:"kwh_used"`
+	KWhPer100Km float64 `json:"kwh_per_100km"`
+	AvgSpeedKmh float64 `json:"avg_speed_kmh"`
+	MaxSpeedKmh float64 `json:"max_speed_kmh"`
+}
+
+// ChargeRecord captures one simulated charging session.
+type ChargeRecord struct {
+	StartMs    int64   `json:"start_ms"`
+	EndMs      int64   `json:"end_ms"`
+	StartSOC   int     `json:"start_soc"`
+	EndSOC     int     `json:"end_soc"`
+	KWhAdded   float64 `json:"kwh_added"`
+	PeakKW     float64 `json:"peak_kw"`
+	FastCharge bool    `json:"fast_charge"`
+}
+
+// ParkedDrainRecord captures simulated parked vampire-drain telemetry across >=1h idle.
+type ParkedDrainRecord struct {
+	ParkedStartMs int64   `json:"parked_start_ms"`
+	WakeMs        int64   `json:"wake_ms"`
+	HoursParked   float64 `json:"hours_parked"`
+	StartSOC      int     `json:"start_soc"`
+	EndSOC        int     `json:"end_soc"`
+	SOCDropPerDay float64 `json:"soc_drop_per_day"`
+	Start12V      float64 `json:"start_12v"`
+	End12V        float64 `json:"end_12v"`
+}
+
+// DailyBucket summarizes one day of DM-i mileage and energy usage.
+type DailyBucket struct {
+	Date           string  `json:"date"`
+	TotalKm        float64 `json:"total_km"`
+	EVKm           float64 `json:"ev_km"`
+	HEVKm          float64 `json:"hev_km"`
+	KWhUsed        float64 `json:"kwh_used"`
+	ChargeKWhAdded float64 `json:"charge_kwh_added"`
+	TripCount      int     `json:"trip_count"`
+}
+
+// SentryEvent logs one local parking-guard or 12V guardian transition.
+type SentryEvent struct {
+	Type      string    `json:"type"`
+	Message   string    `json:"message"`
+	Voltage12V float64  `json:"voltage_12v"`
+	SOCPct    int       `json:"soc_pct"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// SentryState tracks the 12V battery guardian and local sentry arming state.
+type SentryState struct {
+	Armed               bool          `json:"armed"`
+	AutoCutoffTriggered bool          `json:"auto_cutoff_triggered"`
+	Events              []SentryEvent `json:"events"`
+}
+
+// InterconnectApp describes a verified CarPlay/AA/HiCar/CarLife/Carlink receiver package.
+type InterconnectApp struct {
+	Package  string `json:"pkg"`
+	Label    string `json:"label"`
+	Protocol string `json:"protocol"`
+}
+
+var interconnectCatalog = []InterconnectApp{
+	{Package: "com.shihab.diplay", Label: "DiPlay (CarPlay)", Protocol: "diplay"},
+	{Package: "com.shihab.diplay.hudtest", Label: "DiPlay HUD Test", Protocol: "diplay"},
+	{Package: "com.andrerinas.headunitrevived", Label: "DiAuto / Open-Headunit (AA)", Protocol: "diauto"},
+	{Package: "com.google.android.projection.gearhead", Label: "Android Auto", Protocol: "androidauto"},
+	{Package: "com.byd.hicar", Label: "BYD HiCar", Protocol: "hicar"},
+	{Package: "com.huawei.hicar", Label: "Huawei HiCar", Protocol: "hicar"},
+	{Package: "com.baidu.carlifevehicle", Label: "Baidu CarLife+", Protocol: "carlife"},
+	{Package: "com.baidu.carlife", Label: "Baidu CarLife", Protocol: "carlife"},
+	{Package: "com.carlink.car", Label: "Carlink (ICCOA)", Protocol: "carlink"},
+	{Package: "com.syu.carlink", Label: "SYU Carlink", Protocol: "carlink"},
+	{Package: "cn.manstep.phonemirrorBox", Label: "AutoKit (PhoneMirrorBox)", Protocol: "autokit"},
+	{Package: "com.zjinnova.zlink", Label: "ZLink", Protocol: "zlink"},
+	{Package: "com.zjinnova.zlink5", Label: "ZLink 5", Protocol: "zlink"},
+	{Package: "com.autokit", Label: "AutoKit", Protocol: "autokit"},
+	{Package: "com.suding.speedplay", Label: "SpeedPlay", Protocol: "speedplay"},
+	{Package: "com.tlink.carplay", Label: "TLink CarPlay", Protocol: "carplay"},
+	{Package: "net.easyconn.carman", Label: "EasyConn / Carbit", Protocol: "carbit"},
+	{Package: "com.carbit", Label: "CarbitLink", Protocol: "carbit"},
+}
+
+// Evaluate12VGuardian classifies auxiliary 12V and HV SOC health against Overdrive thresholds.
+func Evaluate12VGuardian(voltage12V float64, socPct int) string {
+	if (voltage12V > 1.0 && voltage12V < 11.8) || (socPct > 0 && socPct < 15) {
+		return "CRITICAL_CUTOFF"
+	}
+	if (voltage12V > 1.0 && voltage12V < 12.2) || (socPct > 0 && socPct < 20) {
+		return "LOW_WARN"
+	}
+	return "NORMAL"
+}
+
 // Config configures a Bridge instance.
 type Config struct {
 	Trim             string
@@ -226,11 +330,17 @@ type Config struct {
 	Scrubber         *harness.SecretScrubber
 }
 
-// Bridge exposes the 16 BYD Han DM-i tools, SafetyGate enforcement, Android proxy client,
+// Bridge exposes the 20 BYD Han DM-i tools, SafetyGate enforcement, Android proxy client,
 // dsh-go/v1 HTTP server, /api/dsh/v1/* endpoints, and HTTP/stdio MCP JSON-RPC 2.0 server.
 type Bridge struct {
 	mu               sync.RWMutex
 	state            VehicleState
+	sentry           SentryState
+	trips            []TripRecord
+	charges          []ChargeRecord
+	parkedDrains     []ParkedDrainRecord
+	dailyBuckets     []DailyBucket
+	lastFullChargeMs int64
 	androidBridgeURL string
 	bridgeToken      string
 	authToken        string
@@ -259,8 +369,16 @@ func New(cfg Config) *Bridge {
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
 
+	st := DefaultState(cfg.Trim)
+	trips, charges, drains, daily, lastFullMs := seedLedger(st.Trim, time.Now().UTC())
 	b := &Bridge{
-		state:            DefaultState(cfg.Trim),
+		state:            st,
+		sentry:           SentryState{Events: []SentryEvent{}},
+		trips:            trips,
+		charges:          charges,
+		parkedDrains:     drains,
+		dailyBuckets:     daily,
+		lastFullChargeMs: lastFullMs,
 		androidBridgeURL: strings.TrimRight(strings.TrimSpace(cfg.AndroidBridgeURL), "/"),
 		bridgeToken:      strings.TrimSpace(cfg.BridgeToken),
 		authToken:        strings.TrimSpace(cfg.AuthToken),
@@ -271,6 +389,75 @@ func New(cfg Config) *Bridge {
 		tools:            buildToolSpecs(),
 	}
 	return b
+}
+
+func seedLedger(trim string, now time.Time) ([]TripRecord, []ChargeRecord, []ParkedDrainRecord, []DailyBucket, int64) {
+	spec := TrimSpecs[trim]
+	baseRate := 15.2
+	if trim == "242" {
+		baseRate = 15.8
+	}
+	dayMs := int64(24 * time.Hour / time.Millisecond)
+	nowMs := now.UnixMilli()
+	trips := []TripRecord{
+		{StartMs: nowMs - 6*dayMs, EndMs: nowMs - 6*dayMs + 32*60*1000, DistanceKm: 18.4, EVKm: 18.4, StartSOC: 88, EndSOC: 73, KWhUsed: round2(18.4 * baseRate / 100), KWhPer100Km: baseRate, AvgSpeedKmh: 34.5, MaxSpeedKmh: 76},
+		{StartMs: nowMs - 4*dayMs, EndMs: nowMs - 4*dayMs + 48*60*1000, DistanceKm: 36.2, EVKm: 28.0, HEVKm: 8.2, StartSOC: 82, EndSOC: 56, KWhUsed: round2(28.0 * (baseRate + 0.6) / 100), KWhPer100Km: round2(baseRate + 0.6), AvgSpeedKmh: 45.3, MaxSpeedKmh: 102},
+		{StartMs: nowMs - 3*dayMs, EndMs: nowMs - 3*dayMs + 25*60*1000, DistanceKm: 14.0, EVKm: 14.0, StartSOC: 74, EndSOC: 63, KWhUsed: round2(14.0 * (baseRate - 0.5) / 100), KWhPer100Km: round2(baseRate - 0.5), AvgSpeedKmh: 33.6, MaxSpeedKmh: 68},
+		{StartMs: nowMs - 2*dayMs, EndMs: nowMs - 2*dayMs + 38*60*1000, DistanceKm: 24.8, EVKm: 24.8, StartSOC: 95, EndSOC: 74, KWhUsed: round2(24.8 * (baseRate + 0.3) / 100), KWhPer100Km: round2(baseRate + 0.3), AvgSpeedKmh: 39.2, MaxSpeedKmh: 84},
+		{StartMs: nowMs - dayMs, EndMs: nowMs - dayMs + 22*60*1000, DistanceKm: 12.6, EVKm: 12.6, StartSOC: 86, EndSOC: 76, KWhUsed: round2(12.6 * (baseRate - 0.3) / 100), KWhPer100Km: round2(baseRate - 0.3), AvgSpeedKmh: 34.4, MaxSpeedKmh: 65},
+	}
+	charges := []ChargeRecord{
+		{StartMs: nowMs - 5*dayMs, EndMs: nowMs - 5*dayMs + 3*3600*1000, StartSOC: 32, EndSOC: 100, KWhAdded: round2(spec.BatteryKWh * 0.68), PeakKW: 6.6, FastCharge: false},
+		{StartMs: nowMs - 2*dayMs - 3600*1000, EndMs: nowMs - 2*dayMs - 1200*1000, StartSOC: 45, EndSOC: 95, KWhAdded: round2(spec.BatteryKWh * 0.50), PeakKW: float64(spec.DCFastChargeKW), FastCharge: spec.DCFastChargeKW >= 15},
+	}
+	drains := []ParkedDrainRecord{
+		{ParkedStartMs: nowMs - 36*3600*1000, WakeMs: nowMs - 24*3600*1000, HoursParked: 12.0, StartSOC: 77, EndSOC: 76, SOCDropPerDay: 2.0, Start12V: 12.7, End12V: 12.6},
+	}
+	daily := []DailyBucket{
+		{Date: now.AddDate(0, 0, -6).Format("2006-01-02"), TotalKm: 18.4, EVKm: 18.4, KWhUsed: trips[0].KWhUsed, TripCount: 1},
+		{Date: now.AddDate(0, 0, -5).Format("2006-01-02"), TotalKm: 0, ChargeKWhAdded: charges[0].KWhAdded},
+		{Date: now.AddDate(0, 0, -4).Format("2006-01-02"), TotalKm: 36.2, EVKm: 28.0, HEVKm: 8.2, KWhUsed: trips[1].KWhUsed, TripCount: 1},
+		{Date: now.AddDate(0, 0, -3).Format("2006-01-02"), TotalKm: 14.0, EVKm: 14.0, KWhUsed: trips[2].KWhUsed, TripCount: 1},
+		{Date: now.AddDate(0, 0, -2).Format("2006-01-02"), TotalKm: 24.8, EVKm: 24.8, KWhUsed: trips[3].KWhUsed, ChargeKWhAdded: charges[1].KWhAdded, TripCount: 1},
+		{Date: now.AddDate(0, 0, -1).Format("2006-01-02"), TotalKm: 12.6, EVKm: 12.6, KWhUsed: trips[4].KWhUsed, TripCount: 1},
+		{Date: now.Format("2006-01-02"), TotalKm: 0},
+	}
+	return trips, charges, drains, daily, charges[0].EndMs
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+func (b *Bridge) appendSentryEventLocked(evType, msg string) {
+	b.sentry.Events = append(b.sentry.Events, SentryEvent{
+		Type:       evType,
+		Message:    msg,
+		Voltage12V: b.state.Voltage12V,
+		SOCPct:     b.state.SOCPct,
+		Timestamp:  time.Now().UTC(),
+	})
+	if len(b.sentry.Events) > 50 {
+		b.sentry.Events = append([]SentryEvent(nil), b.sentry.Events[len(b.sentry.Events)-50:]...)
+	}
+}
+
+// SetVoltage12V updates simulated 12V voltage and HV SOC (enforcing LOW_12V_CUTOFF if armed).
+func (b *Bridge) SetVoltage12V(voltage12V float64, socPct int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.state.Voltage12V = voltage12V
+	if socPct >= 0 && socPct <= 100 {
+		b.state.SOCPct = socPct
+		spec := TrimSpecs[b.state.Trim]
+		b.state.EVRangeKm = int(math.Round(float64(spec.WLTCEVRangeKm) * float64(socPct) / 100.0))
+	}
+	b.state.UpdatedAt = time.Now().UTC()
+	if b.sentry.Armed && Evaluate12VGuardian(b.state.Voltage12V, b.state.SOCPct) == "CRITICAL_CUTOFF" {
+		b.sentry.Armed = false
+		b.sentry.AutoCutoffTriggered = true
+		b.appendSentryEventLocked("LOW_12V_CUTOFF", fmt.Sprintf("12V 电压 %.2fV / SOC %d%% 触发保护阈值，已自动撤防", b.state.Voltage12V, b.state.SOCPct))
+	}
 }
 
 // SetAgent attaches an Agent instance used by /api/dsh/v1/prompt and /api/dsh/v1/sessions.
@@ -285,7 +472,7 @@ func (b *Bridge) SafetyGate() *harness.SafetyGate {
 	return b.safetyGate
 }
 
-// ToolSpecs returns a copy of all 16 registered tool definitions.
+// ToolSpecs returns a copy of all 20 registered tool definitions.
 func (b *Bridge) ToolSpecs() []harness.ToolSpec {
 	out := make([]harness.ToolSpec, len(b.tools))
 	copy(out, b.tools)
@@ -920,9 +1107,294 @@ func (b *Bridge) execSimulatedTool(ctx context.Context, name string, args map[st
 			"data":    map[string]any{"scene": scene, "steps": executed},
 		}, nil
 
+	case "byd_trip_energy_ledger":
+		summaryData := b.buildLedgerSummary()
+		return map[string]any{
+			"ok":      true,
+			"summary": fmt.Sprintf("行程能耗账本（%sKM）：表显纯电续航 %d km，基于近期能耗估算实际续航 %d km（真实率 %.0f%%），滚动电耗 %.1f kWh/100km。", summaryData["trim"], summaryData["bms_ev_range_km"], summaryData["projected_ev_range_km"], toFloat(summaryData["range_realism_ratio"], 1.0)*100.0, summaryData["rolling_kwh_per_100km"]),
+			"data":    summaryData,
+		}, nil
+
+	case "byd_sentry_guardian":
+		action := strings.ToLower(strings.TrimSpace(toString(args["action"], "status")))
+		b.mu.Lock()
+		health := Evaluate12VGuardian(b.state.Voltage12V, b.state.SOCPct)
+		switch action {
+		case "arm":
+			if health == "CRITICAL_CUTOFF" {
+				b.sentry.Armed = false
+				b.sentry.AutoCutoffTriggered = true
+				b.appendSentryEventLocked("LOW_12V_CUTOFF", fmt.Sprintf("拒绝布防：当前 12V %.2fV / SOC %d%% 处于保护截止区间", b.state.Voltage12V, b.state.SOCPct))
+				st := b.state
+				sn := b.snapshotSentryLocked()
+				b.mu.Unlock()
+				return map[string]any{
+					"ok":      false,
+					"summary": fmt.Sprintf("无法开启哨兵守卫：当前 12V %.2fV / SOC %d%% 已触发防亏电截止保护（<11.8V 或 SOC<15%%）。", st.Voltage12V, st.SOCPct),
+					"data": map[string]any{
+						"armed":                 false,
+						"health":                health,
+						"voltage_12v":           st.Voltage12V,
+						"soc_pct":               st.SOCPct,
+						"auto_cutoff_triggered": sn.AutoCutoffTriggered,
+						"thresholds":            guardianThresholds(),
+						"event_count":           len(sn.Events),
+						"events":                sn.Events,
+					},
+				}, nil
+			}
+			b.sentry.Armed = true
+			b.sentry.AutoCutoffTriggered = false
+			b.appendSentryEventLocked("SENTRY_ARMED", "已开启本地哨兵与 12V 电瓶保护")
+		case "disarm":
+			b.sentry.Armed = false
+			b.appendSentryEventLocked("SENTRY_DISARMED", "已关闭本地哨兵守卫")
+		}
+		st := b.state
+		sn := b.snapshotSentryLocked()
+		b.mu.Unlock()
+		return map[string]any{
+			"ok":      true,
+			"summary": fmt.Sprintf("哨兵守卫：已布防=%v，电池健康=%s（12V %.2fV / SOC %d%%），本地事件 %d 条。", sn.Armed, health, st.Voltage12V, st.SOCPct, len(sn.Events)),
+			"data": map[string]any{
+				"armed":                 sn.Armed,
+				"health":                health,
+				"voltage_12v":           st.Voltage12V,
+				"soc_pct":               st.SOCPct,
+				"auto_cutoff_triggered": sn.AutoCutoffTriggered,
+				"thresholds":            guardianThresholds(),
+				"event_count":           len(sn.Events),
+				"events":                sn.Events,
+			},
+		}, nil
+
+	case "byd_telemetry_push":
+		// Security invariant: never accept caller-supplied webhook URLs.
+		if _, hasURL := args["url"]; hasURL {
+			return nil, errors.New("raw webhook url parameter is forbidden; configure webhook on host only")
+		}
+		action := strings.ToLower(strings.TrimSpace(toString(args["action"], "preview")))
+		target := strings.ToLower(strings.TrimSpace(toString(args["target"], "configured")))
+		switch target {
+		case "configured", "wecom", "dingtalk", "feishu", "home_assistant", "abrp":
+		default:
+			return nil, fmt.Errorf("unsupported telemetry target %q", target)
+		}
+		note := strings.TrimSpace(toString(args["note"], ""))
+		st := b.State()
+		health := Evaluate12VGuardian(st.Voltage12V, st.SOCPct)
+		ledger := b.buildLedgerSummary()
+		payload := buildTelemetryPayload(target, st, ledger, note)
+		if action == "push" {
+			if health == "CRITICAL_CUTOFF" {
+				return map[string]any{
+					"ok":      false,
+					"summary": fmt.Sprintf("已阻止遥测推送：当前 12V %.2fV / SOC %d%% 处于 CRITICAL_CUTOFF 保护状态。", st.Voltage12V, st.SOCPct),
+					"data":    map[string]any{"target": target, "action": action, "health": health, "pushed": false, "payload": payload},
+				}, nil
+			}
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("仿真模式已生成 [%s] 遥测推送载荷（未配置外部 Webhook，未发起外网请求）。", target),
+				"data":    map[string]any{"target": target, "action": action, "health": health, "pushed": false, "simulated": true, "payload": payload},
+			}, nil
+		}
+		return map[string]any{
+			"ok":      true,
+			"summary": fmt.Sprintf("已预览 [%s] 遥测载荷（SOC %d%%，12V %.2fV，健康=%s）。", target, st.SOCPct, st.Voltage12V, health),
+			"data":    map[string]any{"target": target, "action": "preview", "health": health, "payload": payload},
+		}, nil
+
+	case "byd_split_interconnect":
+		action := strings.ToLower(strings.TrimSpace(toString(args["action"], "detect")))
+		switch action {
+		case "detect":
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("已列出 %d 款已验证的手机互联接收端包名（DiPlay/DiAuto/Android Auto/HiCar/CarLife/Carlink/ZLink 等）。", len(interconnectCatalog)),
+				"data":    map[string]any{"apps": interconnectCatalog, "simulated": true},
+			}, nil
+		case "interconnect":
+			proto := strings.ToLower(strings.TrimSpace(toString(args["protocol"], toString(args["pkg"], "diplay"))))
+			matched := resolveInterconnectApp(proto)
+			b.mu.Lock()
+			b.state.ActiveApp = matched.Package
+			b.state.UpdatedAt = time.Now().UTC()
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("已模拟启动互联接收端：%s（%s）。", matched.Label, matched.Package),
+				"data":    map[string]any{"action": "interconnect", "protocol": matched.Protocol, "pkg": matched.Package, "label": matched.Label, "simulated": true},
+			}, nil
+		case "split_screen":
+			primary := strings.TrimSpace(toString(args["primary_pkg"], "com.autonavi.amapauto"))
+			secondary := strings.TrimSpace(toString(args["secondary_pkg"], "com.luna.music.car"))
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("已模拟编排 DiLink 分屏：主屏 1/3=%s，副屏 2/3=%s。", primary, secondary),
+				"data": map[string]any{
+					"action":         "split_screen",
+					"primary_pkg":    primary,
+					"secondary_pkg":  secondary,
+					"dilink_primary": "byd.intent.category.START_IVI_PRIMARY",
+					"dilink_second":  "byd.intent.category.START_IVI_SECOND",
+					"layout_ratio":   "1/3+2/3",
+					"simulated":      true,
+				},
+			}, nil
+		default:
+			return nil, fmt.Errorf("unsupported byd_split_interconnect action %q", action)
+		}
+
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
+}
+
+func (b *Bridge) snapshotSentryLocked() SentryState {
+	evs := make([]SentryEvent, len(b.sentry.Events))
+	copy(evs, b.sentry.Events)
+	return SentryState{
+		Armed:               b.sentry.Armed,
+		AutoCutoffTriggered: b.sentry.AutoCutoffTriggered,
+		Events:              evs,
+	}
+}
+
+func (b *Bridge) buildLedgerSummary() map[string]any {
+	b.mu.RLock()
+	st := b.state
+	trips := append([]TripRecord(nil), b.trips...)
+	charges := append([]ChargeRecord(nil), b.charges...)
+	drains := append([]ParkedDrainRecord(nil), b.parkedDrains...)
+	daily := append([]DailyBucket(nil), b.dailyBuckets...)
+	lastFullMs := b.lastFullChargeMs
+	b.mu.RUnlock()
+
+	spec := TrimSpecs[st.Trim]
+	var totalEVKm, totalKWh float64
+	var recentEVKm, recentKWh float64
+	for i := len(trips) - 1; i >= 0; i-- {
+		t := trips[i]
+		if t.EVKm > 0 && t.KWhUsed > 0 {
+			totalEVKm += t.EVKm
+			totalKWh += t.KWhUsed
+			if recentEVKm < 50.0 {
+				recentEVKm += t.EVKm
+				recentKWh += t.KWhUsed
+			}
+		}
+	}
+	fallbackRate := 15.2
+	if st.Trim == "242" {
+		fallbackRate = 15.8
+	}
+	rollingRate := fallbackRate
+	if totalEVKm > 0 {
+		rollingRate = clampFloat(round2(totalKWh/totalEVKm*100.0), 9.0, 35.0)
+	}
+	recent50Rate := rollingRate
+	if recentEVKm > 0 {
+		recent50Rate = clampFloat(round2(recentKWh/recentEVKm*100.0), 9.0, 35.0)
+	}
+	usableKWh := spec.BatteryKWh * math.Max(0, float64(st.SOCPct-5)) / 100.0
+	projectedRange := int(math.Round(usableKWh / rollingRate * 100.0))
+	realism := 1.0
+	if st.EVRangeKm > 0 {
+		realism = round2(float64(projectedRange) / float64(st.EVRangeKm))
+	}
+	calDue := lastFullMs <= 0 || time.Now().UnixMilli()-lastFullMs > int64(30*24*time.Hour/time.Millisecond)
+
+	return map[string]any{
+		"trim":                     st.Trim,
+		"bms_ev_range_km":          st.EVRangeKm,
+		"projected_ev_range_km":    projectedRange,
+		"range_realism_ratio":      realism,
+		"rolling_kwh_per_100km":    rollingRate,
+		"recent_50km_kwh_per_100km": recent50Rate,
+		"lfp_calibration_due":      calDue,
+		"trips":                    trips,
+		"charges":                  charges,
+		"parked_drains":            drains,
+		"daily_7d":                 daily,
+	}
+}
+
+func guardianThresholds() map[string]any {
+	return map[string]any{
+		"low_warn_v":          12.2,
+		"critical_cutoff_v":   11.8,
+		"low_warn_soc_pct":    20,
+		"critical_cutoff_soc": 15,
+	}
+}
+
+func buildTelemetryPayload(target string, st VehicleState, ledger map[string]any, note string) map[string]any {
+	health := Evaluate12VGuardian(st.Voltage12V, st.SOCPct)
+	projKm := ledger["projected_ev_range_km"]
+	summary := fmt.Sprintf("2022 比亚迪汉 DM-i %sKM | SOC %d%% | 表显EV %dkm / 估算 %vkm | 12V %.2fV (%s) | 胎压 %d/%d/%d/%d kPa | PM2.5 %d",
+		st.Trim, st.SOCPct, st.EVRangeKm, projKm, st.Voltage12V, health, st.Tyres.FL, st.Tyres.FR, st.Tyres.RL, st.Tyres.RR, st.Air.PM25Inside)
+	if note != "" {
+		summary += " | 备注：" + note
+	}
+	switch target {
+	case "wecom":
+		return map[string]any{"msgtype": "markdown", "markdown": map[string]any{"content": "**StradaOS 车况播报**\n" + summary}}
+	case "dingtalk":
+		return map[string]any{"msgtype": "markdown", "markdown": map[string]any{"title": "StradaOS 车况播报", "text": "### StradaOS 车况播报\n" + summary}}
+	case "feishu":
+		return map[string]any{"msg_type": "text", "content": map[string]any{"text": summary}}
+	case "abrp":
+		return map[string]any{
+			"tlm": map[string]any{
+				"utc":         time.Now().UTC().Unix(),
+				"soc":         st.SOCPct,
+				"speed":       st.SpeedKmh,
+				"is_charging": false,
+				"is_parked":   st.Gear == "P",
+				"ext_temp":    22,
+			},
+		}
+	default: // home_assistant / configured
+		return map[string]any{
+			"trim":                  st.Trim,
+			"soc_pct":               st.SOCPct,
+			"ev_range_km":           st.EVRangeKm,
+			"projected_ev_range_km": projKm,
+			"fuel_range_km":         st.FuelRangeKm,
+			"voltage_12v":           st.Voltage12V,
+			"battery_health":        health,
+			"tyres_kpa":             st.Tyres,
+			"pm25_inside":           st.Air.PM25Inside,
+			"pm25_outside":          st.Air.PM25Outside,
+			"doors_locked":          st.DoorsLocked,
+			"ac_power":              st.AC.Power,
+			"ac_driver_temp_c":      st.AC.DriverTempC,
+			"speed_kmh":             st.SpeedKmh,
+			"gear":                  st.Gear,
+			"note":                  note,
+		}
+	}
+}
+
+func resolveInterconnectApp(query string) InterconnectApp {
+	q := strings.ToLower(strings.TrimSpace(query))
+	for _, app := range interconnectCatalog {
+		if strings.EqualFold(app.Package, q) || app.Protocol == q {
+			return app
+		}
+	}
+	return interconnectCatalog[0]
+}
+
+func clampFloat(v, minV, maxV float64) float64 {
+	if v < minV {
+		return minV
+	}
+	if v > maxV {
+		return maxV
+	}
+	return v
 }
 
 type macroStep struct {
@@ -974,6 +1446,8 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc("GET /dsh-go/v1/capabilities", b.handleCapabilities)
 	mux.HandleFunc("GET /dsh-go/v1/contributions", b.handleContributions)
 	mux.HandleFunc("GET /dsh-go/v1/views/byd.han.dmi/cockpit", b.handleCockpitView)
+	mux.HandleFunc("GET /dsh-go/v1/views/byd.han.dmi/trips", b.handleTripsView)
+	mux.HandleFunc("GET /dsh-go/v1/views/byd.han.dmi/sentry", b.handleSentryView)
 	mux.HandleFunc("POST /dsh-go/v1/invoke", b.handleInvoke)
 	mux.HandleFunc("GET /api/dsh/v1/sessions", b.handleSessions)
 	mux.HandleFunc("POST /api/dsh/v1/prompt", b.handlePrompt)
@@ -1022,7 +1496,7 @@ func (b *Bridge) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"protocol":     "dsh-go/v1",
 		"plugin":       "byd.han.dmi",
-		"version":      "1.0.0",
+		"version":      "1.1.0",
 		"mode":         b.Mode(),
 		"trim":         b.State().Trim,
 		"provider":     provider,
@@ -1045,6 +1519,16 @@ func (b *Bridge) handleContributions(w http.ResponseWriter, _ *http.Request) {
 				"title":    "汉 DM-i 座舱控制台",
 				"endpoint": "/dsh-go/v1/views/byd.han.dmi/cockpit",
 			},
+			{
+				"id":       "byd.han.dmi/trips",
+				"title":    "行程与能耗账本",
+				"endpoint": "/dsh-go/v1/views/byd.han.dmi/trips",
+			},
+			{
+				"id":       "byd.han.dmi/sentry",
+				"title":    "哨兵守卫与遥测",
+				"endpoint": "/dsh-go/v1/views/byd.han.dmi/sentry",
+			},
 		},
 		"actions": []map[string]any{
 			{"id": "scene.cool", "label": "极速降温", "tool": "dshgo_scene_macro", "args": map[string]any{"scene": "cool"}},
@@ -1054,6 +1538,137 @@ func (b *Bridge) handleContributions(w http.ResponseWriter, _ *http.Request) {
 			{"id": "vehicle.status", "label": "刷新状态", "tool": "byd_query_vehicle_status", "args": map[string]any{"scope": "all"}},
 		},
 	})
+}
+
+func (b *Bridge) handleTripsView(w http.ResponseWriter, r *http.Request) {
+	res, _, err := b.ExecuteToolGated(r.Context(), "byd_trip_energy_ledger", map[string]any{"scope": "summary"})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": b.scrubber.Scrub(err.Error())})
+		return
+	}
+	data, _ := res["data"].(map[string]any)
+	if data == nil {
+		data = b.buildLedgerSummary()
+	}
+	calLabel := "无需校准"
+	if due, _ := asBool(data["lfp_calibration_due"]); due {
+		calLabel = "建议慢充至 100%"
+	}
+	view := map[string]any{
+		"schemaVersion": "1",
+		"viewId":        "byd.han.dmi/trips",
+		"title":         "汉 DM-i 行程与能耗账本",
+		"updatedAt":     time.Now().UTC().Format(time.RFC3339),
+		"root": map[string]any{
+			"type": "stack",
+			"children": []map[string]any{
+				{
+					"type": "row",
+					"children": []map[string]any{
+						{"type": "metric", "label": "表显纯电", "value": fmt.Sprintf("%v km", data["bms_ev_range_km"]), "sub": "BMS"},
+						{"type": "metric", "label": "实际估算", "value": fmt.Sprintf("%v km", data["projected_ev_range_km"]), "sub": fmt.Sprintf("真实率 %.0f%%", toFloat(data["range_realism_ratio"], 1.0)*100.0)},
+						{"type": "metric", "label": "滚动电耗", "value": fmt.Sprintf("%.1f", toFloat(data["rolling_kwh_per_100km"], 0)), "sub": "kWh/100km"},
+						{"type": "metric", "label": "近50km电耗", "value": fmt.Sprintf("%.1f", toFloat(data["recent_50km_kwh_per_100km"], 0)), "sub": "kWh/100km"},
+					},
+				},
+				{
+					"type":  "progress",
+					"label": "续航达成率",
+					"value": clampInt(int(math.Round(toFloat(data["range_realism_ratio"], 1.0)*100.0)), 0, 120),
+					"max":   100,
+					"unit":  "%",
+				},
+				{
+					"type": "keyValue",
+					"rows": []map[string]any{
+						{"key": "车型版本", "value": fmt.Sprintf("%v KM", data["trim"])},
+						{"key": "满电校准", "value": calLabel},
+						{"key": "行程记录", "value": fmt.Sprintf("%d 条", sliceLen(data["trips"]))},
+						{"key": "充电记录", "value": fmt.Sprintf("%d 条", sliceLen(data["charges"]))},
+						{"key": "驻车掉电", "value": fmt.Sprintf("%d 条", sliceLen(data["parked_drains"]))},
+					},
+				},
+				{
+					"type": "actions",
+					"items": []map[string]any{
+						{"id": "trips.refresh", "label": "刷新账本", "tool": "byd_trip_energy_ledger", "args": map[string]any{"scope": "summary"}},
+						{"id": "energy.advise", "label": "能耗建议", "tool": "dmi_energy_advisor", "args": map[string]any{}},
+					},
+				},
+			},
+		},
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (b *Bridge) handleSentryView(w http.ResponseWriter, r *http.Request) {
+	sentryRes, _, err := b.ExecuteToolGated(r.Context(), "byd_sentry_guardian", map[string]any{"action": "status"})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": b.scrubber.Scrub(err.Error())})
+		return
+	}
+	previewRes, _, prevErr := b.ExecuteToolGated(r.Context(), "byd_telemetry_push", map[string]any{"action": "preview", "target": "configured"})
+	if prevErr != nil {
+		previewRes = map[string]any{"error": b.scrubber.Scrub(prevErr.Error())}
+	}
+	sData, _ := sentryRes["data"].(map[string]any)
+	armedLabel := "已撤防"
+	if armed, _ := asBool(sData["armed"]); armed {
+		armedLabel = "布防中"
+	}
+	view := map[string]any{
+		"schemaVersion": "1",
+		"viewId":        "byd.han.dmi/sentry",
+		"title":         "汉 DM-i 哨兵守卫与遥测",
+		"updatedAt":     time.Now().UTC().Format(time.RFC3339),
+		"root": map[string]any{
+			"type": "stack",
+			"children": []map[string]any{
+				{
+					"type": "row",
+					"children": []map[string]any{
+						{"type": "metric", "label": "守卫状态", "value": armedLabel, "sub": toString(sData["health"], "NORMAL")},
+						{"type": "metric", "label": "12V 电压", "value": fmt.Sprintf("%.2f V", toFloat(sData["voltage_12v"], 0)), "sub": "截止 11.8V"},
+						{"type": "metric", "label": "HV SOC", "value": fmt.Sprintf("%.0f%%", toFloat(sData["soc_pct"], 0)), "sub": "截止 15%"},
+						{"type": "metric", "label": "本地事件", "value": fmt.Sprintf("%d", int(toFloat(sData["event_count"], 0))), "sub": "上限 50"},
+					},
+				},
+				{
+					"type": "keyValue",
+					"rows": []map[string]any{
+						{"key": "低电警告阈值", "value": "12.2V 或 SOC < 20%"},
+						{"key": "自动截止阈值", "value": "11.8V 或 SOC < 15%"},
+						{"key": "已触发自动撤防", "value": fmt.Sprintf("%v", sData["auto_cutoff_triggered"])},
+						{"key": "遥测预览摘要", "value": toString(previewRes["summary"], "无")},
+					},
+				},
+				{
+					"type": "actions",
+					"items": []map[string]any{
+						{"id": "sentry.arm", "label": "开启哨兵", "tool": "byd_sentry_guardian", "args": map[string]any{"action": "arm"}},
+						{"id": "sentry.disarm", "label": "关闭哨兵", "tool": "byd_sentry_guardian", "args": map[string]any{"action": "disarm"}},
+						{"id": "telemetry.preview", "label": "预览遥测", "tool": "byd_telemetry_push", "args": map[string]any{"action": "preview", "target": "configured"}},
+					},
+				},
+			},
+		},
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func sliceLen(v any) int {
+	switch s := v.(type) {
+	case []TripRecord:
+		return len(s)
+	case []ChargeRecord:
+		return len(s)
+	case []ParkedDrainRecord:
+		return len(s)
+	case []any:
+		return len(s)
+	default:
+		return 0
+	}
 }
 
 func (b *Bridge) handleCockpitView(w http.ResponseWriter, _ *http.Request) {
@@ -1340,7 +1955,7 @@ func (b *Bridge) dispatchMCP(ctx context.Context, raw []byte) (rpcResponse, bool
 			Result: map[string]any{
 				"protocolVersion": "2024-11-05",
 				"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-				"serverInfo":      map[string]any{"name": "dshgo-car-agent", "version": "1.0.0"},
+				"serverInfo":      map[string]any{"name": "dshgo-car-agent", "version": "1.1.0"},
 			},
 		}, true
 
@@ -1428,6 +2043,10 @@ func buildToolSpecs() []harness.ToolSpec {
 		{Name: "dmi_maintenance_manager", Description: "查询 2022 汉 DM-i 双里程保养周期与磷酸铁锂满电校准提醒", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status"}}})},
 		{Name: "china_weather_air", Description: "查询城市天气与车内外 PM2.5 空气质量对比建议", Parameters: obj(map[string]any{"city": map[string]any{"type": "string"}})},
 		{Name: "dshgo_scene_macro", Description: "执行车载一键场景宏（cool/warm/ventilate/commute/rest/away）", Parameters: obj(map[string]any{"scene": map[string]any{"type": "string"}}, "scene")},
+		{Name: "byd_trip_energy_ledger", Description: "查询 2022 汉 DM-i 行程账本、充电记录、驻车掉电与基于滚动电耗估算的实际纯电续航", Parameters: obj(map[string]any{"scope": map[string]any{"type": "string", "enum": []string{"summary", "trips", "charges", "daily_7d"}}})},
+		{Name: "byd_sentry_guardian", Description: "管理本地哨兵守卫与 12V 电瓶保护（<12.2V 或 SOC<20% 警告，<11.8V 或 SOC<15% 自动撤防）", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "events", "arm", "disarm"}}})},
+		{Name: "byd_telemetry_push", Description: "预览或向主机已配置渠道推送车况遥测（禁止传入原始 URL）", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"preview", "push"}}, "target": map[string]any{"type": "string", "enum": []string{"configured", "wecom", "dingtalk", "feishu", "home_assistant", "abrp"}}, "note": map[string]any{"type": "string"}})},
+		{Name: "byd_split_interconnect", Description: "检测/启动手机互联接收端（DiPlay/DiAuto/Android Auto/HiCar/CarLife/Carlink）或编排 DiLink 分屏（车速>30km/h 禁止分屏）", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"detect", "interconnect", "split_screen"}}, "protocol": map[string]any{"type": "string"}, "primary_pkg": map[string]any{"type": "string"}, "secondary_pkg": map[string]any{"type": "string"}})},
 	}
 }
 

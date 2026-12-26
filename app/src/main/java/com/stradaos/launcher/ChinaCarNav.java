@@ -68,22 +68,68 @@ public final class ChinaCarNav {
         public int navState = -1;
         public boolean navigating;
         public long updatedAtMs;
+        public String maneuverArrow = "";
+        public String laneInfo = "";
+        public int cameraSpeedKmh = -1;
+        public String etaText = "";
+        public int roundaboutNum = -1;
+
+        public HudState() { }
+
+        public HudState(String curRoadName, String nextRoadName, int segRemainDisM,
+                        int routeRemainDisM, int routeRemainTimeS, int curSpeedKmh,
+                        int limitedSpeedKmh, int cameraDistM, int icon, int navState,
+                        boolean navigating, long updatedAtMs,
+                        String maneuverArrow, String laneInfo, int cameraSpeedKmh,
+                        String etaText, int roundaboutNum) {
+            this.curRoadName = nonNull(curRoadName);
+            this.nextRoadName = nonNull(nextRoadName);
+            this.segRemainDisM = segRemainDisM;
+            this.routeRemainDisM = routeRemainDisM;
+            this.routeRemainTimeS = routeRemainTimeS;
+            this.curSpeedKmh = curSpeedKmh;
+            this.limitedSpeedKmh = limitedSpeedKmh;
+            this.cameraDistM = cameraDistM;
+            this.icon = icon;
+            this.navState = navState;
+            this.navigating = navigating;
+            this.updatedAtMs = updatedAtMs;
+            this.maneuverArrow = nonNull(maneuverArrow);
+            this.laneInfo = nonNull(laneInfo);
+            this.cameraSpeedKmh = cameraSpeedKmh;
+            this.etaText = nonNull(etaText);
+            this.roundaboutNum = roundaboutNum;
+        }
 
         HudState copy() {
-            HudState s = new HudState();
-            s.curRoadName = curRoadName;
-            s.nextRoadName = nextRoadName;
-            s.segRemainDisM = segRemainDisM;
-            s.routeRemainDisM = routeRemainDisM;
-            s.routeRemainTimeS = routeRemainTimeS;
-            s.curSpeedKmh = curSpeedKmh;
-            s.limitedSpeedKmh = limitedSpeedKmh;
-            s.cameraDistM = cameraDistM;
-            s.icon = icon;
-            s.navState = navState;
-            s.navigating = navigating;
-            s.updatedAtMs = updatedAtMs;
-            return s;
+            return new HudState(curRoadName, nextRoadName, segRemainDisM, routeRemainDisM,
+                    routeRemainTimeS, curSpeedKmh, limitedSpeedKmh, cameraDistM, icon,
+                    navState, navigating, updatedAtMs, maneuverArrow, laneInfo,
+                    cameraSpeedKmh, etaText, roundaboutNum);
+        }
+
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("cur_road_name", nonNull(curRoadName));
+                o.put("next_road_name", nonNull(nextRoadName));
+                o.put("seg_remain_dis_m", segRemainDisM);
+                o.put("route_remain_dis_m", routeRemainDisM);
+                o.put("route_remain_time_s", routeRemainTimeS);
+                o.put("cur_speed_kmh", curSpeedKmh);
+                o.put("limited_speed_kmh", limitedSpeedKmh);
+                o.put("camera_dist_m", cameraDistM);
+                o.put("camera_speed_kmh", cameraSpeedKmh);
+                o.put("icon", icon);
+                o.put("maneuver_arrow", nonNull(maneuverArrow));
+                o.put("lane_info", nonNull(laneInfo));
+                o.put("eta_text", nonNull(etaText));
+                o.put("roundabout_num", roundaboutNum);
+                o.put("nav_state", navState);
+                o.put("navigating", navigating);
+                o.put("updated_at_ms", updatedAtMs);
+            } catch (Throwable ignored) { }
+            return o;
         }
     }
 
@@ -390,6 +436,47 @@ public final class ChinaCarNav {
     }
 
     /**
+     * Maps AutoNavi ICON / NEW_ICON turn codes to crisp HUD arrow/symbol glyphs.
+     */
+    public static String mapAutoNaviIconToArrow(int icon) {
+        switch (icon) {
+            case 2: return "←";
+            case 3: return "→";
+            case 4:
+            case 20:
+            case 65: return "↖";
+            case 5:
+            case 21:
+            case 66: return "↗";
+            case 6:
+            case 67: return "↙";
+            case 7:
+            case 68: return "↘";
+            case 8: return "↶";
+            case 19: return "↷";
+            case 1:
+            case 9:
+            case 16:
+            case 17:
+            case 18: return "↑";
+            case 10:
+            case 11:
+            case 12:
+            case 22:
+            case 23:
+            case 24:
+            case 25:
+            case 26:
+            case 27:
+            case 28: return "◎";
+            case 13: return "P";
+            case 14: return "T";
+            case 15: return "⚑";
+            default: return icon > 0 ? "↑" : "";
+        }
+    }
+
+    /**
      * Parses KEY_TYPE 10001 (guide info) or 10019 (navigation state change) from an Amap Auto broadcast.
      */
     public static HudState parseHudIntent(Intent intent) {
@@ -408,15 +495,59 @@ public final class ChinaCarNav {
             if (intent.hasExtra("CUR_SPEED")) st.curSpeedKmh = intent.getIntExtra("CUR_SPEED", st.curSpeedKmh);
             if (intent.hasExtra("LIMITED_SPEED")) st.limitedSpeedKmh = intent.getIntExtra("LIMITED_SPEED", st.limitedSpeedKmh);
             if (intent.hasExtra("CAMERA_DIST")) st.cameraDistM = intent.getIntExtra("CAMERA_DIST", st.cameraDistM);
-            if (intent.hasExtra("ICON")) st.icon = intent.getIntExtra("ICON", st.icon);
+            if (intent.hasExtra("CAMERA_SPEED")) st.cameraSpeedKmh = intent.getIntExtra("CAMERA_SPEED", st.cameraSpeedKmh);
+            if (intent.hasExtra("ETA_TEXT")) st.etaText = nonNull(intent.getStringExtra("ETA_TEXT"));
+            if (intent.hasExtra("ROUNG_ABOUT_NUM")) {
+                // Intentional: AutoNavi Standard Broadcast spells roundabout exit count as ROUNG_ABOUT_NUM.
+                st.roundaboutNum = intent.getIntExtra("ROUNG_ABOUT_NUM", st.roundaboutNum);
+            }
+            if (intent.hasExtra("DRIVE_WAYS")) {
+                String lanes = readLaneExtra(intent, "DRIVE_WAYS");
+                if (lanes.length() > 0) st.laneInfo = lanes;
+            } else if (intent.hasExtra("LANE_INFO")) {
+                String lanes = readLaneExtra(intent, "LANE_INFO");
+                if (lanes.length() > 0) st.laneInfo = lanes;
+            }
+            int iconVal = st.icon;
+            if (intent.hasExtra("ICON")) {
+                int ic = intent.getIntExtra("ICON", -1);
+                if (ic > 0) {
+                    iconVal = ic;
+                } else if (intent.hasExtra("NEW_ICON")) {
+                    int nic = intent.getIntExtra("NEW_ICON", -1);
+                    if (nic > 0) iconVal = nic;
+                }
+            } else if (intent.hasExtra("NEW_ICON")) {
+                int nic = intent.getIntExtra("NEW_ICON", -1);
+                if (nic > 0) iconVal = nic;
+            }
+            st.icon = iconVal;
+            st.maneuverArrow = mapAutoNaviIconToArrow(st.icon);
             st.navigating = true;
         } else {
-            int state = intent.getIntExtra("EXTRA_STATE", -1);
+            int state = intent.hasExtra("EXTRA_STATE")
+                    ? intent.getIntExtra("EXTRA_STATE", -1)
+                    : intent.getIntExtra("TYPE", -1);
             st.navState = state;
             if (state == 8 || state == 10) st.navigating = true;
             else if (state == 9 || state == 12 || state == 4) st.navigating = false;
         }
         return st;
+    }
+
+    private static String readLaneExtra(Intent intent, String key) {
+        String s = intent.getStringExtra(key);
+        if (s != null && s.trim().length() > 0) return s.trim();
+        int[] arr = intent.getIntArrayExtra(key);
+        if (arr != null && arr.length > 0) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < arr.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append(arr[i]);
+            }
+            return sb.toString();
+        }
+        return "";
     }
 
     // ── Optional Amap Web Service POI & charging-station search ──

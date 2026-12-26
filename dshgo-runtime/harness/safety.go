@@ -67,9 +67,10 @@ type SafetyDecision struct {
 }
 
 const (
-	DefaultHighRiskSpeedLimitKmh  = 1.0
-	DefaultVentilateSpeedLimitKmh = 60.0
-	DefaultApprovalTimeout        = 60 * time.Second
+	DefaultHighRiskSpeedLimitKmh    = 1.0
+	DefaultVentilateSpeedLimitKmh   = 60.0
+	DefaultSplitScreenSpeedLimitKmh = 30.0
+	DefaultApprovalTimeout          = 60 * time.Second
 )
 
 var defaultToolTiers = map[string]RiskTier{
@@ -78,6 +79,10 @@ var defaultToolTiers = map[string]RiskTier{
 	"dmi_energy_advisor":           SafeRead,
 	"dmi_maintenance_manager":      SafeRead,
 	"china_weather_air":            SafeRead,
+	"byd_trip_energy_ledger":       SafeRead,
+	"byd_sentry_guardian":          SafeRead,
+	"byd_telemetry_push":           SafeRead,
+	"byd_split_interconnect":       SafeRead,
 	"byd_control_ac":               CabinActuation,
 	"byd_control_seat_comfort":     CabinActuation,
 	"byd_control_windows_sunroof":  CabinActuation,
@@ -154,11 +159,34 @@ func (g *SafetyGate) TierOf(toolName string) RiskTier {
 func (g *SafetyGate) Evaluate(ctx context.Context, toolName string, args map[string]any, vctx VehicleContext) SafetyDecision {
 	tier := g.TierOf(toolName)
 	eff := copyMap(args)
+	action := strings.ToLower(strings.TrimSpace(asString(eff["action"])))
 
-	// Reclassify obd_diagnose_health(action=clear_dtc) as HighRisk so it can never bypass interlocks.
-	if toolName == "obd_diagnose_health" {
-		if action, _ := eff["action"].(string); strings.EqualFold(strings.TrimSpace(action), "clear_dtc") {
+	// Reclassify action-dependent tools so mutating sub-actions cannot bypass gating.
+	switch toolName {
+	case "obd_diagnose_health":
+		if action == "clear_dtc" {
 			tier = HighRisk
+		}
+	case "byd_sentry_guardian":
+		switch action {
+		case "", "status", "events":
+			tier = SafeRead
+		default: // arm, disarm, or unknown action
+			tier = CabinActuation
+		}
+	case "byd_telemetry_push":
+		switch action {
+		case "", "preview":
+			tier = SafeRead
+		default: // push or unknown action
+			tier = CabinActuation
+		}
+	case "byd_split_interconnect":
+		switch action {
+		case "", "detect":
+			tier = SafeRead
+		default: // interconnect, split_screen, or unknown action
+			tier = CabinActuation
 		}
 	}
 
@@ -177,6 +205,18 @@ func (g *SafetyGate) Evaluate(ctx context.Context, toolName string, args map[str
 	case CabinActuation:
 		if toolName == "byd_control_windows_sunroof" && (speedUnknown || vctx.SpeedKmh > g.ventilateSpeedLimit) {
 			downgradeWindowsForSpeed(&decision, vctx.SpeedKmh)
+		}
+		if toolName == "byd_split_interconnect" && action == "split_screen" {
+			if speedUnknown {
+				decision.Allowed = false
+				decision.Reason = "车速未知，禁止重新编排分屏应用，请确认车机连接正常并在停车或低速时操作"
+				return decision
+			}
+			if vctx.SpeedKmh > DefaultSplitScreenSpeedLimitKmh {
+				decision.Allowed = false
+				decision.Reason = "车速超过 30 km/h 时禁止重新编排分屏应用，请停车或低速时操作"
+				return decision
+			}
 		}
 		return decision
 

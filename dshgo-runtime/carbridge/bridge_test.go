@@ -28,8 +28,8 @@ func TestTrimSpecsAndAll16Tools(t *testing.T) {
 			return true, nil
 		}),
 	})
-	if got := len(b.ToolSpecs()); got != 16 {
-		t.Fatalf("expected exactly 16 tools, got %d", got)
+	if got := len(b.ToolSpecs()); got != 20 {
+		t.Fatalf("expected exactly 20 tools, got %d", got)
 	}
 
 	// Verify AC clamping & dual zone
@@ -96,27 +96,48 @@ func TestHTTPEndpointsAndPluginKitView(t *testing.T) {
 	var caps map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&caps)
 	resp.Body.Close()
-	if int(caps["toolsCount"].(float64)) != 16 {
-		t.Fatalf("expected toolsCount 16, got %v", caps["toolsCount"])
+	if int(caps["toolsCount"].(float64)) != 20 {
+		t.Fatalf("expected toolsCount 20, got %v", caps["toolsCount"])
+	}
+	if caps["version"] != "1.1.0" {
+		t.Fatalf("expected version 1.1.0, got %v", caps["version"])
 	}
 
-	// 2. contributions
+	// 2. contributions (3 views)
 	resp, err = http.Get(srv.URL + "/dsh-go/v1/contributions")
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("contributions failed: %v", err)
 	}
-	resp.Body.Close()
-
-	// 3. cockpit view schema
-	resp, err = http.Get(srv.URL + "/dsh-go/v1/views/byd.han.dmi/cockpit")
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("cockpit failed: %v", err)
+	var contrib struct {
+		Views []struct {
+			ID string `json:"id"`
+		} `json:"views"`
 	}
-	rawView, _ := io.ReadAll(resp.Body)
+	_ = json.NewDecoder(resp.Body).Decode(&contrib)
 	resp.Body.Close()
-	for _, token := range []string{`"stack"`, `"row"`, `"metric"`, `"progress"`, `"keyValue"`, `"actions"`} {
-		if !strings.Contains(string(rawView), token) {
-			t.Fatalf("cockpit view missing schema node %s: %s", token, string(rawView))
+	if len(contrib.Views) != 3 {
+		t.Fatalf("expected 3 contribution views, got %+v", contrib.Views)
+	}
+
+	// 3. cockpit, trips, and sentry view schemas
+	for _, viewPath := range []string{
+		"/dsh-go/v1/views/byd.han.dmi/cockpit",
+		"/dsh-go/v1/views/byd.han.dmi/trips",
+		"/dsh-go/v1/views/byd.han.dmi/sentry",
+	} {
+		resp, err = http.Get(srv.URL + viewPath)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("%s failed: status=%v err=%v", viewPath, resp.StatusCode, err)
+		}
+		rawView, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		for _, token := range []string{`"stack"`, `"row"`, `"metric"`, `"keyValue"`, `"actions"`} {
+			if !strings.Contains(string(rawView), token) {
+				t.Fatalf("%s missing schema node %s: %s", viewPath, token, string(rawView))
+			}
+		}
+		if viewPath != "/dsh-go/v1/views/byd.han.dmi/sentry" && !strings.Contains(string(rawView), `"progress"`) {
+			t.Fatalf("%s missing progress node: %s", viewPath, string(rawView))
 		}
 	}
 
@@ -240,8 +261,110 @@ func TestMCPHTTPAndStdio(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&rpc)
-	if len(rpc.Result.Tools) != 16 {
-		t.Fatalf("expected 16 MCP tools, got %d", len(rpc.Result.Tools))
+	if len(rpc.Result.Tools) != 20 {
+		t.Fatalf("expected 20 MCP tools, got %d", len(rpc.Result.Tools))
+	}
+}
+
+func TestWave2LedgerSentryTelemetryAndSplit(t *testing.T) {
+	b := New(Config{Trim: "242"})
+
+	// 1. Trip energy ledger fields
+	ledgerRes, _, err := b.ExecuteToolGated(context.Background(), "byd_trip_energy_ledger", map[string]any{"scope": "summary"})
+	if err != nil || ledgerRes["ok"] != true {
+		t.Fatalf("byd_trip_energy_ledger failed: res=%+v err=%v", ledgerRes, err)
+	}
+	lData := ledgerRes["data"].(map[string]any)
+	for _, key := range []string{
+		"bms_ev_range_km", "projected_ev_range_km", "range_realism_ratio",
+		"rolling_kwh_per_100km", "recent_50km_kwh_per_100km", "lfp_calibration_due", "daily_7d",
+	} {
+		if _, ok := lData[key]; !ok {
+			t.Fatalf("ledger missing key %q: %+v", key, lData)
+		}
+	}
+
+	// 2. Sentry 12V guardian thresholds & auto-disarm cutoff
+	if got := Evaluate12VGuardian(12.6, 70); got != "NORMAL" {
+		t.Fatalf("expected NORMAL, got %s", got)
+	}
+	if got := Evaluate12VGuardian(12.1, 70); got != "LOW_WARN" {
+		t.Fatalf("expected LOW_WARN at 12.1V, got %s", got)
+	}
+	if got := Evaluate12VGuardian(12.6, 18); got != "LOW_WARN" {
+		t.Fatalf("expected LOW_WARN at SOC 18%%, got %s", got)
+	}
+	if got := Evaluate12VGuardian(11.7, 70); got != "CRITICAL_CUTOFF" {
+		t.Fatalf("expected CRITICAL_CUTOFF at 11.7V, got %s", got)
+	}
+	if got := Evaluate12VGuardian(12.6, 14); got != "CRITICAL_CUTOFF" {
+		t.Fatalf("expected CRITICAL_CUTOFF at SOC 14%%, got %s", got)
+	}
+
+	armRes, _, err := b.ExecuteToolGated(context.Background(), "byd_sentry_guardian", map[string]any{"action": "arm"})
+	if err != nil || armRes["ok"] != true {
+		t.Fatalf("expected sentry arm ok: res=%+v err=%v", armRes, err)
+	}
+	b.SetVoltage12V(11.6, 70)
+	stRes, _, _ := b.ExecuteToolGated(context.Background(), "byd_sentry_guardian", map[string]any{"action": "status"})
+	sData := stRes["data"].(map[string]any)
+	if sData["armed"] != false || sData["auto_cutoff_triggered"] != true || sData["health"] != "CRITICAL_CUTOFF" {
+		t.Fatalf("expected auto-disarm cutoff on 11.6V, got %+v", sData)
+	}
+	reArm, _, _ := b.ExecuteToolGated(context.Background(), "byd_sentry_guardian", map[string]any{"action": "arm"})
+	if reArm["ok"] != false {
+		t.Fatalf("expected re-arm refused during CRITICAL_CUTOFF, got %+v", reArm)
+	}
+	// Push must also be blocked while CRITICAL_CUTOFF
+	pushBlocked, _, _ := b.ExecuteToolGated(context.Background(), "byd_telemetry_push", map[string]any{"action": "push", "target": "wecom"})
+	if pushBlocked["ok"] != false {
+		t.Fatalf("expected push blocked during CRITICAL_CUTOFF, got %+v", pushBlocked)
+	}
+
+	// Restore healthy 12V and check telemetry payloads + raw url rejection
+	b.SetVoltage12V(13.1, 76)
+	for _, target := range []string{"wecom", "dingtalk", "feishu", "home_assistant", "abrp"} {
+		prev, _, err := b.ExecuteToolGated(context.Background(), "byd_telemetry_push", map[string]any{"action": "preview", "target": target, "note": "test"})
+		if err != nil || prev["ok"] != true {
+			t.Fatalf("telemetry preview %s failed: res=%+v err=%v", target, prev, err)
+		}
+		pData := prev["data"].(map[string]any)
+		if pData["payload"] == nil {
+			t.Fatalf("telemetry preview %s missing payload", target)
+		}
+	}
+	if _, _, err := b.ExecuteToolGated(context.Background(), "byd_telemetry_push", map[string]any{"action": "push", "url": "http://169.254.169.254/"}); err == nil {
+		t.Fatalf("expected raw url param rejected")
+	}
+
+	// Verify schema never exposes raw url parameter
+	for _, spec := range b.ToolSpecs() {
+		if spec.Name == "byd_telemetry_push" {
+			props := spec.Parameters["properties"].(map[string]any)
+			if _, hasURL := props["url"]; hasURL {
+				t.Fatalf("byd_telemetry_push schema must NOT expose url parameter")
+			}
+		}
+	}
+
+	// 3. Split screen & interconnect apps
+	det, _, err := b.ExecuteToolGated(context.Background(), "byd_split_interconnect", map[string]any{"action": "detect"})
+	if err != nil || det["ok"] != true {
+		t.Fatalf("detect failed: %v", err)
+	}
+	rawDet, _ := json.Marshal(det)
+	for _, pkg := range []string{"com.shihab.diplay", "com.andrerinas.headunitrevived", "com.huawei.hicar", "com.baidu.carlifevehicle", "com.carlink.car"} {
+		if !strings.Contains(string(rawDet), pkg) {
+			t.Fatalf("detect output missing verified package %s: %s", pkg, string(rawDet))
+		}
+	}
+	b.SetSpeedKmh(45, "D")
+	if _, dec, err := b.ExecuteToolGated(context.Background(), "byd_split_interconnect", map[string]any{"action": "split_screen"}); err == nil || dec.Allowed {
+		t.Fatalf("expected split_screen blocked at 45 km/h, dec=%+v err=%v", dec, err)
+	}
+	b.SetSpeedKmh(20, "D")
+	if splitRes, _, err := b.ExecuteToolGated(context.Background(), "byd_split_interconnect", map[string]any{"action": "split_screen"}); err != nil || splitRes["ok"] != true {
+		t.Fatalf("expected split_screen allowed at 20 km/h: res=%+v err=%v", splitRes, err)
 	}
 }
 

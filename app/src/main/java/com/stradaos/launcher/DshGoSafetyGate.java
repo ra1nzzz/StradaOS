@@ -26,12 +26,14 @@ public final class DshGoSafetyGate {
 
     public static final long DEFAULT_APPROVAL_TIMEOUT_MS = 60_000L;
     public static final float HIGH_RISK_SPEED_LIMIT_KMH = 1.0f;
+    public static final float SPLIT_SCREEN_SPEED_LIMIT_KMH = 30.0f;
     public static final float WINDOW_DOWNGRADE_SPEED_KMH = 60.0f;
 
     private static final Set<String> SAFE_READ_TOOLS = new HashSet<String>(Arrays.asList(
         "byd_query_vehicle_status",
         "dmi_energy_advisor",
-        "china_weather_air"
+        "china_weather_air",
+        "byd_trip_energy_ledger"
     ));
 
     private static final Set<String> CABIN_TOOLS = new HashSet<String>(Arrays.asList(
@@ -90,13 +92,40 @@ public final class DshGoSafetyGate {
     public static Risk classify(String toolName, JSONObject args) {
         if (toolName == null || toolName.trim().isEmpty()) return Risk.HIGH_RISK;
         String name = toolName.trim();
+        String action = args != null ? args.optString("action", "").trim().toLowerCase(Locale.US) : "";
         if (HIGH_RISK_TOOLS.contains(name)) return Risk.HIGH_RISK;
         if ("obd_diagnose_health".equals(name)) {
-            String action = args != null ? args.optString("action", "read").trim().toLowerCase(Locale.US) : "read";
             if ("clear_dtc".equals(action) || "clear".equals(action) || "reset".equals(action)) {
                 return Risk.HIGH_RISK;
             }
             return Risk.SAFE_READ;
+        }
+        if ("byd_sentry_guardian".equals(name)) {
+            if (action.isEmpty() || "status".equals(action) || "events".equals(action)) {
+                return Risk.SAFE_READ;
+            }
+            if ("arm".equals(action) || "disarm".equals(action)) {
+                return Risk.CABIN_ACTUATION;
+            }
+            return Risk.HIGH_RISK;
+        }
+        if ("byd_telemetry_push".equals(name)) {
+            if (action.isEmpty() || "preview".equals(action)) {
+                return Risk.SAFE_READ;
+            }
+            if ("push".equals(action)) {
+                return Risk.CABIN_ACTUATION;
+            }
+            return Risk.HIGH_RISK;
+        }
+        if ("byd_split_interconnect".equals(name)) {
+            if (action.isEmpty() || "detect".equals(action)) {
+                return Risk.SAFE_READ;
+            }
+            if ("interconnect".equals(action) || "split_screen".equals(action)) {
+                return Risk.CABIN_ACTUATION;
+            }
+            return Risk.HIGH_RISK;
         }
         if (SAFE_READ_TOOLS.contains(name)) return Risk.SAFE_READ;
         if (CABIN_TOOLS.contains(name)) return Risk.CABIN_ACTUATION;
@@ -133,6 +162,19 @@ public final class DshGoSafetyGate {
         }
 
         // CABIN_ACTUATION
+        if ("byd_split_interconnect".equals(toolName)) {
+            String action = eff.optString("action", "").trim().toLowerCase(Locale.US);
+            if ("split_screen".equals(action)) {
+                if (Float.isNaN(speedKmh) || Float.isInfinite(speedKmh) || speedKmh < 0f) {
+                    return new Decision(risk, false, false,
+                            "车速未知，禁止重新编排分屏应用，请确认车机连接正常并在停车或低速时操作", eff);
+                }
+                if (speedKmh > SPLIT_SCREEN_SPEED_LIMIT_KMH) {
+                    return new Decision(risk, false, false,
+                            "车速超过 30 km/h 时禁止重新编排分屏应用，请停车或低速时操作", eff);
+                }
+            }
+        }
         if ("byd_control_windows_sunroof".equals(toolName)
                 && !Float.isNaN(speedKmh) && speedKmh > WINDOW_DOWNGRADE_SPEED_KMH) {
             String target = eff.optString("target", "windows").trim().toLowerCase(Locale.US);

@@ -2584,3 +2584,22 @@ DSHGO 智能体运行时	DSHGO Agent Runtime
 BYD D++ 权限检测	BYD D++ Permission Check
 复制 ADB 命令	Copy ADB Commands
 已复制 ADB 授权命令	ADB grant commands copied
+方向盘语音键呼出 DSHGO	Steering-Wheel Voice Key for DSHGO
+支持 320/328 与系统语音键，不占用 312/返回/媒体键	Supports 320/328 and system voice keys; leaves 312/back/media untouched
+上电自动座椅通风/加热	Auto Seat Vent/Heat on Startup
+≥30°C 开主驾高档通风，≤10°C 开座椅与方向盘加热	≥30°C enables high driver vent; ≤10°C enables seat & steering heat
+PM2.5 自动绿净	Auto Cabin Air Purifier (PM2.5)
+车内 PM2.5 ≥ 75 µg/m³ 且电瓶健康时自动开启净化	Auto-enables purifier when cabin PM2.5 ≥ 75 µg/m³ and 12V is healthy
+企业微信	WeCom
+钉钉机器人	DingTalk Bot
+飞书机器人	Feishu Bot
+Home Assistant	Home Assistant
+ABRP	ABRP
+遥测 Webhook 渠道	Telemetry Webhook Channel
+配合 DSHGO 工具与座舱测试推送使用	Used by DSHGO telemetry tool and cockpit test push
+遥测 Webhook URL	Telemetry Webhook URL
+公网须 HTTPS；HTTP 仅限局域网私有 IP（禁止本机回环/元数据地址）	HTTPS required on public hosts; HTTP allowed only on RFC1918 LAN IPs (no loopback/metadata)
+已清除遥测 Webhook URL	Telemetry webhook URL cleared
+已保存遥测 Webhook URL	Telemetry webhook URL saved
+URL 不安全或格式无效（公网需 HTTPS，拒绝回环/169.254/含账号密码地址）	Unsafe or invalid URL (public HTTPS required; loopback/169.254/credentials rejected)
+行程哨兵与互联	Trips, Sentry & Link

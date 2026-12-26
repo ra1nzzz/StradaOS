@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Typeface;
@@ -29,6 +30,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.List;
 import java.util.Locale;
 
@@ -48,7 +52,8 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         "三电与胎压",
         "空调座椅绿净",
         "门窗与车控",
-        "DiLink 授权与向导"
+        "DiLink 授权与向导",
+        "行程哨兵与互联"
     };
 
     private static long shotMs = -1;
@@ -386,7 +391,12 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         if (s == null) return;
         BydHanDmiProfile.TrimSpec spec = BydHanDmiProfile.getSpec(s.trim);
         String sum = BydHal.formatSummary(s);
-        statusTv.setText(spec.displayName + (sum.length() > 0 ? " · " + sum : " · 等待车机数据"));
+        String lunar = "";
+        try { lunar = ChinaLunar.formatTodayBadge(); } catch (Throwable ignored) { }
+        StringBuilder hdr = new StringBuilder(spec.displayName);
+        if (lunar != null && lunar.length() > 0) hdr.append(" · ").append(lunar);
+        hdr.append(sum.length() > 0 ? " · " + sum : " · 等待车机数据");
+        statusTv.setText(hdr.toString());
         if (s.demoMode) {
             modeBadge.setText("演示沙盒");
             modeBadge.setBackground(round(ObdDialogs.AMBER, 12));
@@ -420,7 +430,8 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         if (activeTab == 0) buildPowertrainTab(cur);
         else if (activeTab == 1) buildClimateTab(cur);
         else if (activeTab == 2) buildBodyTab(cur);
-        else buildSetupTab(cur);
+        else if (activeTab == 3) buildSetupTab(cur);
+        else buildTripSentryHubTab(cur);
     }
 
     // ───────────────────────── Tab 0: 三电与胎压 ─────────────────────────
@@ -920,6 +931,241 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             })
             .setNegativeButton("关闭", null)
             .show();
+    }
+
+    // ───────────────────────── Tab 4: 行程哨兵与互联 ─────────────────────────
+
+    private void buildTripSentryHubTab(final BydHal.Snapshot s) {
+        final Context ctx = getContext();
+        final SharedPreferences sp = ctx.getSharedPreferences(BydHanDmiProfile.PREF_FILE, Context.MODE_PRIVATE);
+        final BydTripLedger ledger = BydTripLedger.getInstance(ctx);
+        if (s.demoMode) {
+            ledger.seedDemoHistoryIfEmpty(s.trim, s.timestampMs > 0 ? s.timestampMs : System.currentTimeMillis());
+        }
+        final JSONObject lJson = ledger.toSummaryJson(s);
+        final BydSentryTelemetry sentry = BydSentryTelemetry.getInstance(ctx);
+        final BydSentryTelemetry.BatteryHealth bh = BydSentryTelemetry.evaluate12VGuardian(s.voltage12V, s.socPct);
+
+        // 1) 行程与实测续航账本
+        LinearLayout tripCard = card("DM-i 行程账本与实测纯电续航");
+        String bmsEv = lJson.has("bms_ev_range_km") ? lJson.optInt("bms_ev_range_km", 0) + " km" : "—";
+        String projEv = lJson.has("projected_ev_range_km") ? lJson.optInt("projected_ev_range_km", 0) + " km" : "—";
+        String rollKwh = String.format(Locale.US, "%.1f", lJson.optDouble("rolling_kwh_per_100km", 0.0));
+        String r50Kwh = String.format(Locale.US, "%.1f", lJson.optDouble("recent_50km_kwh_per_100km", 0.0));
+        LinearLayout tRow = new LinearLayout(ctx);
+        tRow.addView(chipInfo("表显纯电", bmsEv, Main.SOFT), new LinearLayout.LayoutParams(0, -2, 1));
+        tRow.addView(chipInfo("实测预估", projEv, ObdDialogs.GOOD), weightLp(1, 6));
+        tRow.addView(chipInfo("滚动能耗", rollKwh + " 度/百km", Main.TEXT), weightLp(1, 6));
+        tRow.addView(chipInfo("近50km", r50Kwh + " 度/百km", Main.TEXT), weightLp(1, 6));
+        tripCard.addView(tRow, topLp(8));
+
+        JSONArray trips = lJson.optJSONArray("trips");
+        JSONArray charges = lJson.optJSONArray("charges");
+        JSONArray drains = lJson.optJSONArray("parked_drains");
+        JSONArray daily = lJson.optJSONArray("daily_7d");
+        boolean lfpDue = lJson.optBoolean("lfp_calibration_due", false);
+        String summaryLine = String.format(Locale.US,
+            "行程 %d 条 · 充电 %d 条 · 驻车掉电 %d 条 · 近 7 日趋势 %d 天%s",
+            trips != null ? trips.length() : 0,
+            charges != null ? charges.length() : 0,
+            drains != null ? drains.length() : 0,
+            daily != null ? daily.length() : 0,
+            lfpDue ? " · ⚠ 建议本月慢充至100%校准刀片电池" : "");
+        TextView sumTv = tv(summaryLine, 12, lfpDue ? ObdDialogs.AMBER : Main.SOFT, false);
+        sumTv.setSingleLine(false);
+        tripCard.addView(sumTv, topLp(8));
+
+        if (trips != null && trips.length() > 0) {
+            int show = Math.min(3, trips.length());
+            for (int i = 0; i < show; i++) {
+                JSONObject tr = trips.optJSONObject(i);
+                if (tr == null) continue;
+                String line = String.format(Locale.US, "最近行程 #%d：%.1f km（EV %.1f / HEV %.1f km）· %.1f kWh/100km · SOC %d%%→%d%%",
+                    i + 1,
+                    tr.optDouble("distance_km", 0.0),
+                    tr.optDouble("ev_km", 0.0),
+                    tr.optDouble("hev_km", 0.0),
+                    tr.optDouble("kwh_per_100km", 0.0),
+                    tr.optInt("start_soc", 0),
+                    tr.optInt("end_soc", 0));
+                tripCard.addView(tv(line, 11, Main.MUTED, false), topLp(4));
+            }
+        }
+        if (drains != null && drains.length() > 0) {
+            JSONObject dr = drains.optJSONObject(0);
+            if (dr != null) {
+                String dLine = String.format(Locale.US, "最新驻车掉电：停放 %.1f h，SOC %d%%→%d%%（约 %.2f%%/天）",
+                    dr.optDouble("hours_parked", 0.0),
+                    dr.optInt("start_soc", 0),
+                    dr.optInt("end_soc", 0),
+                    dr.optDouble("soc_drop_per_day", 0.0));
+                tripCard.addView(tv(dLine, 11, Main.SOFT, false), topLp(4));
+            }
+        }
+        content.addView(tripCard);
+
+        // 2) 12V 护电与本地驻车哨兵
+        LinearLayout sentryCard = card("12V 双重护电与零流量本地哨兵");
+        int bhColor = bh == BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF ? ObdDialogs.DANGER
+            : bh == BydSentryTelemetry.BatteryHealth.LOW_WARN ? ObdDialogs.AMBER : ObdDialogs.GOOD;
+        String bhLabel = bh == BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF ? "临界断电保护"
+            : bh == BydSentryTelemetry.BatteryHealth.LOW_WARN ? "偏低预警 (<12.2V)" : "健康";
+        LinearLayout sRow = new LinearLayout(ctx);
+        sRow.addView(statusChip("12V 护电", bhLabel, bhColor), new LinearLayout.LayoutParams(0, -2, 1));
+        sRow.addView(statusChip("本地哨兵", sentry.isArmed() ? "已布防" : "未开启", sentry.isArmed() ? ObdDialogs.GOOD : Main.MUTED), weightLp(1, 8));
+        sRow.addView(statusChip("断电锁存", sentry.isAutoCutoffTriggered() ? "已触发" : "正常", sentry.isAutoCutoffTriggered() ? ObdDialogs.DANGER : Main.SOFT), weightLp(1, 8));
+        sentryCard.addView(sRow, topLp(8));
+
+        TextView armBtn = toggleBtn(sentry.isArmed() ? "关闭本地驻车哨兵" : "开启本地驻车哨兵（<11.8V自动断电）", sentry.isArmed(), new OnClickListener() {
+            public void onClick(View v) {
+                if (!sentry.isArmed() && BydSentryTelemetry.evaluate12VGuardian(s.voltage12V, s.socPct) == BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF) {
+                    toast("12V 电压或 SOC 过低，已阻止开启哨兵保护电瓶");
+                    return;
+                }
+                sentry.setArmed(ctx, !sentry.isArmed());
+                refresh();
+            }
+        });
+        sentryCard.addView(armBtn, topLp(8, px(38)));
+
+        List<BydSentryTelemetry.GuardEvent> events = sentry.getEvents();
+        if (events != null && !events.isEmpty()) {
+            int max = Math.min(3, events.size());
+            for (int i = 0; i < max; i++) {
+                BydSentryTelemetry.GuardEvent ev = events.get(i);
+                sentryCard.addView(tv("• [" + ev.severity + "] " + ev.type + "：" + ev.detail, 11, Main.MUTED, false), topLp(4));
+            }
+        } else {
+            sentryCard.addView(tv("暂无异常哨兵事件（停稳锁车且驻车开启后本地记录，零云端轮询）。", 11, Main.MUTED, false), topLp(6));
+        }
+        content.addView(sentryCard, topLp(10));
+
+        // 3) 座舱智能自动化
+        LinearLayout autoCard = card("上电智能自动化与方向盘语音键");
+        final boolean autoSeat = sp.getBoolean(BydCabinAutomation.PREF_AUTO_SEAT_THERMAL, false);
+        final boolean autoPm = sp.getBoolean(BydCabinAutomation.PREF_AUTO_PURIFIER_PM25, false);
+        String hw = sp.getString("hw", "generic");
+        boolean swVoiceDefault = "byd".equals(hw)
+                || ("auto".equals(hw) && BydHal.detect(ctx))
+                || sp.getBoolean(BydHal.PREF_DEMO, false);
+        final boolean swVoice = sp.getBoolean(BydCabinAutomation.PREF_SW_VOICE_ASSIST, swVoiceDefault);
+        LinearLayout aRow = new LinearLayout(ctx);
+        aRow.addView(toggleBtn("座椅温控", autoSeat, new OnClickListener() {
+            public void onClick(View v) {
+                sp.edit().putBoolean(BydCabinAutomation.PREF_AUTO_SEAT_THERMAL, !autoSeat).apply();
+                refresh();
+            }
+        }), new LinearLayout.LayoutParams(0, px(38), 1));
+        aRow.addView(toggleBtn("自动绿净", autoPm, new OnClickListener() {
+            public void onClick(View v) {
+                sp.edit().putBoolean(BydCabinAutomation.PREF_AUTO_PURIFIER_PM25, !autoPm).apply();
+                refresh();
+            }
+        }), weightLp(1, 6, px(38)));
+        aRow.addView(toggleBtn("语音键", swVoice, new OnClickListener() {
+            public void onClick(View v) {
+                sp.edit().putBoolean(BydCabinAutomation.PREF_SW_VOICE_ASSIST, !swVoice).apply();
+                refresh();
+            }
+        }), weightLp(1, 6, px(38)));
+        autoCard.addView(aRow, topLp(8));
+        content.addView(autoCard, topLp(10));
+
+        // 4) DiLink 分屏与手机互联接收端
+        LinearLayout linkCard = card("DiLink 分屏与手机互联中心");
+        TextView splitBtn = actionBtn("一键分屏：高德导航 + 音乐", new OnClickListener() {
+            public void onClick(View v) {
+                if (s.speedKmh != null && !Float.isNaN(s.speedKmh.floatValue()) && s.speedKmh.floatValue() > 30.0f) {
+                    toast("车速超过 30 km/h 时禁止重新编排分屏应用");
+                    return;
+                }
+                String navPkg = firstInstalledPkg(ctx, new String[]{"com.byd.automap", "com.autonavi.amapauto", "com.byd.launchermap", "com.baidu.naviauto"});
+                String musPkg = firstInstalledPkg(ctx, new String[]{"com.luna.music.car", "com.tencent.qqmusiccar", "cn.kuwo.kwmusiccar", "com.netease.cloudmusic.iot"});
+                boolean ok = BydCarActions.launchSplitScreenPair(ctx, navPkg, musPkg);
+                toast(ok ? "已发起分屏启动：" + navPkg + " + " + musPkg : "当前设备不支持或未找到对应导航/音乐应用");
+            }
+        });
+        linkCard.addView(splitBtn, topLp(8, px(38)));
+
+        final List<String[]> found = BydCarActions.detectInstalledInterconnectApps(ctx);
+        if (found.isEmpty()) {
+            linkCard.addView(tv("未检测到 DiPlay / DiAuto / HiCar / CarLife / CarLink 接收端。", 11, Main.MUTED, false), topLp(8));
+        } else {
+            LinearLayout icRow = new LinearLayout(ctx);
+            icRow.setOrientation(LinearLayout.VERTICAL);
+            int max = Math.min(4, found.size());
+            for (int i = 0; i < max; i++) {
+                final String[] item = found.get(i);
+                TextView btn = actionBtn(item[1] + " (" + item[2] + ")", new OnClickListener() {
+                    public void onClick(View v) {
+                        boolean ok = BydCarActions.launchInterconnect(ctx, item[0]);
+                        toast(ok ? "已启动 " + item[1] : "无法启动 " + item[1]);
+                    }
+                });
+                icRow.addView(btn, topLp(6, px(36)));
+            }
+            linkCard.addView(icRow, topLp(4));
+        }
+        content.addView(linkCard, topLp(10));
+
+        // 5) 遥测 Webhook 预览与测试推送
+        LinearLayout whCard = card("遥测 Webhook（企微 / 钉钉 / 飞书 / HA / ABRP）");
+        final String whType = sp.getString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, "wecom");
+        final boolean whSet = sp.getString(BydSentryTelemetry.PREF_WEBHOOK_URL, "").trim().length() > 0;
+        whCard.addView(tv("当前渠道：" + whType + " · URL：" + (whSet ? "已安全配置（请在设置中修改）" : "未配置"), 12, Main.SOFT, false), topLp(6));
+        LinearLayout whBtns = new LinearLayout(ctx);
+        whBtns.addView(actionBtn("预览报文 JSON", new OnClickListener() {
+            public void onClick(View v) {
+                JSONObject p;
+                if ("dingtalk".equals(whType)) p = BydSentryTelemetry.buildDingTalkPayload(s, lJson, "座舱预览");
+                else if ("feishu".equals(whType)) p = BydSentryTelemetry.buildFeishuPayload(s, lJson, "座舱预览");
+                else if ("home_assistant".equals(whType)) p = BydSentryTelemetry.buildHomeAssistantPayload(s, lJson);
+                else if ("abrp".equals(whType)) p = BydSentryTelemetry.buildAbrpPayload(s, lJson, Double.NaN, Double.NaN);
+                else p = BydSentryTelemetry.buildWeComPayload(s, lJson, "座舱预览");
+                final String txt = p != null ? p.toString() : "{}";
+                try {
+                    new android.app.AlertDialog.Builder(ctx)
+                        .setTitle("遥测报文预览 (" + whType + ")")
+                        .setMessage(txt)
+                        .setPositiveButton("复制", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int w) { copyToClipboard(txt); }
+                        })
+                        .setNegativeButton("关闭", null)
+                        .show();
+                } catch (Throwable ignored) {
+                    toast(txt.length() > 80 ? txt.substring(0, 80) + "…" : txt);
+                }
+            }
+        }), new LinearLayout.LayoutParams(0, px(38), 1));
+        whBtns.addView(actionBtn("发送测试推送", new OnClickListener() {
+            public void onClick(View v) {
+                if (!whSet) {
+                    toast("请先在 设置 → 车辆 → DSHGO 中配置合法的 Webhook URL");
+                    return;
+                }
+                new Thread(new Runnable() {
+                    public void run() {
+                        final BydHal.OpResult r = BydSentryTelemetry.pushToConfiguredWebhook(ctx, s, lJson, whType, "StradaOS 测试推送");
+                        post(new Runnable() {
+                            public void run() { toast(r != null ? r.message : "推送结束"); }
+                        });
+                    }
+                }, "BydWebhookTest").start();
+            }
+        }), weightLp(1, 8, px(38)));
+        whCard.addView(whBtns, topLp(8));
+        content.addView(whCard, topLp(10));
+    }
+
+    private static String firstInstalledPkg(Context ctx, String[] pkgs) {
+        if (ctx == null || pkgs == null || pkgs.length == 0) return "";
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            for (int i = 0; i < pkgs.length; i++) {
+                if (pm.getLaunchIntentForPackage(pkgs[i]) != null) return pkgs[i];
+            }
+        } catch (Throwable ignored) { }
+        return pkgs[0];
     }
 
     private void copyToClipboard(String text) {

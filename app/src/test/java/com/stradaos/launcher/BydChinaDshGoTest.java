@@ -529,18 +529,28 @@ public class BydChinaDshGoTest {
             String base = "http://127.0.0.1:" + srv.getPort();
             JSONObject caps = new JSONObject(httpCall("GET", base + "/dsh-go/v1/capabilities", null, null).body);
             assertTrue(caps.optString("runtime").length() > 0);
+            assertEquals("1.1.0", caps.optString("version"));
+            assertEquals(20, caps.optInt("toolsCount"));
 
             JSONObject contribs = new JSONObject(httpCall("GET", base + "/dsh-go/v1/contributions", null, null).body);
-            assertNotNull(contribs.getJSONArray("plugins").getJSONObject(0).optJSONArray("panels"));
+            JSONArray panels = contribs.getJSONArray("plugins").getJSONObject(0).getJSONArray("panels");
+            assertEquals(3, panels.length());
+            assertEquals("cockpit", panels.getJSONObject(0).optString("id"));
+            assertEquals("trips", panels.getJSONObject(1).optString("id"));
+            assertEquals("sentry", panels.getJSONObject(2).optString("id"));
 
             JSONObject cockpit = new JSONObject(httpCall("GET", base + "/dsh-go/v1/views/byd.han.dmi/cockpit", null, null).body);
             assertNotNull(cockpit);
+            JSONObject tripsView = new JSONObject(httpCall("GET", base + "/dsh-go/v1/views/byd.han.dmi/trips", null, null).body);
+            assertNotNull(tripsView);
+            JSONObject sentryView = new JSONObject(httpCall("GET", base + "/dsh-go/v1/views/byd.han.dmi/sentry", null, null).body);
+            assertNotNull(sentryView);
 
             JSONObject invoke = new JSONObject(httpCall("POST", base + "/dsh-go/v1/invoke",
                     "{\"tool\":\"byd_control_ac\",\"args\":{\"action\":\"set_temp\",\"temp_c\":20}}", null).body);
             assertTrue(invoke.optBoolean("ok"));
 
-            // MCP initialize + tools/list (16 tools)
+            // MCP initialize + tools/list (20 tools)
             JSONObject mcpInit = new JSONObject(httpCall("POST", base + "/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null).body);
             assertTrue(mcpInit.has("result"));
@@ -548,7 +558,19 @@ public class BydChinaDshGoTest {
             JSONObject mcpList = new JSONObject(httpCall("POST", base + "/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", null).body);
             JSONArray tools = mcpList.getJSONObject("result").getJSONArray("tools");
-            assertEquals(16, tools.length());
+            assertEquals(20, tools.length());
+
+            // Verify byd_telemetry_push schema exposes NO raw url parameter
+            JSONObject pushSchema = null;
+            for (int i = 0; i < tools.length(); i++) {
+                JSONObject t = tools.getJSONObject(i);
+                if ("byd_telemetry_push".equals(t.optString("name"))) {
+                    pushSchema = t.optJSONObject("inputSchema");
+                    break;
+                }
+            }
+            assertNotNull(pushSchema);
+            assertFalse("byd_telemetry_push must not accept raw url", pushSchema.getJSONObject("properties").has("url"));
 
             // MCP tools/call blocked by SafetyGate for door unlock while moving
             DshGoVehicleTools.getDemoAdapter().setSpeedKmh(45f);
@@ -579,6 +601,262 @@ public class BydChinaDshGoTest {
             lanSrv.stop();
             rt.close();
         }
+    }
+
+    // ───────────────────────── 12. BydTripLedger ─────────────────────────
+
+    @Test
+    public void testBydTripLedgerLifecycleAndRangeProjection() throws Exception {
+        BydTripLedger ledger = BydTripLedger.createInMemory("242");
+        long t0 = 1767225600000L; // 2026-01-01 00:00 UTC
+
+        // Micro-move (<0.2 km, <60s) must be filtered out
+        ledger.onSnapshot(snapOf("242", 80, 160, 1000, 800, 200, 0f, "P", "EV", 12.8f, 0f, false, true, 250, 12, 24, t0), t0);
+        ledger.onSnapshot(snapOf("242", 80, 160, 1000, 800, 200, 10f, "D", "EV", 12.8f, 4f, false, true, 250, 12, 24, t0 + 10000L), t0 + 10000L);
+        ledger.onSnapshot(snapOf("242", 80, 160, 1000, 800, 200, 0f, "P", "EV", 12.8f, 0f, false, true, 250, 12, 24, t0 + 30000L), t0 + 30000L);
+        assertEquals(0, ledger.getTrips().size());
+
+        // Real trip P -> D -> P (20 km, SOC 80 -> 70 = 3.75 kWh => 18.75 kWh/100km)
+        long t1 = t0 + 60000L;
+        ledger.onSnapshot(snapOf("242", 80, 160, 1000, 800, 200, 0f, "P", "EV", 12.8f, 0f, false, true, 250, 12, 24, t1), t1);
+        ledger.onSnapshot(snapOf("242", 80, 160, 1000, 800, 200, 15f, "D", "EV", 13.4f, 6f, false, true, 250, 12, 24, t1 + 1000L), t1 + 1000L);
+        ledger.onSnapshot(snapOf("242", 75, 150, 1010, 810, 200, 50f, "D", "EV", 13.5f, 12f, false, true, 250, 12, 24, t1 + 900000L), t1 + 900000L);
+        ledger.onSnapshot(snapOf("242", 70, 140, 1020, 820, 200, 0f, "P", "EV", 12.9f, 0f, false, true, 250, 12, 24, t1 + 1800000L), t1 + 1800000L);
+        assertEquals(1, ledger.getTrips().size());
+        assertEquals(20.0, ledger.getTrips().get(0).distanceKm, 0.1);
+
+        // Charging session false -> true -> false (SOC 70 -> 100 clears LFP calibration flag)
+        long c0 = t1 + 3600000L;
+        ledger.onSnapshot(snapOf("242", 70, 140, 1020, 820, 200, 0f, "P", "EV", 12.8f, 0f, true, true, 250, 12, 24, c0), c0);
+        ledger.onSnapshot(snapOf("242", 88, 175, 1020, 820, 200, 0f, "P", "EV", 13.9f, 22f, true, true, 250, 12, 24, c0 + 1800000L), c0 + 1800000L);
+        ledger.onSnapshot(snapOf("242", 100, 206, 1020, 820, 200, 0f, "P", "EV", 13.2f, 0f, false, true, 250, 12, 24, c0 + 3600000L), c0 + 3600000L);
+        assertEquals(1, ledger.getCharges().size());
+        assertTrue(ledger.getCharges().get(0).fastCharge);
+        assertFalse(ledger.isLfpCalibrationDue(c0 + 86400000L));
+        assertTrue(ledger.isLfpCalibrationDue(c0 + 32L * 86400000L));
+
+        // Parked vampire drain across 24h gap (SOC 100 -> 96 = 4%/day, delta odo < 1 km)
+        long p0 = c0 + 7200000L;
+        ledger.onSnapshot(snapOf("242", 100, 206, 1020, 820, 200, 0f, "P", "EV", 12.7f, 0f, false, true, 250, 12, 24, p0), p0);
+        ledger.onSnapshot(snapOf("242", 96, 198, 1020, 820, 200, 0f, "P", "EV", 12.4f, 0f, false, true, 250, 12, 24, p0 + 24L * 3600000L), p0 + 24L * 3600000L);
+        assertTrue(ledger.getParkedDrains().size() >= 1);
+        boolean found24hDrain = false;
+        for (int i = 0; i < ledger.getParkedDrains().size(); i++) {
+            BydTripLedger.ParkedDrainRecord r = ledger.getParkedDrains().get(i);
+            if (r.hoursParked >= 23.0 && Math.abs(r.socDropPerDay - 4.0) < 0.2) {
+                found24hDrain = true;
+            }
+        }
+        assertTrue("expected 24h 4%/day parked drain record", found24hDrain);
+
+        // Summary JSON keys & projected range vs BMS range
+        BydHal.Snapshot curSnap = snapOf("242", 96, 210, 1020, 820, 200, 0f, "P", "EV", 12.4f, 0f, false, true, 250, 12, 24, p0 + 24L * 3600000L);
+        JSONObject sum = ledger.toSummaryJson(curSnap);
+        assertTrue(sum.has("bms_ev_range_km"));
+        assertTrue(sum.has("projected_ev_range_km"));
+        assertTrue(sum.has("range_realism_ratio"));
+        assertTrue(sum.has("rolling_kwh_per_100km"));
+        assertTrue(sum.has("recent_50km_kwh_per_100km"));
+        assertTrue(sum.getJSONArray("daily_7d").length() >= 1);
+        assertTrue(ledger.computeProjectedEvRangeKm(curSnap) > 0);
+    }
+
+    // ───────────────────────── 13. BydSentryTelemetry ─────────────────────────
+
+    @Test
+    public void testBydSentryTelemetryGuardianPayloadsAndSsrf() {
+        assertEquals(BydSentryTelemetry.BatteryHealth.NORMAL, BydSentryTelemetry.evaluate12VGuardian(12.6f, 65));
+        assertEquals(BydSentryTelemetry.BatteryHealth.LOW_WARN, BydSentryTelemetry.evaluate12VGuardian(12.0f, 65));
+        assertEquals(BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF, BydSentryTelemetry.evaluate12VGuardian(11.6f, 65));
+        assertEquals(BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF, BydSentryTelemetry.evaluate12VGuardian(12.6f, 12));
+
+        BydSentryTelemetry sentry = BydSentryTelemetry.createInMemory();
+        assertTrue(sentry.setArmed(null, true));
+        assertTrue(sentry.isArmed());
+
+        // Parked anomalies (door open while locked + low tyre + high PM2.5)
+        BydHal.Snapshot badPark = snapOf("242", 60, 120, 1200, 900, 300, 0f, "P", "EV", 12.5f, 0f, false, true, 195, 130, 24, 1000L);
+        badPark = new BydHal.Snapshot(true, true, "242", "VIN", 60, 98, 120, 800, 1200, 900, 300, 0f, "P", "EV",
+                12.5f, 0f, 38, 1, 1, 25, false, 195, 250, 250, 250,
+                false, false, 0, 1, 1, 2, 22, 22, false, false, false,
+                130, 80, 3, false, false, 0, 0, 0, 0, false,
+                new Boolean[]{true, false, false, false, false, false},
+                new Boolean[]{true, true, true, true}, true, 0, 0, 0, true, false, 0f, 0, 1000L);
+        sentry.recordSyntheticCheck(badPark, 1000L);
+        assertTrue(sentry.getEvents().size() >= 3);
+
+        // Low 12V triggers auto-disarm cutoff latch
+        BydHal.Snapshot low12v = snapOf("242", 60, 120, 1200, 900, 300, 0f, "P", "EV", 11.6f, 0f, false, true, 250, 12, 24, 5000L);
+        sentry.recordSyntheticCheck(low12v, 5000L);
+        assertFalse(sentry.isArmed());
+        assertTrue(sentry.isAutoCutoffTriggered());
+
+        // All 5 webhook payload builders
+        JSONObject ledger = BydTripLedger.createInMemory("242").toSummaryJson(low12v);
+        assertEquals("markdown", BydSentryTelemetry.buildWeComPayload(low12v, ledger, "test").optString("msgtype"));
+        assertEquals("markdown", BydSentryTelemetry.buildDingTalkPayload(low12v, ledger, "test").optString("msgtype"));
+        assertEquals("text", BydSentryTelemetry.buildFeishuPayload(low12v, ledger, "test").optString("msg_type"));
+        assertNotNull(BydSentryTelemetry.buildHomeAssistantPayload(low12v, ledger));
+        assertNotNull(BydSentryTelemetry.buildAbrpPayload(low12v, ledger, 22.68, 114.35));
+
+        // SSRF URL validation rules
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("http://127.0.0.1:8080/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://localhost/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("http://169.254.169.254/latest/meta-data/"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("http://evil.com/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://user:pass@qyapi.weixin.qq.com/cgi-bin/webhook/send"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://[::ffff:127.0.0.1]/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://[::ffff:7f00:1]/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://[::ffff:169.254.169.254]/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://[::1]/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://[::]/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://[fe80::1]/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://localhost./hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://sub.localhost/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://2130706433/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://0x7f000001/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://0177.0.0.1/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("https://127.1/hook"));
+        assertFalse(BydSentryTelemetry.isAllowedWebhookUrl("http://[::ffff:192.168.1.50]/hook"));
+        assertTrue(BydSentryTelemetry.isAllowedWebhookUrl("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc"));
+        assertTrue(BydSentryTelemetry.isAllowedWebhookUrl("https://[2606:4700:4700::1111]/hook"));
+        assertTrue(BydSentryTelemetry.isAllowedWebhookUrl("https://192.168.1.50:8123/api/webhook/byd"));
+        assertTrue(BydSentryTelemetry.isAllowedWebhookUrl("http://192.168.1.50:8123/api/webhook/byd"));
+    }
+
+    // ───────────────────────── 14. BydCabinAutomation ─────────────────────────
+
+    @Test
+    public void testBydCabinAutomationRulesAndGating() {
+        BydHal.Snapshot healthyParked = snapOf("242", 75, 150, 2000, 1500, 500, 0f, "P", "EV", 12.6f, 0f, false, true, 250, 20, 24, 1000L);
+        assertTrue(BydCabinAutomation.isSafeForComplexConfig(healthyParked));
+        assertFalse(BydCabinAutomation.isSafeForComplexConfig(
+                snapOf("242", 75, 150, 2000, 1500, 500, 45f, "D", "EV", 13.8f, 15f, false, true, 250, 20, 24, 1000L)));
+
+        // Hot 33°C
+        List<String> hot = BydCabinAutomation.evaluateStartupRules(healthyParked, 33.0, true, true);
+        assertTrue(hot.contains("DRIVER_VENT_HIGH"));
+
+        // Cold 5°C
+        List<String> cold = BydCabinAutomation.evaluateStartupRules(healthyParked, 5.0, true, true);
+        assertTrue(cold.contains("DRIVER_HEAT_HIGH"));
+        assertTrue(cold.contains("STEERING_HEAT_ON"));
+
+        // Polluted PM2.5 = 98
+        BydHal.Snapshot polluted = snapOf("242", 75, 150, 2000, 1500, 500, 0f, "P", "EV", 12.6f, 0f, false, true, 250, 98, 24, 1000L);
+        List<String> pmRules = BydCabinAutomation.evaluateStartupRules(polluted, 22.0, true, true);
+        assertTrue(pmRules.contains("PURIFIER_ON"));
+
+        // Low 12V = 11.7V suppresses all startup rules
+        BydHal.Snapshot low12v = snapOf("242", 75, 150, 2000, 1500, 500, 0f, "P", "EV", 11.7f, 0f, false, true, 250, 98, 24, 1000L);
+        assertTrue(BydCabinAutomation.evaluateStartupRules(low12v, 35.0, true, true).isEmpty());
+    }
+
+    // ───────────────────────── 15. ChinaLunar, LRC/Kuwo & Extended HUD ─────────────────────────
+
+    @Test
+    public void testChinaLunarLrcKuwoAndExtendedHud() {
+        ChinaLunar.LunarDate cny2024 = ChinaLunar.fromSolar(2024, 2, 10);
+        assertEquals("甲辰", cny2024.ganZhiYear);
+        assertEquals("龙", cny2024.zodiac);
+        assertEquals("春节", cny2024.festival);
+
+        ChinaLunar.LunarDate cny2025 = ChinaLunar.fromSolar(2025, 1, 29);
+        assertEquals("乙巳", cny2025.ganZhiYear);
+        assertEquals("蛇", cny2025.zodiac);
+        assertEquals("春节", cny2025.festival);
+
+        ChinaLunar.LunarDate cny2026 = ChinaLunar.fromSolar(2026, 2, 17);
+        assertEquals("丙午", cny2026.ganZhiYear);
+        assertEquals("马", cny2026.zodiac);
+        assertEquals("春节", cny2026.festival);
+
+        ChinaLunar.LunarDate leap2025 = ChinaLunar.fromSolar(2025, 7, 25);
+        assertTrue(leap2025.isLeapMonth);
+        assertEquals(6, leap2025.lunarMonth);
+
+        ChinaLunar.LunarDate qingming2026 = ChinaLunar.fromSolar(2026, 4, 5);
+        assertEquals("清明", qingming2026.solarTerm);
+
+        // LRC parsing + offset + multi-timestamp + binary search
+        String lrc = "[ti:晴天]\n[ar:周杰伦]\n[offset:500]\n[00:01.00][00:10.00]故事的小黄花\n[00:05.50]从出生那年就飘着\n";
+        List<ChinaCarMedia.LrcLine> lines = ChinaCarMedia.parseLrc(lrc);
+        assertEquals(3, lines.size());
+        assertEquals(500L, lines.get(0).timeMs);
+        assertEquals(5000L, lines.get(1).timeMs);
+        assertEquals(9500L, lines.get(2).timeMs);
+        assertEquals("", ChinaCarMedia.findActiveLyricLine(lines, 200L));
+        assertEquals("故事的小黄花", ChinaCarMedia.findActiveLyricLine(lines, 1000L));
+        assertEquals("从出生那年就飘着", ChinaCarMedia.findActiveLyricLine(lines, 6000L));
+        assertEquals("故事的小黄花", ChinaCarMedia.findActiveLyricLine(lines, 10000L));
+        assertNotNull(ChinaCarMedia.buildKuwoPlayIntent("晴天", "周杰伦"));
+
+        // Extended HudState + AutoNavi arrow mapping + toJson()
+        String arrowLeft = ChinaCarNav.mapAutoNaviIconToArrow(2);
+        assertEquals("←", arrowLeft);
+        assertEquals("⚑", ChinaCarNav.mapAutoNaviIconToArrow(15));
+        ChinaCarNav.HudState hud = new ChinaCarNav.HudState("深南大道", "比亚迪路", 120, 4500, 380,
+                55, 60, 200, 2, 0, true, 123456L, arrowLeft, "直行|左转", 60, "18:30", 2);
+        JSONObject hj = hud.toJson();
+        assertEquals("←", hj.optString("maneuver_arrow"));
+        assertEquals(60, hj.optInt("camera_speed_kmh"));
+        assertEquals("直行|左转", hj.optString("lane_info"));
+        assertEquals("18:30", hj.optString("eta_text"));
+        assertEquals(2, hj.optInt("roundabout_num"));
+    }
+
+    // ───────────────────────── 16. Wave 2 Tools, SafetyGate & Offline Intents ─────────────────────────
+
+    @Test
+    public void testWave2ToolsSafetyGateOfflineIntentsAndViews() throws Exception {
+        assertEquals(20, DshGoVehicleTools.TOOL_NAMES.length);
+        assertEquals(20, DshGoVehicleTools.toolSchemas().length());
+
+        // byd_telemetry_push schema excludes raw url and strips any passed url key
+        DshGoSafetyGate gate = new DshGoSafetyGate(1000L);
+        JSONObject stripped = DshGoVehicleTools.execute("byd_telemetry_push",
+                new JSONObject().put("action", "preview").put("target", "wecom").put("url", "http://127.0.0.1/evil"),
+                gate, null);
+        assertTrue(stripped.optBoolean("ok"));
+        assertFalse(stripped.toString().contains("127.0.0.1/evil"));
+
+        // SafetyGate split_screen speed limit (<=30 allowed, >30 or unknown blocked fail-closed)
+        JSONObject splitArgs = new JSONObject().put("action", "split_screen");
+        assertTrue(gate.evaluate("byd_split_interconnect", splitArgs, 30.0f, null).allowed);
+        assertFalse(gate.evaluate("byd_split_interconnect", splitArgs, 45.0f, null).allowed);
+        DshGoSafetyGate.Decision nanSplit = gate.evaluate("byd_split_interconnect", splitArgs, Float.NaN, null);
+        assertFalse(nanSplit.allowed);
+        assertTrue(nanSplit.reason.contains("车速未知"));
+        DshGoSafetyGate.Decision infSplit = gate.evaluate("byd_split_interconnect", splitArgs, Float.POSITIVE_INFINITY, null);
+        assertFalse(infSplit.allowed);
+        assertTrue(infSplit.reason.contains("车速未知"));
+        DshGoSafetyGate.Decision negSplit = gate.evaluate("byd_split_interconnect", splitArgs, -1.0f, null);
+        assertFalse(negSplit.allowed);
+        assertTrue(negSplit.reason.contains("车速未知"));
+
+        // New CN + EN offline intents
+        assertEquals("byd_trip_energy_ledger", DshGoOfflineIntent.match("查看最近行程和实际续航").toolName);
+        assertEquals("byd_trip_energy_ledger", DshGoOfflineIntent.match("show trip stats").toolName);
+        assertEquals("byd_sentry_guardian", DshGoOfflineIntent.match("开启哨兵模式").toolName);
+        assertEquals("byd_sentry_guardian", DshGoOfflineIntent.match("sentry mode status").toolName);
+        assertEquals("byd_telemetry_push", DshGoOfflineIntent.match("预览企业微信遥测").toolName);
+        assertEquals("byd_telemetry_push", DshGoOfflineIntent.match("push telemetry to home assistant").toolName);
+        assertEquals("byd_split_interconnect", DshGoOfflineIntent.match("开启导航音乐分屏").toolName);
+        assertEquals("byd_split_interconnect", DshGoOfflineIntent.match("open diplay split screen").toolName);
+    }
+
+    private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,
+                                          float speed, String gear, String mode, float v12, float kw,
+                                          boolean charging, boolean allLocked, int tyreFl, int pmIn,
+                                          int acTemp, long ts) {
+        return new BydHal.Snapshot(true, true, trim, "VIN-TEST", soc, 98, evRange, 800,
+                odo, evOdo, hevOdo, speed, gear, mode, v12, kw, "242".equals(trim) ? 38 : 18,
+                1, 1, 25, charging, tyreFl, 250, 250, 250,
+                false, false, 0, 1, 1, 2, acTemp, acTemp, false, false, false,
+                pmIn, 30, 1, false, false, 0, 0, 0, 0, false,
+                new Boolean[]{false, false, false, false, false, false},
+                new Boolean[]{allLocked, allLocked, allLocked, allLocked}, allLocked,
+                0, 0, 0, true, false, 0f, 0, ts);
     }
 
     private static final class HttpResp {

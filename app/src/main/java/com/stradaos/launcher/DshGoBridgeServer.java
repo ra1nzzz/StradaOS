@@ -44,7 +44,7 @@ public final class DshGoBridgeServer {
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 18765;
     public static final String RUNTIME_NAME = "stradaos-dshgo";
-    public static final String RUNTIME_VERSION = "1.0.0";
+    public static final String RUNTIME_VERSION = "1.1.0";
     public static final String VEHICLE_ID = "byd-han-dmi-2022";
 
     private static final int MAX_HEADER_BYTES = 16384;
@@ -272,6 +272,16 @@ public final class DshGoBridgeServer {
             return;
         }
 
+        if ("GET".equals(m) && "/dsh-go/v1/views/byd.han.dmi/trips".equals(p)) {
+            writeJson(out, 200, "OK", buildTripsView());
+            return;
+        }
+
+        if ("GET".equals(m) && "/dsh-go/v1/views/byd.han.dmi/sentry".equals(p)) {
+            writeJson(out, 200, "OK", buildSentryView());
+            return;
+        }
+
         if ("POST".equals(m) && "/dsh-go/v1/invoke".equals(p)) {
             handleInvoke(req.body, out);
             return;
@@ -299,13 +309,25 @@ public final class DshGoBridgeServer {
     }
 
     private JSONObject buildContributions() {
-        JSONObject panel = new JSONObject();
-        put(panel, "id", "cockpit");
-        put(panel, "title", "2022 汉 DM-i 车控");
-        put(panel, "viewPath", "/dsh-go/v1/views/byd.han.dmi/cockpit");
+        JSONObject cockpitPanel = new JSONObject();
+        put(cockpitPanel, "id", "cockpit");
+        put(cockpitPanel, "title", "2022 汉 DM-i 车控");
+        put(cockpitPanel, "viewPath", "/dsh-go/v1/views/byd.han.dmi/cockpit");
+
+        JSONObject tripsPanel = new JSONObject();
+        put(tripsPanel, "id", "trips");
+        put(tripsPanel, "title", "能耗与行程账本");
+        put(tripsPanel, "viewPath", "/dsh-go/v1/views/byd.han.dmi/trips");
+
+        JSONObject sentryPanel = new JSONObject();
+        put(sentryPanel, "id", "sentry");
+        put(sentryPanel, "title", "驻车守卫与遥测");
+        put(sentryPanel, "viewPath", "/dsh-go/v1/views/byd.han.dmi/sentry");
 
         JSONArray panels = new JSONArray();
-        panels.put(panel);
+        panels.put(cockpitPanel);
+        panels.put(tripsPanel);
+        panels.put(sentryPanel);
 
         JSONArray actions = new JSONArray();
         actions.put(actionDecl("cool_down", "极速降温"));
@@ -313,6 +335,10 @@ public final class DshGoBridgeServer {
         actions.put(actionDecl("purify_air", "雾霾绿净"));
         actions.put(actionDecl("highway_save", "长途保电"));
         actions.put(actionDecl("camp_rest", "露营小憩"));
+        actions.put(actionDecl("arm_sentry", "开启哨兵"));
+        actions.put(actionDecl("disarm_sentry", "关闭哨兵"));
+        actions.put(actionDecl("preview_telemetry", "预览遥测"));
+        actions.put(actionDecl("detect_interconnect", "检测互联"));
 
         JSONObject plugin = new JSONObject();
         put(plugin, "id", "byd.han.dmi");
@@ -408,6 +434,137 @@ public final class DshGoBridgeServer {
         return root;
     }
 
+    /** Builds a @dsh-go/plugin-kit v1 JSON view for the DM-i trip & energy ledger. */
+    private JSONObject buildTripsView() {
+        DshGoSafetyGate gate = runtime != null ? runtime.getSafetyGate() : new DshGoSafetyGate();
+        JSONObject reqArgs = new JSONObject();
+        put(reqArgs, "scope", "summary");
+        JSONObject res = DshGoVehicleTools.execute("byd_trip_energy_ledger", reqArgs, gate, null);
+        JSONObject data = res.optJSONObject("data");
+        if (data == null) data = new JSONObject();
+
+        int bmsEv = data.optInt("bms_ev_range_km", 0);
+        int projEv = data.optInt("projected_ev_range_km", bmsEv);
+        double ratio = data.optDouble("range_realism_ratio", 1.0);
+        double rolling = data.optDouble("rolling_kwh_per_100km", 0.0);
+        double recent50 = data.optDouble("recent_50km_kwh_per_100km", rolling);
+        boolean calDue = data.optBoolean("lfp_calibration_due", false);
+        JSONArray trips = data.optJSONArray("trips");
+        JSONArray charges = data.optJSONArray("charges");
+        JSONArray drains = data.optJSONArray("parked_drains");
+        JSONArray daily = data.optJSONArray("daily_7d");
+
+        JSONObject rowMetrics = new JSONObject();
+        put(rowMetrics, "type", "row");
+        JSONArray mChildren = new JSONArray();
+        mChildren.put(metricNode("bms_ev_range", "表显纯电", bmsEv + " km", "BMS 估算"));
+        mChildren.put(metricNode("projected_ev_range", "实际预估", projEv + " km",
+                String.format(Locale.US, "达成率 %.0f%%", ratio * 100.0)));
+        mChildren.put(metricNode("rolling_kwh_100km", "百公里电耗",
+                String.format(Locale.US, "%.1f kWh", rolling),
+                String.format(Locale.US, "近50km %.1f", recent50)));
+        put(rowMetrics, "children", mChildren);
+
+        JSONObject realismProgress = new JSONObject();
+        put(realismProgress, "type", "progress");
+        put(realismProgress, "label", "续航真实达成率");
+        put(realismProgress, "value", Math.max(0, Math.min(100, (int) Math.round(ratio * 100.0))));
+        put(realismProgress, "max", 100);
+
+        JSONArray kvItems = new JSONArray();
+        kvItems.put(kvNode("车型配置", "汉 DM-i " + data.optString("trim", "121") + "KM"));
+        kvItems.put(kvNode("行程记录", (trips != null ? trips.length() : 0) + " 条"));
+        kvItems.put(kvNode("充电记录", (charges != null ? charges.length() : 0) + " 条"));
+        kvItems.put(kvNode("驻车掉电", (drains != null ? drains.length() : 0) + " 条"));
+        kvItems.put(kvNode("7日趋势", (daily != null ? daily.length() : 0) + " 天"));
+        kvItems.put(kvNode("刀片满电校准", calDue ? "建议本月慢充至 100%" : "无需校准"));
+        JSONObject kvBlock = new JSONObject();
+        put(kvBlock, "type", "keyValue");
+        put(kvBlock, "items", kvItems);
+
+        JSONArray stackChildren = new JSONArray();
+        stackChildren.put(rowMetrics);
+        stackChildren.put(realismProgress);
+        stackChildren.put(kvBlock);
+
+        JSONObject root = new JSONObject();
+        put(root, "protocol", 1);
+        put(root, "pluginId", "byd.han.dmi");
+        put(root, "viewId", "trips");
+        put(root, "type", "stack");
+        put(root, "title", "汉 DM-i 能耗与行程账本");
+        put(root, "children", stackChildren);
+        put(root, "data", data);
+        return root;
+    }
+
+    /** Builds a @dsh-go/plugin-kit v1 JSON view combining sentry status and telemetry preview. */
+    private JSONObject buildSentryView() {
+        DshGoSafetyGate gate = runtime != null ? runtime.getSafetyGate() : new DshGoSafetyGate();
+        JSONObject sentryArgs = new JSONObject();
+        put(sentryArgs, "action", "status");
+        JSONObject sentryRes = DshGoVehicleTools.execute("byd_sentry_guardian", sentryArgs, gate, null);
+        JSONObject sentry = sentryRes.optJSONObject("data");
+        if (sentry == null) sentry = new JSONObject();
+
+        JSONObject telArgs = new JSONObject();
+        put(telArgs, "action", "preview");
+        put(telArgs, "target", "configured");
+        JSONObject telRes = DshGoVehicleTools.execute("byd_telemetry_push", telArgs, gate, null);
+        JSONObject telemetry = telRes.optJSONObject("data");
+        if (telemetry == null) telemetry = new JSONObject();
+
+        String health = sentry.optString("battery_health", "NORMAL");
+        double v12 = sentry.optDouble("voltage_12v", 0.0);
+        boolean armed = sentry.optBoolean("armed", false);
+        boolean cutoff = sentry.optBoolean("auto_cutoff_triggered", false);
+        int evtCount = sentry.optInt("event_count", 0);
+        String target = telemetry.optString("target", "configured");
+
+        JSONObject rowMetrics = new JSONObject();
+        put(rowMetrics, "type", "row");
+        JSONArray mChildren = new JSONArray();
+        mChildren.put(metricNode("battery_health", "12V 守卫状态", health, cutoff ? "已触发低压断电" : "阈值 12.2V/11.8V"));
+        mChildren.put(metricNode("voltage_12v", "小电瓶电压", String.format(Locale.US, "%.1f V", v12),
+                "动力电池 " + sentry.optInt("soc_pct", 0) + "%"));
+        mChildren.put(metricNode("sentry_armed", "驻车哨兵", armed ? "已布防" : "未布防", "事件 " + evtCount + " 条"));
+        put(rowMetrics, "children", mChildren);
+
+        JSONArray kvItems = new JSONArray();
+        kvItems.put(kvNode("低压断电保护", cutoff ? "已触发自动撤防" : "正常待命"));
+        kvItems.put(kvNode("异常事件计数", String.valueOf(evtCount)));
+        kvItems.put(kvNode("遥测预览通道", target));
+        kvItems.put(kvNode("安全策略", "禁止原始 URL 注入，仅使用本机配置"));
+        JSONObject kvBlock = new JSONObject();
+        put(kvBlock, "type", "keyValue");
+        put(kvBlock, "items", kvItems);
+
+        JSONArray actItems = new JSONArray();
+        actItems.put(actionDecl("arm_sentry", "开启哨兵"));
+        actItems.put(actionDecl("disarm_sentry", "关闭哨兵"));
+        actItems.put(actionDecl("preview_telemetry", "预览遥测"));
+        actItems.put(actionDecl("detect_interconnect", "检测互联"));
+        JSONObject actBlock = new JSONObject();
+        put(actBlock, "type", "actions");
+        put(actBlock, "items", actItems);
+
+        JSONArray stackChildren = new JSONArray();
+        stackChildren.put(rowMetrics);
+        stackChildren.put(kvBlock);
+        stackChildren.put(actBlock);
+
+        JSONObject root = new JSONObject();
+        put(root, "protocol", 1);
+        put(root, "pluginId", "byd.han.dmi");
+        put(root, "viewId", "sentry");
+        put(root, "type", "stack");
+        put(root, "title", "驻车守卫与遥测预览");
+        put(root, "children", stackChildren);
+        put(root, "sentry", sentry);
+        put(root, "telemetry_preview", telemetry);
+        return root;
+    }
+
     private void handleInvoke(String body, OutputStream out) throws IOException {
         JSONObject req;
         try {
@@ -432,6 +589,24 @@ public final class DshGoBridgeServer {
             toolName = "dshgo_scene_macro";
             effArgs = new JSONObject();
             put(effArgs, "scene", actionId);
+        } else if ("arm_sentry".equals(actionId)) {
+            toolName = "byd_sentry_guardian";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "arm");
+        } else if ("disarm_sentry".equals(actionId)) {
+            toolName = "byd_sentry_guardian";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "disarm");
+        } else if ("preview_telemetry".equals(actionId)) {
+            toolName = "byd_telemetry_push";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "preview");
+            if (args.has("target")) put(effArgs, "target", args.optString("target", "configured"));
+            if (args.has("note")) put(effArgs, "note", args.optString("note", ""));
+        } else if ("detect_interconnect".equals(actionId)) {
+            toolName = "byd_split_interconnect";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "detect");
         } else {
             toolName = actionId;
             effArgs = args;

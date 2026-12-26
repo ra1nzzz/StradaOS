@@ -112,6 +112,23 @@
         <package android:name="com.ximalaya.ting.android.car"/>
         <package android:name="com.huawei.hicar"/>
         <package android:name="com.baidu.carlife"/>
+        <!-- Verified global & Chinese interconnect receivers (Group A/B research) -->
+        <package android:name="com.shihab.diplay"/>
+        <package android:name="com.shihab.diplay.hudtest"/>
+        <package android:name="com.andrerinas.headunitrevived"/>
+        <package android:name="com.google.android.projection.gearhead"/>
+        <package android:name="com.byd.hicar"/>
+        <package android:name="com.baidu.carlifevehicle"/>
+        <package android:name="com.carlink.car"/>
+        <package android:name="com.syu.carlink"/>
+        <package android:name="cn.manstep.phonemirrorBox"/>
+        <package android:name="com.zjinnova.zlink"/>
+        <package android:name="com.zjinnova.zlink5"/>
+        <package android:name="com.autokit"/>
+        <package android:name="com.suding.speedplay"/>
+        <package android:name="com.tlink.carplay"/>
+        <package android:name="com.carbit"/>
+        <package android:name="cn.kuwo.kwmusicauto"/>
     </queries>
 
     <!-- requestLegacyExternalStorage: Android 10 sigue leyendo la memoria como antes (los .map, la copia de seguridad).

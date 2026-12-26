@@ -363,6 +363,16 @@ func TestOfflineChineseIntentFallback(t *testing.T) {
 		{"帮我解锁车门", "byd_control_door_lock"},
 		{"开启午休模式", "dshgo_scene_macro"},
 		{"清除故障码", "obd_diagnose_health"},
+		{"查看最近行程和实际续航", "byd_trip_energy_ledger"},
+		{"trip stats", "byd_trip_energy_ledger"},
+		{"开启哨兵模式", "byd_sentry_guardian"},
+		{"12V状态", "byd_sentry_guardian"},
+		{"arm sentry", "byd_sentry_guardian"},
+		{"预览遥测 企业微信", "byd_telemetry_push"},
+		{"push telemetry home assistant", "byd_telemetry_push"},
+		{"导航音乐分屏", "byd_split_interconnect"},
+		{"打开DiPlay", "byd_split_interconnect"},
+		{"split screen", "byd_split_interconnect"},
 	}
 	for _, tc := range cases {
 		agent, _ := NewAgent(provider, Options{
@@ -381,6 +391,35 @@ func TestOfflineChineseIntentFallback(t *testing.T) {
 		if !strings.Contains(res.Text, tc.tool) {
 			t.Fatalf("expected summary referencing %s, got %q", tc.tool, res.Text)
 		}
+	}
+}
+
+func TestSafetyGateWave2Rules(t *testing.T) {
+	gate := NewSafetyGate(nil)
+
+	if dec := gate.Evaluate(context.Background(), "byd_trip_energy_ledger", map[string]any{}, VehicleContext{SpeedKmh: 90}); !dec.Allowed || dec.Tier != SafeRead {
+		t.Fatalf("expected trip ledger SafeRead allowed, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "byd_sentry_guardian", map[string]any{"action": "status"}, VehicleContext{SpeedKmh: 0}); dec.Tier != SafeRead {
+		t.Fatalf("expected sentry status SafeRead, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "byd_sentry_guardian", map[string]any{"action": "arm"}, VehicleContext{SpeedKmh: 0}); dec.Tier != CabinActuation {
+		t.Fatalf("expected sentry arm CabinActuation, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "byd_telemetry_push", map[string]any{"action": "preview"}, VehicleContext{SpeedKmh: 0}); dec.Tier != SafeRead {
+		t.Fatalf("expected telemetry preview SafeRead, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "byd_telemetry_push", map[string]any{"action": "push"}, VehicleContext{SpeedKmh: 0}); dec.Tier != CabinActuation {
+		t.Fatalf("expected telemetry push CabinActuation, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "byd_split_interconnect", map[string]any{"action": "detect"}, VehicleContext{SpeedKmh: 80}); !dec.Allowed || dec.Tier != SafeRead {
+		t.Fatalf("expected split detect SafeRead allowed, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "byd_split_interconnect", map[string]any{"action": "split_screen"}, VehicleContext{SpeedKmh: 30}); !dec.Allowed || dec.Tier != CabinActuation {
+		t.Fatalf("expected split_screen allowed at 30 km/h, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "byd_split_interconnect", map[string]any{"action": "split_screen"}, VehicleContext{SpeedKmh: 31}); dec.Allowed || !strings.Contains(dec.Reason, "30 km/h") {
+		t.Fatalf("expected split_screen blocked > 30 km/h, got %+v", dec)
 	}
 }
 

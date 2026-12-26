@@ -530,7 +530,7 @@ func (p *OfflineProvider) StreamComplete(_ context.Context, req CompletionReques
 		}, nil
 	}
 
-	reply := "当前为离线确定性模式，暂未识别具体车控指令。支持：查电量/胎压/续航、空调温度与除霜、座椅通风/加热、车窗/天窗/遮阳帘、空气净化、门锁、驾驶模式/保电/动能回收、高德导航、播放音乐、媒体控制、打开应用、OBD诊断、DM-i能耗建议、保养管理、天气空气、场景宏。"
+	reply := "当前为离线确定性模式，暂未识别具体车控指令。支持：查电量/胎压/续航、行程能耗账本/实际续航、哨兵守卫/12V电瓶保护、车况遥测预览/推送、分屏与手机互联（CarPlay/DiPlay/DiAuto/HiCar/CarLife）、空调、座椅通风/加热、车窗/天窗/遮阳帘、空气净化、门锁、驾驶模式/保电/动能回收、高德导航、播放音乐、媒体控制、打开应用、OBD诊断、DM-i能耗建议、保养管理、天气空气、场景宏。"
 	return p.emitText(reply, "未命中离线车控规则，返回支持清单", cb), nil
 }
 
@@ -606,6 +606,81 @@ func matchChineseIntent(raw, lower string) (ToolCall, string, bool) {
 			Name:      name,
 			Arguments: string(b),
 		}, reason, true
+	}
+
+	// Telemetry push / preview (WeCom / DingTalk / Feishu / Home Assistant / ABRP)
+	if containsAny(raw, "推送车况", "发送车况", "企业微信", "钉钉", "飞书", "预览遥测", "遥测推送") ||
+		containsAny(lower, "home assistant", "home_assistant", "wecom", "dingtalk", "feishu", "abrp", "push telemetry", "preview telemetry") {
+		target := "configured"
+		switch {
+		case containsAny(raw, "企业微信") || strings.Contains(lower, "wecom"):
+			target = "wecom"
+		case containsAny(raw, "钉钉") || strings.Contains(lower, "dingtalk"):
+			target = "dingtalk"
+		case containsAny(raw, "飞书") || strings.Contains(lower, "feishu"):
+			target = "feishu"
+		case containsAny(lower, "home assistant", "home_assistant"):
+			target = "home_assistant"
+		case strings.Contains(lower, "abrp"):
+			target = "abrp"
+		}
+		action := "push"
+		if containsAny(raw, "预览") || strings.Contains(lower, "preview") {
+			action = "preview"
+		}
+		return makeTC("byd_telemetry_push", map[string]any{"action": action, "target": target}, "命中车况遥测预览/推送指令")
+	}
+
+	// Sentry / parking guard / 12V guardian
+	if containsAny(raw, "开启哨兵", "打开哨兵", "关闭哨兵", "停用哨兵", "哨兵模式", "哨兵状态", "哨兵事件", "驻车守卫", "电瓶保护", "12V状态") ||
+		containsAny(lower, "12v状态", "sentry mode", "sentry status", "sentry events", "arm sentry", "disarm sentry", "parking guard", "12v status") {
+		action := "status"
+		switch {
+		case containsAny(raw, "关闭", "停用", "撤防") || containsAny(lower, "disarm", "turn off"):
+			action = "disarm"
+		case containsAny(raw, "开启", "打开", "布防") || containsAny(lower, "arm sentry", "turn on"):
+			action = "arm"
+		case containsAny(raw, "事件", "记录", "报警") || strings.Contains(lower, "event"):
+			action = "events"
+		}
+		return makeTC("byd_sentry_guardian", map[string]any{"action": action}, "命中哨兵守卫/12V电瓶保护指令")
+	}
+
+	// Trip / charge / vampire-drain ledger
+	if containsAny(raw, "最近行程", "行程统计", "行程账本", "能耗趋势", "充电记录", "实际续航", "真实续航", "驻车掉电", "7天能耗") ||
+		containsAny(lower, "trip stats", "trip ledger", "projected range", "vampire drain", "charge history") {
+		return makeTC("byd_trip_energy_ledger", map[string]any{"scope": "summary"}, "命中DM-i行程与能耗账本查询")
+	}
+
+	// Split screen & phone interconnect (before navigation/app launch)
+	if containsAny(raw, "开启分屏", "导航音乐分屏", "分屏", "投屏互联", "手机互联", "检测互联") ||
+		containsAny(lower, "split screen", "split_screen", "carplay", "android auto", "androidauto", "hicar", "carlife", "carlink", "diplay", "diauto") {
+		args := map[string]any{}
+		switch {
+		case containsAny(raw, "分屏") || containsAny(lower, "split screen", "split_screen"):
+			args["action"] = "split_screen"
+		case containsAny(raw, "检测", "有哪些", "已安装") || strings.Contains(lower, "detect"):
+			args["action"] = "detect"
+		default:
+			args["action"] = "interconnect"
+			switch {
+			case strings.Contains(lower, "diplay"):
+				args["protocol"] = "diplay"
+			case strings.Contains(lower, "diauto"):
+				args["protocol"] = "diauto"
+			case strings.Contains(lower, "carplay"):
+				args["protocol"] = "carplay"
+			case containsAny(lower, "android auto", "androidauto"):
+				args["protocol"] = "androidauto"
+			case strings.Contains(lower, "hicar"):
+				args["protocol"] = "hicar"
+			case strings.Contains(lower, "carlife"):
+				args["protocol"] = "carlife"
+			case strings.Contains(lower, "carlink"):
+				args["protocol"] = "carlink"
+			}
+		}
+		return makeTC("byd_split_interconnect", args, "命中分屏编排/手机互联指令")
 	}
 
 	// Scene macros

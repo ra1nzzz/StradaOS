@@ -77,7 +77,45 @@ public final class DshGoOfflineIntent {
             return call("obd_diagnose_health", obj("action", "read"), "故障诊断");
         }
 
-        // 4. Maintenance / energy advisor / weather / cabin air.
+        // 4. Maintenance / energy advisor / trip ledger / sentry / telemetry / weather / cabin air.
+        if (containsAny(lower, "最近行程", "行程记录", "行程统计", "能耗趋势", "电耗趋势", "7日能耗", "七日能耗",
+                "充电记录", "实际续航", "真实续航", "预估续航", "驻车掉电", "掉电统计",
+                "trip stats", "trip ledger", "projected range", "vampire drain", "charge history")) {
+            String scope = containsAny(lower, "充电记录", "charge history") ? "charges"
+                    : containsAny(lower, "掉电", "vampire drain") ? "drains"
+                    : containsAny(lower, "趋势", "7日", "七日") ? "daily"
+                    : containsAny(lower, "实际续航", "真实续航", "预估续航", "projected range") ? "range"
+                    : containsAny(lower, "行程", "trip") ? "trips"
+                    : "summary";
+            return call("byd_trip_energy_ledger", obj("scope", scope), "行程与能耗账本");
+        }
+        if (containsAny(lower, "开启哨兵", "打开哨兵", "启动哨兵", "关闭哨兵", "关掉哨兵", "退出哨兵",
+                "哨兵模式", "哨兵状态", "哨兵事件", "哨兵记录", "驻车守卫", "电瓶保护", "12v状态", "12v电压",
+                "12v电瓶", "小电瓶", "sentry mode", "sentry status", "sentry events", "arm sentry", "disarm sentry",
+                "turn on sentry", "turn off sentry", "parking guard")) {
+            String action = containsAny(lower, "关闭哨兵", "关掉哨兵", "退出哨兵", "撤防", "disarm", "turn off sentry") ? "disarm"
+                    : containsAny(lower, "开启哨兵", "打开哨兵", "启动哨兵", "布防", "arm sentry", "turn on sentry") ? "arm"
+                    : containsAny(lower, "事件", "记录", "日志", "events") ? "events"
+                    : "status";
+            String label = "arm".equals(action) ? "开启驻车哨兵"
+                    : "disarm".equals(action) ? "关闭驻车哨兵"
+                    : "events".equals(action) ? "哨兵事件记录"
+                    : "哨兵与12V状态";
+            return call("byd_sentry_guardian", obj("action", action), label);
+        }
+        if (containsAny(lower, "推送车况", "发送车况", "车况推送", "推送遥测", "预览遥测", "遥测预览",
+                "企业微信", "钉钉", "飞书", "home assistant", "homeassistant", "abrp",
+                "push telemetry", "preview telemetry", "send telemetry")) {
+            String target = containsAny(lower, "企业微信", "wecom") ? "wecom"
+                    : containsAny(lower, "钉钉", "dingtalk") ? "dingtalk"
+                    : containsAny(lower, "飞书", "feishu") ? "feishu"
+                    : containsAny(lower, "home assistant", "homeassistant") ? "home_assistant"
+                    : lower.contains("abrp") ? "abrp"
+                    : "configured";
+            String action = containsAny(lower, "预览", "preview", "查看", "看下", "看一下") ? "preview" : "push";
+            JSONObject a = obj2("action", action, "target", target);
+            return call("byd_telemetry_push", a, "preview".equals(action) ? "预览遥测报告" : "推送车况遥测");
+        }
         if (containsAny(lower, "保养提醒", "保养", "首保", "机油", "换油")) {
             return call("dmi_maintenance_manager", obj("action", "status"), "保养提醒");
         }
@@ -302,7 +340,31 @@ public final class DshGoOfflineIntent {
             return call("byd_query_vehicle_status", obj("scope", "all"), "查询车辆状态");
         }
 
-        // 12. App launching (after hardware commands so "打开空调/天窗" never triggers app launch).
+        // 11.5 Split-screen & phone interconnect (before generic OPEN_APP).
+        if (containsAny(lower, "开启分屏", "打开分屏", "导航音乐分屏", "分屏模式", "分屏",
+                "split screen", "split_screen",
+                "carplay", "android auto", "androidauto", "hicar", "carlife", "carlink",
+                "diplay", "diauto", "投屏互联", "手机互联", "互联应用")) {
+            if (containsAny(lower, "分屏", "split screen", "split_screen")) {
+                return call("byd_split_interconnect", obj("action", "split_screen"), "开启导航音乐分屏");
+            }
+            if (containsAny(lower, "检测", "有哪些", "已安装", "支持什么", "互联应用", "detect")) {
+                return call("byd_split_interconnect", obj("action", "detect"), "检测手机互联应用");
+            }
+            String proto = lower.contains("diplay") ? "diplay"
+                    : lower.contains("diauto") ? "diauto"
+                    : lower.contains("carplay") ? "carplay"
+                    : containsAny(lower, "android auto", "androidauto") ? "androidauto"
+                    : lower.contains("hicar") ? "hicar"
+                    : lower.contains("carlife") ? "carlife"
+                    : lower.contains("carlink") ? "carlink"
+                    : "";
+            JSONObject a = obj("action", "interconnect");
+            if (!proto.isEmpty()) put(a, "protocol", proto);
+            return call("byd_split_interconnect", a, proto.isEmpty() ? "投屏互联" : ("连接 " + proto));
+        }
+
+        // 12. App launching (after hardware commands so "打开空调/天窗/哨兵/CarPlay" never triggers app launch).
         if (containsAny(lower, "360全景", "全景影像", "打开360")) {
             return call("car_launch_app", obj("app_name", "360全景"), "打开 360 全景");
         }
@@ -324,6 +386,9 @@ public final class DshGoOfflineIntent {
             + "• 车窗：打开天窗 / 透气 / 关闭所有车窗 / 打开遮阳帘\n"
             + "• 门锁：锁车 / 解锁车门（需停稳确认）\n"
             + "• 绿净与查询：打开绿净 / 车内PM2.5 / 胎压多少 / 剩余电量 / 故障诊断\n"
+            + "• 行程与能耗：最近行程 / 能耗趋势 / 充电记录 / 实际续航 / 驻车掉电\n"
+            + "• 哨兵与遥测：开启哨兵 / 关闭哨兵 / 12V状态 / 预览遥测 / 推送车况到企业微信\n"
+            + "• 互联与分屏：开启分屏 / 打开CarPlay / 打开HiCar / 打开CarLife / 投屏互联\n"
             + "• 导航与媒体：导航回家 / 附近充电站 / 导航去深圳北站 / 播放周杰伦的晴天 / 下一首\n"
             + "• 场景宏：极速降温 / 冬季暖车 / 雾霾绿净 / 长途保电 / 露营小憩\n"
             + "• 应用：打开360全景 / 打开汽水音乐 / 打开高德 / 打开B站";

@@ -14,8 +14,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Binds all 17 DshGoVehicleTools.DshGoVehicleAdapter methods to the real
- * StradaOS BYD Han DM-i (2022) HAL, China ecosystem helpers, OBD-II, and DtcInfo.
+ * Binds all 20 DshGoVehicleTools.DshGoVehicleAdapter methods to the real
+ * StradaOS BYD Han DM-i (2022) HAL, China ecosystem helpers, trip ledger,
+ * sentry/telemetry guardian, cabin automation, OBD-II, and DtcInfo.
  */
 public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapter {
 
@@ -47,6 +48,9 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         }
         if (!Double.isNaN(outdoorTempC)) {
             instance.lastOutdoorTempC = outdoorTempC;
+            try {
+                BydCabinAutomation.applyStartupRulesIfDue(instance.app, instance.snap(), outdoorTempC);
+            } catch (Throwable ignored) { }
         }
     }
 
@@ -619,6 +623,203 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         put(o, "scene", sc);
         put(o, "message", msg);
         return o;
+    }
+
+    @Override
+    public JSONObject queryTripEnergyLedger(JSONObject args) {
+        BydHal.Snapshot s = snap();
+        BydTripLedger ledger = BydTripLedger.getInstance(app);
+        if (s.demoMode) {
+            ledger.seedDemoHistoryIfEmpty(s.trim, s.timestampMs > 0 ? s.timestampMs : System.currentTimeMillis());
+        }
+        JSONObject full = ledger.toSummaryJson(s);
+        String scope = args != null ? args.optString("scope", "summary").trim().toLowerCase(Locale.US) : "summary";
+        JSONObject o = new JSONObject();
+        put(o, "ok", true);
+        put(o, "scope", scope);
+        if ("trips".equals(scope)) {
+            put(o, "trips", full.optJSONArray("trips"));
+            put(o, "message", "已读取最近 " + (full.optJSONArray("trips") != null ? full.optJSONArray("trips").length() : 0) + " 条行驶行程记录。");
+        } else if ("charges".equals(scope)) {
+            put(o, "charges", full.optJSONArray("charges"));
+            put(o, "lfp_calibration_due", full.optBoolean("lfp_calibration_due", false));
+            put(o, "message", "已读取最近 " + (full.optJSONArray("charges") != null ? full.optJSONArray("charges").length() : 0)
+                + " 条充电记录" + (full.optBoolean("lfp_calibration_due", false) ? "（建议慢充至 100% 校准刀片电池）。" : "。"));
+        } else if ("drains".equals(scope)) {
+            put(o, "parked_drains", full.optJSONArray("parked_drains"));
+            put(o, "message", "已读取驻车掉电检测记录（" + (full.optJSONArray("parked_drains") != null ? full.optJSONArray("parked_drains").length() : 0) + " 条）。");
+        } else if ("daily".equals(scope)) {
+            put(o, "daily_7d", full.optJSONArray("daily_7d"));
+            put(o, "rolling_kwh_per_100km", full.opt("rolling_kwh_per_100km"));
+            put(o, "recent_50km_kwh_per_100km", full.opt("recent_50km_kwh_per_100km"));
+            put(o, "message", "已读取近 7 天 DM-i 能耗与里程趋势。");
+        } else if ("range".equals(scope)) {
+            put(o, "bms_ev_range_km", full.opt("bms_ev_range_km"));
+            put(o, "projected_ev_range_km", full.opt("projected_ev_range_km"));
+            put(o, "range_realism_ratio", full.opt("range_realism_ratio"));
+            put(o, "rolling_kwh_per_100km", full.opt("rolling_kwh_per_100km"));
+            put(o, "recent_50km_kwh_per_100km", full.opt("recent_50km_kwh_per_100km"));
+            put(o, "message", String.format(Locale.US,
+                "表显纯电续航 %s km，实测折算续航 %s km（近 50 km 能耗 %s kWh/100km）。",
+                full.opt("bms_ev_range_km"), full.opt("projected_ev_range_km"), full.opt("recent_50km_kwh_per_100km")));
+        } else {
+            o = full;
+            put(o, "ok", true);
+            put(o, "scope", "summary");
+            put(o, "message", String.format(Locale.US,
+                "汉 DM-i 行程账本：表显纯电 %s km / 实测预估 %s km，滚动能耗 %s kWh/100km，行程 %d 条 / 充电 %d 条。",
+                full.opt("bms_ev_range_km"),
+                full.opt("projected_ev_range_km"),
+                full.opt("rolling_kwh_per_100km"),
+                full.optJSONArray("trips") != null ? full.optJSONArray("trips").length() : 0,
+                full.optJSONArray("charges") != null ? full.optJSONArray("charges").length() : 0));
+        }
+        return o;
+    }
+
+    @Override
+    public JSONObject manageSentryGuardian(JSONObject args) {
+        BydHal.Snapshot s = snap();
+        BydTripLedger ledger = BydTripLedger.getInstance(app);
+        BydSentryTelemetry sentry = BydSentryTelemetry.getInstance(app);
+        String action = args != null ? args.optString("action", "status").trim().toLowerCase(Locale.US) : "status";
+        JSONObject ledgerJson = ledger.toSummaryJson(s);
+
+        if ("arm".equals(action)) {
+            BydSentryTelemetry.BatteryHealth h = BydSentryTelemetry.evaluate12VGuardian(s.voltage12V, s.socPct);
+            if (h == BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF) {
+                JSONObject o = sentry.toSentryJson(s, ledgerJson);
+                put(o, "ok", false);
+                put(o, "message", "12V 小电瓶或高压电量低于保护阈值（11.8V / 15%），已拒绝开启本地驻车哨兵。");
+                return o;
+            }
+            sentry.setArmed(app, true);
+            JSONObject o = sentry.toSentryJson(s, ledgerJson);
+            put(o, "ok", true);
+            put(o, "message", "已开启本地零流量驻车哨兵与 12V 护电守护。");
+            return o;
+        }
+        if ("disarm".equals(action)) {
+            sentry.setArmed(app, false);
+            JSONObject o = sentry.toSentryJson(s, ledgerJson);
+            put(o, "ok", true);
+            put(o, "message", "已关闭本地驻车哨兵。");
+            return o;
+        }
+        JSONObject o = sentry.toSentryJson(s, ledgerJson);
+        put(o, "ok", true);
+        if ("events".equals(action)) {
+            JSONArray evs = o.optJSONArray("events");
+            put(o, "message", "当前共有 " + (evs != null ? evs.length() : 0) + " 条驻车哨兵/护电记录。");
+        } else {
+            BydSentryTelemetry.BatteryHealth h = BydSentryTelemetry.evaluate12VGuardian(s.voltage12V, s.socPct);
+            put(o, "message", String.format(Locale.US,
+                "驻车哨兵：%s，12V 护电状态：%s（%s），自动断电保护：%s。",
+                sentry.isArmed() ? "已布防" : "未开启",
+                h.name(),
+                s.voltage12V != null ? String.format(Locale.US, "%.1fV", s.voltage12V.floatValue()) : "无读数",
+                sentry.isAutoCutoffTriggered() ? "已触发" : "正常"));
+        }
+        return o;
+    }
+
+    @Override
+    public JSONObject pushTelemetryReport(JSONObject args) {
+        BydHal.Snapshot s = snap();
+        JSONObject ledgerJson = BydTripLedger.getInstance(app).toSummaryJson(s);
+        String action = args != null ? args.optString("action", "preview").trim().toLowerCase(Locale.US) : "preview";
+        String target = args != null ? args.optString("target", "configured").trim().toLowerCase(Locale.US) : "configured";
+        String note = args != null ? args.optString("note", "") : "";
+
+        if ("push".equals(action)) {
+            // URL is strictly read from SharedPreferences inside pushToConfiguredWebhook; raw URL args are ignored.
+            BydHal.OpResult r = BydSentryTelemetry.pushToConfiguredWebhook(app, s, ledgerJson, target, note);
+            return opToJson(r);
+        }
+
+        String effTarget = "configured".equals(target)
+            ? prefs().getString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, "wecom").trim().toLowerCase(Locale.US)
+            : target;
+        JSONObject payload;
+        double[] ll = currentLatLon();
+        if ("dingtalk".equals(effTarget)) {
+            payload = BydSentryTelemetry.buildDingTalkPayload(s, ledgerJson, note);
+        } else if ("feishu".equals(effTarget)) {
+            payload = BydSentryTelemetry.buildFeishuPayload(s, ledgerJson, note);
+        } else if ("home_assistant".equals(effTarget)) {
+            payload = BydSentryTelemetry.buildHomeAssistantPayload(s, ledgerJson);
+        } else if ("abrp".equals(effTarget)) {
+            payload = BydSentryTelemetry.buildAbrpPayload(s, ledgerJson, ll[0], ll[1]);
+        } else {
+            payload = BydSentryTelemetry.buildWeComPayload(s, ledgerJson, note);
+        }
+        JSONObject o = new JSONObject();
+        put(o, "ok", true);
+        put(o, "action", "preview");
+        put(o, "target", effTarget);
+        put(o, "webhook_configured", prefs().getString(BydSentryTelemetry.PREF_WEBHOOK_URL, "").trim().length() > 0);
+        put(o, "payload", payload);
+        put(o, "message", "已生成 " + effTarget + " 遥测报文预览（未发送外网）。");
+        return o;
+    }
+
+    @Override
+    public JSONObject controlSplitInterconnect(JSONObject args) {
+        String action = args != null ? args.optString("action", "detect").trim().toLowerCase(Locale.US) : "detect";
+        JSONObject o = new JSONObject();
+        if ("interconnect".equals(action)) {
+            String target = args != null ? args.optString("protocol", args.optString("primary_pkg", "diplay")) : "diplay";
+            boolean ok = BydCarActions.launchInterconnect(app, target);
+            put(o, "ok", ok);
+            put(o, "action", "interconnect");
+            put(o, "target", target);
+            put(o, "message", ok ? ("已尝试启动手机互联：" + target + "。") : ("未在当前车机检测到可用的手机互联应用：" + target + "。"));
+            return o;
+        }
+        if ("split_screen".equals(action)) {
+            String pNav = args != null ? args.optString("primary_pkg", "") : "";
+            String pMedia = args != null ? args.optString("secondary_pkg", "") : "";
+            if (pNav.trim().length() == 0) {
+                pNav = firstInstalledPkg(new String[]{"com.byd.automap", "com.autonavi.amapauto", "com.byd.launchermap", "com.baidu.naviauto"});
+            }
+            if (pMedia.trim().length() == 0) {
+                pMedia = firstInstalledPkg(new String[]{"com.luna.music.car", "com.tencent.qqmusiccar", "cn.kuwo.kwmusiccar", "com.netease.cloudmusic.iot"});
+            }
+            boolean ok = BydCarActions.launchSplitScreenPair(app, pNav, pMedia);
+            put(o, "ok", ok);
+            put(o, "action", "split_screen");
+            put(o, "primary_pkg", pNav);
+            put(o, "secondary_pkg", pMedia);
+            put(o, "message", ok ? ("已请求分屏启动：" + pNav + " + " + pMedia + "。") : "当前环境不支持或未找到可分屏的导航/音乐应用。");
+            return o;
+        }
+        List<String[]> found = BydCarActions.detectInstalledInterconnectApps(app);
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < found.size(); i++) {
+            String[] row = found.get(i);
+            JSONObject item = new JSONObject();
+            put(item, "pkg", row[0]);
+            put(item, "label", row[1]);
+            put(item, "protocol", row[2]);
+            arr.put(item);
+        }
+        put(o, "ok", true);
+        put(o, "action", "detect");
+        put(o, "count", arr.length());
+        put(o, "installed_apps", arr);
+        put(o, "message", arr.length() > 0 ? ("检测到 " + arr.length() + " 个已安装的手机互联接收端。") : "当前未检测到第三方 CarPlay/AA/HiCar/CarLife 接收端。");
+        return o;
+    }
+
+    private String firstInstalledPkg(String[] pkgs) {
+        if (pkgs == null || pkgs.length == 0) return "";
+        try {
+            android.content.pm.PackageManager pm = app.getPackageManager();
+            for (int i = 0; i < pkgs.length; i++) {
+                if (pm.getLaunchIntentForPackage(pkgs[i]) != null) return pkgs[i];
+            }
+        } catch (Throwable ignored) { }
+        return pkgs[0];
     }
 
     private double[] currentLatLon() {

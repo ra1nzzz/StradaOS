@@ -1,7 +1,9 @@
 # StradaOS × 2022 款比亚迪汉 DM-i（中国版）与 DSHGO 智能体运行时指南
 
-本文档面向 **2022 款比亚迪汉 DM-i（121KM / 242KM）** 及 **DiLink 4.0（15.6 英寸可旋转 Pad，1920×1080）** 车机用户，说明如何安全、合规地部署 StradaOS 中国版适配层、国内导航/音频/空气质量生态，以及内置 **DSHGO 智能副驾** 与独立 Go 守护进程 `dshgo-car-agent`。
+本文档面向 **2022 款比亚迪汉 DM-i（121KM / 242KM）** 及 **DiLink 4.0（15.6 英寸可旋转 Pad，1920×1080）** 车机用户，说明如何安全、合规地部署 StradaOS 中国版适配层、国内导航/音频/空气质量生态，以及内置 **DSHGO 智能副驾 v1.1.0** 与独立 Go 守护进程 `dshgo-car-agent`。
 
+> 📘 **生态横评报告**：参阅 [16 组（28 个）比亚迪 DiLink 与全球/中国车机开源项目深度横评与架构借鉴报告](CAR-PROJECTS-BENCHMARK-CN.md)。
+>
 > **安全与合规声明**：StradaOS 全程**不使用** `FakeContext`、隐藏签名伪造或任何权限绕过手段。所有 BYD D++ 车控接口仅通过真实 `ApplicationContext` 反射调用；若车机未授予对应权限，系统会优雅降级并展示清晰授权指引，也可随时开启「演示仿真沙盒模式」进行无实车体验。
 
 ---
@@ -65,33 +67,50 @@ adb shell pm grant $PKG android.permission.BYDAUTO_INSTRUMENT_COMMON
 
 ---
 
-## 三、中国生态适配（高德 / 汽水音乐 / GB 3095-2012 AQI）
+## 三、中国生态适配（高德 / 汽水音乐 / 酷我 + LRC / 农历 / 空气质量）
 
-1. **高德中国道路图与 GCJ-02 坐标系**：
+1. **高德中国道路图、GCJ-02 与扩展 HUD（`ChinaCarNav`）**：
    - `LiveMapView` 内置 `高德中国道路图`（索引 7，`webrd01.is.autonavi.com`，最大缩放 18 级，深色模式自动适配）。
    - 当使用 GCJ-02 图源且车辆位于中国大陆范围内时，GPS 定位、路线折线、途经点、测速雷达、事件与目的地自动由 WGS-84 转换为 GCJ-02 渲染；点击/探索反查坐标时自动逆转换回 WGS-84；海外及 OSM 图源保持 100% 原生 WGS-84。
    - 中文环境下未手动固定图源且 OSM 不可达时，自动平滑回退至高德中国道路图。
-2. **导航联动（`ChinaCarNav`）**：
-   - 支持 `bydautomap://`、`androidauto://`（高德车机版）、高德手机版及百度地图车机版 URI 与高德标准广播（回家、去公司、附近充电站、关键词/周边搜索、退出导航、HUD 路况接收）。
-   - 可选配置 **高德开放平台 Web Key（`amap_key`）** 以启用高德 POI 搜索（结果自动 GCJ-02 → WGS-84）与逆地理编码（支持直辖市 `city: []` 兼容）。
-3. **音乐与封面（`ChinaCarMedia`）**：
-   - 自动将汽水音乐车机版（`com.luna.music.car`）、QQ 音乐车机版、网易云音乐车机版、酷狗/酷我/喜马拉雅等纳入音乐包列表。
-   - 支持汽水音乐 `AUTOVOICE` 点歌、歌单、播放模式与收藏指令，以及 38 个常见车机应用中文别名启动。
-   - `CoverFetch` 在中文环境、包含 CJK 字符或海外音乐库未命中时，自动回退国内音源封面抓取（iTunes CN / 网易云音乐）并缓存于 `cacheDir/covers/`。
-4. **空气质量与绿净联动（`ChinaWeatherAir`）**：
-   - 严格按照 **GB 3095-2012 / HJ 633-2012** 分段断点计算 IAQI / AQI 与等级标签（优 / 良 / 轻度污染 / 中度污染 / 重度污染 / 严重污染）。
-   - 可选配置 **和风天气 Key（`qweather_key`）**；留空时自动回退 Open-Meteo 空气质量接口。
-   - `Weather.Now` 附带 `pm25`、`aqi` 与 `aqiLabel`，并联动给出车内通风/绿净负离子建议。
+   - 支持 `bydautomap://`、`androidauto://`（高德车机版）、高德手机版及百度地图车机版 URI；扩展 `HudState` 解析 `NEW_ICON`、`CAMERA_SPEED`/`CAMERA_DIST`、`DRIVE_WAYS`/`LANE_INFO`、`ETA_TEXT`、`ROUNG_ABOUT_NUM` 并输出 `maneuverArrow` 与 `toJson()`。
+   - 可选配置 **高德开放平台 Web Key（`amap_key`）** 以启用高德 POI 搜索（结果自动 GCJ-02 → WGS-84）与逆地理编码。
+2. **音乐、酷我车机广播、`.lrc` 歌词与封面（`ChinaCarMedia`）**：
+   - 自动将汽水音乐车机版（`com.luna.music.car`）、QQ 音乐车机版、网易云音乐车机版、酷狗/酷我（`cn.kuwo.kwmusiccar`）/喜马拉雅等纳入音乐包列表。
+   - 支持汽水音乐 `AUTOVOICE` 点歌、歌单、播放模式（`{"pattern":"RANDOM"}`）与收藏指令；新增酷我车机 11 个标准 `cn.kuwo.kwmusicauto.action.*` 动作（绝不伪造 `com.netease.cloudmusic.iot` 包名）。
+   - 内置纯 Java 8 `.lrc` 同步歌词解析器（支持 `[mm:ss.xx]`/`[mm:ss.xxx]`/`[mm:ss]`、多时间戳、`[offset:+/-ms]` 与二分检索）。
+   - `CoverFetch` 在中文环境、包含 CJK 字符或海外音乐库未命中时，自动回退国内音源封面抓取（iTunes CN / 网易云音乐）。
+3. **离线农历与空气质量（`ChinaLunar` & `ChinaWeatherAir`）**：
+   - 内置 `1900–2100` 纯 Java 农历查询表（干支、生肖、闰月、24 节气与常见传统/公历节日），于「比亚迪车控舱」头部实时展示。
+   - 严格按照 **GB 3095-2012 / HJ 633-2012** 计算 IAQI / AQI 与等级标签；可选配置 `qweather_key`，留空自动回退 Open-Meteo。
 
 ---
 
-## 四、内置 DSHGO 智能副驾与国内大模型渠道
+## 四、行程账本、12V 护电哨兵、智能自动化与分屏互联（v1.1.0）
 
-在主界面 Dock / 设置中可快捷启动 **「DSHGO 智能副驾」** 与 **「比亚迪车控舱」**（另提供「360° 全景影像」「附近充电站」快捷按钮）。
+在 **比亚迪车控舱 → 「行程哨兵与互联」** 第 5 个标签页中集成：
+
+1. **DM-i 行程与实测续航账本（`BydTripLedger`）**：
+   - `P → D/R/N → P` 自动记录行程（过滤 `< 0.2 km` 且 `< 60 s` 微移动，上限 30 条），充电会话（含 `>= 15 kW` 快充标记与超过 30 天触发的 LFP 刀片电池满充校准提示，上限 20 条），以及驻车 `>= 1 h` 且里程变化 `< 1 km` 的掉电追踪（`%/天`，上限 15 条）。
+   - 滚动加权 `kWh/100km` 与近 50km 能耗对比表显与实测预估纯电续航；支持近 7 天按日汇总趋势（`java.util.Calendar`，上限 14 天）。
+2. **12V 双重护电与零流量本地哨兵（`BydSentryTelemetry`）**：
+   - 护电分级：`NORMAL`、`LOW_WARN`（`< 12.2 V` 或 `SOC < 20%`）、`CRITICAL_CUTOFF`（`< 11.8 V` 或 `SOC < 15%`）。
+   - 驻车哨兵零云端轮询，本地记录异常事件（上限 50 条：锁车开门、驻车未锁超 3 分钟、胎压异常/压差 `>= 25 kPa`、车内 `PM2.5 >= 115`）；触发 `CRITICAL_CUTOFF` 时自动撤防并锁存保护标志。
+   - 支持 **企微 / 钉钉 / 飞书 / Home Assistant / ABRP** 报文预览与配置化推送；**安全防护**：工具 Schema 严禁传入任意 `url`，运行时强制校验 `isAllowedWebhookUrl`（公网须 HTTPS、HTTP 仅限 RFC1918 局域网 IP、拒绝回环/`169.254.*`/含账号密码 URL），且 `CRITICAL_CUTOFF` 时禁止推送。
+3. **座舱智能自动化与方向盘语音键（`BydCabinAutomation`）**：
+   - 设置开关：`byd_sw_voice`（方向盘 `320`/`328` 与系统语音键 `231`/`219`/`84` 一键呼出 DSHGO，不抢占 `312`/返回/媒体键）、`byd_auto_seat_thermal`（`>= 30°C` 主驾高档通风、`<= 10°C` 座椅与方向盘加热）、`byd_auto_purifier_pm25`（`PM2.5 >= 75` 开启绿净）。
+   - 电瓶非 `NORMAL` 时自动抑制自动化，带 30 分钟冷却周期。
+4. **DiLink 分屏与手机互联中心（`BydCarActions`）**：
+   - 内置 18 个已验证接收端目录（含 `com.shihab.diplay`、`.hudtest`、`com.andrerinas.headunitrevived`、`com.google.android.projection.gearhead`、`com.byd.hicar`、`com.huawei.hicar`、`com.baidu.carlifevehicle`、`com.baidu.carlife`、`com.carlink.car`、`com.syu.carlink`、`cn.manstep.phonemirrorBox`、`com.zjinnova.zlink[5]`、`com.autokit`、`com.suding.speedplay`、`com.tlink.carplay`、`net.easyconn.carman`、`com.carbit`），Play 版同步写入 `<queries>`。
+   - 支持导航+音乐一键分屏（`SDK_INT >= 24`，DiLink `START_IVI_PRIMARY`/`SECOND` + Android 标准并排回退）；**车速 `> 30 km/h` 时安全门控硬性拦截重排分屏**。
+
+---
+
+## 五、内置 DSHGO 智能副驾与国内大模型渠道（v1.1.0）
 
 ### 运行模式
-- **`embedded`（本机引擎）**：直接在车机端以 SSE 流式调用兼容 OpenAI 的大模型接口，完整支持 DeepSeek `reasoning_content` 折叠展示、多步工具调用与会话 JSONL 持久化（自动脱敏 `sk-...`、`Bearer ...`、`api_key=`）。
-- **`offline`（离线直控）**：无需联网或 API Key，通过确定性中文意图引擎直接响应空调、座椅通风/加热、天窗、门锁、充电站导航、汽水音乐点歌、场景宏、胎压电量查询及 360 全景。
+- **`embedded`（本机引擎）**：SSE 流式调用兼容 OpenAI 的大模型接口，完整支持 DeepSeek `reasoning_content` 折叠展示、多步工具调用与会话 JSONL 自动脱敏。
+- **`offline`（离线直控）**：无需联网或 API Key，通过确定性中英文意图引擎覆盖全部车控、行程账本、哨兵护电、遥测预览/推送、分屏与手机互联。
 - **`remote`（远程主机）**：连接外部局域网 `dshgo-car-agent` 或 DSH-Go 主机。
 
 ### 预设国内大模型渠道（`DshGoProviders` & `DtcInfo`）
@@ -104,67 +123,54 @@ adb shell pm grant $PKG android.permission.BYDAUTO_INSTRUMENT_COMMON
 | `moonshot` | Kimi（月之暗面） | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
 | `siliconflow` | 硅基流动（SiliconFlow） | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3` |
 
-### 16 个车控与生态工具及三层安全门控（`DshGoSafetyGate`）
-- **`SAFE_READ`**：`byd_query_vehicle_status`、`obd_diagnose_health(read)`、`dmi_energy_advisor`、`dmi_maintenance_manager(status)`、`china_weather_air` 等，任意车速自动允许。
-- **`CABIN_ACTUATION`**：空调、座椅通风/加热、方向盘加热、绿净、驾驶模式、导航、媒体、场景宏（`极速降温` / `冬季暖车` / `雾霾绿净` / `长途保电` / `露营小憩`）。**当车速 > 60 km/h 时**，完全打开车窗或天窗会自动降级为透气微开（`ventilate`），布艺遮阳帘除外。
-- **`HIGH_RISK`**：`byd_control_door_lock`、`obd_diagnose_health(action=clear_dtc)` / `obd_clear_dtc`。**当车速 > 1 km/h 时硬性拦截**；驻车停稳时必须弹出驾驶员确认卡片（60 秒超时默认拒绝 / 无确认通道 fail-closed）。
+### 20 个车控与生态工具及安全门控（`DshGoSafetyGate`）
+- **`SAFE_READ`**：`byd_query_vehicle_status`、`obd_diagnose_health(read)`、`dmi_energy_advisor`、`dmi_maintenance_manager(status)`、`china_weather_air`、`byd_trip_energy_ledger`、`byd_sentry_guardian(status/events)`、`byd_telemetry_push(preview)`、`byd_split_interconnect(detect)`。
+- **`CABIN_ACTUATION`**：空调、座椅通风/加热、方向盘加热、绿净、驾驶模式、导航、媒体、场景宏、`byd_sentry_guardian(arm/disarm)`、`byd_telemetry_push(push)`、`byd_split_interconnect(interconnect/split_screen)`。
+  - **车速 > 60 km/h**：完全打开车窗或天窗自动降级为透气微开（遮阳帘除外）。
+  - **车速 > 30 km/h**：**硬性拦截 `byd_split_interconnect(action=split_screen)`**。
+- **`HIGH_RISK`**：`byd_control_door_lock`、`obd_diagnose_health(action=clear_dtc)` / `obd_clear_dtc`。**车速 > 1 km/h 时硬性拦截**；驻车停稳时必须弹出驾驶员确认卡片（60 秒超时默认拒绝 / fail-closed）。
 
 ---
 
-## 五、移动端 dsh-Go 蜂巢扫码与 MCP 配对
+## 六、移动端 dsh-Go 蜂巢扫码与 MCP 配对（3 视图 / 20 工具）
 
-开启 **设置 → 车辆 → DSHGO 智能体运行时 → 启用 DSHGO 后台桥接服务** 后，内置 `DshGoBridgeServer` 默认监听 `127.0.0.1:18765`：
-- `GET /dsh-go/v1/capabilities`：运行时能力与车型信息
-- `GET /dsh-go/v1/contributions`：贡献视图列表（`byd.han.dmi/cockpit`）
+开启 **设置 → 车辆 → DSHGO 智能体运行时 → 启用 DSHGO 后台桥接服务** 后，内置 `DshGoBridgeServer` v1.1.0 默认监听 `127.0.0.1:18765`：
+- `GET /dsh-go/v1/capabilities`：运行时能力、`version: "1.1.0"` 与 `toolsCount: 20`
+- `GET /dsh-go/v1/contributions`：贡献视图清单（`byd.han.dmi/cockpit`、`byd.han.dmi/trips`、`byd.han.dmi/sentry`）
 - `GET /dsh-go/v1/views/byd.han.dmi/cockpit`：实时座舱 JSON 卡片视图
-- `POST /dsh-go/v1/invoke`：通过 `DshGoSafetyGate` 执行指定工具
+- `GET /dsh-go/v1/views/byd.han.dmi/trips`：DM-i 行程账本与实测续航视图
+- `GET /dsh-go/v1/views/byd.han.dmi/sentry`：12V 护电哨兵与遥测预览视图
+- `POST /dsh-go/v1/invoke`：通过 `DshGoSafetyGate` 执行指定工具或快捷动作
 - `GET /api/dsh/v1/sessions`、`POST /api/dsh/v1/prompt`：会话列表与对话入口
-- `POST /mcp`：标准 MCP JSON-RPC（`initialize`、`tools/list` 返回全部 16 个工具、`tools/call` 经安全门控执行）
+- `POST /mcp`：标准 MCP JSON-RPC（`initialize`、`tools/list` 返回全部 **20 个工具**、`tools/call` 经安全门控执行）
 
-如需手机端 `dsh-Go` 或局域网 MCP 客户端连接：
-1. 开启 **「局域网配对（MCP / dsh-Go）」**（此时绑定 `0.0.0.0:18765` 并**强制校验恒定时间 Bearer 令牌**，无有效令牌返回 HTTP 401）。
-2. 在 DSHGO 面板顶部点击配对二维码图标，使用手机扫码获取连接地址与令牌。
-3. 可随时在设置中点击 **「桥接服务状态与令牌」** 轮换令牌。
+如需手机端 `dsh-Go` 或局域网 MCP 客户端连接：开启 **「局域网配对（MCP / dsh-Go）」**（强制 Bearer 令牌恒定时间鉴权），并在 DSHGO 面板顶部扫码配对或随时在设置中轮换令牌。
 
 ---
 
-## 六、独立 Go `dshgo-car-agent` ARM64 交叉编译与运行
+## 七、独立 Go `dshgo-car-agent` ARM64 交叉编译与运行（v1.1.0）
 
-仓库 `dshgo-runtime/` 目录下提供零外部依赖的 Go 1.24 独立车端智能体守护进程（同时兼容 HTTP、MCP HTTP、MCP Stdio 及代理转发到 Android 桥接服务）。
+仓库 `dshgo-runtime/` 目录下提供零外部依赖的 Go 1.24 独立车端智能体守护进程（已与 Android 端对齐至 v1.1.0 / 20 工具 / 3 视图，同时支持 `AndroidProxyBridge`）。
 
-### 交叉编译 Android ARM64
 ```bash
 cd dshgo-runtime
 bash build-android-arm64.sh
 file dist/dshgo-car-agent-android-arm64
-```
-产物位于 `dshgo-runtime/dist/dshgo-car-agent-android-arm64`（stripped `ELF 64-bit LSB pie executable, ARM aarch64`）。
 
-### 常用运行方式
-```bash
-# 1) 离线直控守护进程（仅本机回环，免令牌）
-./dshgo-car-agent-android-arm64 --listen 127.0.0.1:18766 --provider offline --trim 242
+# 运行测试与静态检查
+go vet ./...
+go test -v -race -timeout 60s ./...
 
-# 2) 连接 DeepSeek 并代理车控到 StradaOS Android 桥接服务（非回环监听强制要求 --auth-token）
+# 离线直控守护进程（仅本机回环，免令牌）
+./dist/dshgo-car-agent-android-arm64 --listen 127.0.0.1:18766 --provider offline --trim 242
+
+# 连接 DeepSeek 并代理车控到 StradaOS Android 桥接服务（非回环监听强制要求 --auth-token）
 export DEEPSEEK_API_KEY="sk-your-key"
-./dshgo-car-agent-android-arm64 \
+./dist/dshgo-car-agent-android-arm64 \
   --listen 0.0.0.0:18766 \
   --auth-token "$(openssl rand -hex 24)" \
   --provider deepseek \
   --model deepseek-chat \
   --android-bridge http://127.0.0.1:18765 \
   --trim 242
-
-# 3) 单次命令行调用
-./dshgo-car-agent-android-arm64 --provider offline --once "查询胎压和剩余电量"
-
-# 4) MCP Stdio 模式（供桌面/IDE Agent 直连）
-./dshgo-car-agent-android-arm64 --provider offline --mcp-stdio
-```
-
-运行测试与静态检查：
-```bash
-cd dshgo-runtime
-go vet ./...
-go test -v -race -timeout 60s ./...
 ```

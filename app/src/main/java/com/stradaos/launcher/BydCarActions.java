@@ -9,11 +9,14 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * BYD DiLink 4.0 系统快捷跳转、360 全景、旋转屏、合法权限检查与 ADB 授权指引。
@@ -39,6 +42,36 @@ public final class BydCarActions {
         "android.permission.BYDAUTO_SPEED_COMMON",
         "android.permission.BYDAUTO_GEARBOX_COMMON",
         "android.permission.BYDAUTO_CHARGING_COMMON"
+    };
+
+    /** 分屏辅助常量（DiLink 与 Android 7.0+ 标准多窗口） */
+    public static final int FLAG_ACTIVITY_LAUNCH_ADJACENT = 0x00001000;
+    public static final int FLAG_ACTIVITY_MULTIPLE_TASK = 0x08000000;
+    public static final String CAT_BYD_SPLIT_PRIMARY = "byd.intent.category.START_IVI_PRIMARY";
+    public static final String CAT_BYD_SPLIT_SECOND = "byd.intent.category.START_IVI_SECOND";
+    public static final String ACTION_BYD_TOGGLE_SPLIT = "byd.intent.action.toggleSplitScreen";
+    public static final int BYD_SPLIT_FLAGS = 0x18033000;
+
+    /** 已核实的手机互联 / 投屏应用清单：{包名, 显示名, 协议标识} */
+    public static final String[][] INTERCONNECT_APPS = {
+        {"com.shihab.diplay", "DiPlay", "carplay"},
+        {"com.shihab.diplay.hudtest", "DiPlay (HUD Test)", "carplay"},
+        {"com.andrerinas.headunitrevived", "DiAuto", "androidauto"},
+        {"com.google.android.projection.gearhead", "Android Auto", "androidauto"},
+        {"com.byd.hicar", "BYD HiCar", "hicar"},
+        {"com.huawei.hicar", "Huawei HiCar", "hicar"},
+        {"com.baidu.carlifevehicle", "百度 CarLife 车机版", "carlife"},
+        {"com.baidu.carlife", "百度 CarLife", "carlife"},
+        {"com.carlink.car", "Carlink", "carlink"},
+        {"com.syu.carlink", "Carlink (SYU)", "carlink"},
+        {"cn.manstep.phonemirrorBox", "AutoKit / 亿连盒子", "carplay"},
+        {"com.zjinnova.zlink", "Zlink", "carplay"},
+        {"com.zjinnova.zlink5", "Zlink 5", "carplay"},
+        {"com.autokit", "AutoKit", "carplay"},
+        {"com.suding.speedplay", "SpeedPlay", "carplay"},
+        {"com.tlink.carplay", "Tlink CarPlay", "carplay"},
+        {"net.easyconn.carman", "亿连驾驶助手", "carlink"},
+        {"com.carbit", "CarbitLink", "carlink"}
     };
 
     private BydCarActions() { }
@@ -213,6 +246,130 @@ public final class BydCarActions {
             return pm != null && pm.checkPermission(perm, pkg) == PackageManager.PERMISSION_GRANTED;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    // ───────────────────────── 手机互联与分屏协同 ─────────────────────────
+
+    /**
+     * 扫描车机已安装的手机互联/投屏应用，返回 {包名, 显示名, 协议标识} 列表。
+     */
+    public static List<String[]> detectInstalledInterconnectApps(Context ctx) {
+        List<String[]> found = new ArrayList<String[]>();
+        if (ctx == null) return found;
+        PackageManager pm = ctx.getPackageManager();
+        if (pm == null) return found;
+        for (int i = 0; i < INTERCONNECT_APPS.length; i++) {
+            String[] item = INTERCONNECT_APPS[i];
+            try {
+                pm.getPackageInfo(item[0], 0);
+                found.add(new String[]{item[0], item[1], item[2]});
+            } catch (Throwable ignored) { }
+        }
+        return found;
+    }
+
+    /**
+     * 根据包名或协议别名（diplay / diauto / carplay / androidauto / hicar / carlife / carlink）启动互联应用。
+     */
+    public static boolean launchInterconnect(Context ctx, String protocolOrPkg) {
+        if (ctx == null || protocolOrPkg == null) return false;
+        String key = protocolOrPkg.trim();
+        if (key.length() == 0) return false;
+        String lower = key.toLowerCase(Locale.US);
+
+        // 1) 直接按包名启动
+        if (key.indexOf('.') >= 0) {
+            return launchPackage(ctx, key);
+        }
+        // 2) 特定应用别名优先
+        if ("diplay".equals(lower)) {
+            if (launchPackage(ctx, "com.shihab.diplay")) return true;
+            if (launchPackage(ctx, "com.shihab.diplay.hudtest")) return true;
+        } else if ("diauto".equals(lower)) {
+            if (launchPackage(ctx, "com.andrerinas.headunitrevived")) return true;
+        }
+        // 3) 协议别名归一化
+        String proto = lower;
+        if ("android_auto".equals(lower) || "aa".equals(lower)) proto = "androidauto";
+        else if ("carplay".equals(lower) || "diplay".equals(lower)) proto = "carplay";
+        else if ("huawei_hicar".equals(lower)) proto = "hicar";
+        else if ("baidu_carlife".equals(lower)) proto = "carlife";
+        else if ("easyconn".equals(lower) || "carbit".equals(lower)) proto = "carlink";
+
+        for (int i = 0; i < INTERCONNECT_APPS.length; i++) {
+            String[] item = INTERCONNECT_APPS[i];
+            if (item[2].equals(proto) && launchPackage(ctx, item[0])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 启动导航 + 音乐双应用分屏（Android 7.0+ / SDK_INT >= 24）。
+     * 在 BYD 车机上优先尝试 DiLink 分屏 Category（间隔 450ms），并回退到标准 ADJACENT 多窗口标志。
+     */
+    public static boolean launchSplitScreenPair(final Context ctx, String primaryNavPkg, final String secondaryMediaPkg) {
+        if (ctx == null || Build.VERSION.SDK_INT < 24) return false;
+        if (primaryNavPkg == null || primaryNavPkg.trim().length() == 0) return false;
+        if (secondaryMediaPkg == null || secondaryMediaPkg.trim().length() == 0) return false;
+
+        final PackageManager pm = ctx.getPackageManager();
+        if (pm == null) return false;
+        Intent primary = pm.getLaunchIntentForPackage(primaryNavPkg.trim());
+        final Intent secondary = pm.getLaunchIntentForPackage(secondaryMediaPkg.trim());
+        if (primary == null || secondary == null) return false;
+
+        final boolean onByd = BydHal.detect(ctx);
+        try {
+            if (onByd) {
+                primary.addCategory(CAT_BYD_SPLIT_PRIMARY);
+                primary.addFlags(BYD_SPLIT_FLAGS);
+            } else {
+                primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_MULTIPLE_TASK);
+            }
+            ctx.startActivity(primary);
+        } catch (Throwable ignored) {
+            Intent fallbackPrimary = pm.getLaunchIntentForPackage(primaryNavPkg.trim());
+            if (fallbackPrimary == null) return false;
+            try {
+                fallbackPrimary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(fallbackPrimary);
+            } catch (Throwable ignored2) {
+                return false;
+            }
+        }
+
+        final Runnable launchSecond = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (onByd) {
+                        secondary.addCategory(CAT_BYD_SPLIT_SECOND);
+                        secondary.addFlags(BYD_SPLIT_FLAGS | FLAG_ACTIVITY_LAUNCH_ADJACENT);
+                    } else {
+                        secondary.addFlags(FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_MULTIPLE_TASK);
+                    }
+                    ctx.startActivity(secondary);
+                } catch (Throwable ignored) {
+                    try {
+                        Intent fb = pm.getLaunchIntentForPackage(secondaryMediaPkg.trim());
+                        if (fb != null) {
+                            fb.addFlags(FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            ctx.startActivity(fb);
+                        }
+                    } catch (Throwable ignored2) { }
+                }
+            }
+        };
+
+        try {
+            new Handler(Looper.getMainLooper()).postDelayed(launchSecond, onByd ? 450L : 200L);
+            return true;
+        } catch (Throwable ignored) {
+            launchSecond.run();
+            return true;
         }
     }
 
