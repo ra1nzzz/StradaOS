@@ -30,6 +30,8 @@ public class Weather {
         public final List<Day> days = new ArrayList<Day>();      // hoy y los 4 días siguientes
         /** 2.30 (#46): si viene del pronóstico guardado (sin internet), cuándo se descargó (ms); 0 = recién descargado. */
         public long cachedAt;
+        public int pm25 = -1, aqi = -1;
+        public String aqiLabel;
         public Day today() { return days.isEmpty() ? null : days.get(0); }
     }
 
@@ -75,6 +77,14 @@ public class Weather {
                 if (n == null) n = fromCache(c, lat, lon, f);   // sin internet: el último pronóstico guardado
                 if (n == null) { l.onWeather(null, lastError); return; }
                 n.city = city(c, lat, lon);
+                try {
+                    ChinaWeatherAir.AirQuality aq = ChinaWeatherAir.fetchAirQuality(c, lat, lon);
+                    if (aq != null) {
+                        n.pm25 = aq.pm25;
+                        n.aqi = aq.aqi;
+                        n.aqiLabel = aq.label;
+                    }
+                } catch (Throwable ignored) { }
                 l.onWeather(n, null);
             }
         }).start();
@@ -219,6 +229,12 @@ public class Weather {
                     if (name != null) break;
                 } catch (Throwable ignored) { }
             }
+        }
+        if (name == null) {
+            try {
+                String cnCity = ChinaWeatherAir.reverseGeocodeCity(c, lat, lon);
+                if (cnCity != null && cnCity.length() > 0) name = cnCity;
+            } catch (Throwable ignored) { }
         }
         if (name != null) p.edit().putString("city_key", key).putString("city_name", name).apply();
         return name;

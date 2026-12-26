@@ -2522,3 +2522,65 @@ Se cortó la conexión con el cable USB	The connection with the USB cable was lo
 El escáner no contesta: revisa que esté encendido y cerca	The scanner isn't answering: check that it's on and nearby
 No se pudo conectar con el escáner: revisa que la pantalla esté en su red Wi-Fi	Couldn't connect to the scanner: check that the unit is on its Wi-Fi network
 Se cortó la conexión con el escáner	The connection with the scanner was lost
+DSHGO 智能副驾	DSHGO Co-Pilot
+比亚迪车控舱	BYD Cockpit
+360° 全景影像	360° Panorama
+附近充电站	Nearby Chargers
+高德中国道路图	AutoNavi China Roads
+DeepSeek (深度求索)	DeepSeek
+豆包 (火山方舟)	Doubao (Volcengine Ark)
+通义千问 (百炼)	Qwen (Bailian)
+智谱 GLM	Zhipu GLM
+Kimi (月之暗面)	Kimi (Moonshot)
+硅基流动 (SiliconFlow)	SiliconFlow
+比亚迪汉 DM-i 2022 & DiLink 4.0	BYD Han DM-i 2022 & DiLink 4.0
+汉 DM-i 车型版本	Han DM-i Trim
+18.3 kWh（121KM）或 37.5 kWh（242KM）	18.3 kWh (121KM) or 37.5 kWh (242KM)
+打开比亚迪车控舱	Open BYD Cockpit
+三电胎压、空调座椅绿净、门窗车控与授权状态	Powertrain, TPMS, climate, seats, air purifier, doors & permissions
+导入 DM-i 双里程保养模板	Import DM-i Maintenance Templates
+首保、HEV 机油、滤芯、EHS 油液与月度刀片电池校准	First service, HEV oil, filters, EHS fluid & monthly LFP calibration
+演示仿真沙盒模式	Demo Simulation Sandbox
+在无实车权限或模拟器上体验完整车控与状态	Test full controls & telemetry on emulators or without OEM permissions
+DiLink 权限与自启动向导	DiLink Permissions & Autostart Wizard
+系统设置、ADB 授权命令与权限检测	System settings, ADB grant commands & permission check
+DSHGO 智能体运行时	DSHGO Agent Runtime
+打开 DSHGO 智能副驾	Open DSHGO Co-Pilot
+流式对话、工具调用、安全门控确认与扫码配对	Streaming chat, tool calls, SafetyGate confirmation & QR pairing
+启用 DSHGO 后台桥接服务	Enable DSHGO Background Bridge
+启动本机 /dsh-go/v1 与 /mcp 服务	Start local /dsh-go/v1 and /mcp HTTP server
+运行模式	Runtime Mode
+本机引擎直连大模型 / 离线直控车机 / 远程主机	Embedded LLM / Offline intent / Remote host
+本机引擎	Embedded
+离线直控	Offline
+远程主机	Remote
+模型渠道预设	LLM Provider Preset
+仅保存在本机，不会写入日志	Stored locally only, never written to logs
+模型名称	Model Name
+留空使用当前渠道默认模型	Leave empty to use provider default model
+远程主机地址	Remote Host URL
+仅远程模式使用（如 http://192.168.1.10:18766）	Used only in remote mode (e.g. http://192.168.1.10:18766)
+局域网配对（MCP / dsh-Go）	LAN Pairing (MCP / dsh-Go)
+开启后强制 Bearer 令牌鉴权	Enforces Bearer token auth when enabled
+桥接服务状态与令牌	Bridge Status & Token
+未启动	Stopped
+点击刷新令牌	Tap to rotate token
+仅本机回环	Loopback only
+已轮换桥接配对令牌	Bridge pairing token rotated
+高德开放平台 Key（amap_key）	Amap API Key (amap_key)
+可选：用于中国 POI 搜索与逆地理编码	Optional: China POI search & reverse geocoding
+未设置	Not set
+和风天气 Key（qweather_key）	QWeather API Key (qweather_key)
+可选：留空则使用 Open-Meteo	Optional: falls back to Open-Meteo when empty
+请说出您的指令	Speak your command
+此设备不支持系统语音识别	System speech recognition is unavailable on this device
+未找到可用的高德或比亚迪导航应用	No Amap or BYD navigation app found
+查看授权状态与复制 ADB 命令	View Permission Status & Copy ADB Commands
+打开自启动管理	Open Autostart Settings
+打开 BYD 车辆设置	Open BYD Car Settings
+打开开发者 / ADB 设置	Open Developer / ADB Settings
+打开悬浮窗权限	Open Overlay Permission
+打开应用详情页	Open App Info
+BYD D++ 权限检测	BYD D++ Permission Check
+复制 ADB 命令	Copy ADB Commands
+已复制 ADB 授权命令	ADB grant commands copied

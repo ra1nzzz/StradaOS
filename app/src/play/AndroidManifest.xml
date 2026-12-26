@@ -10,6 +10,33 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>
     <!-- 2.47: abrirse solo al encender es de la versión de GitHub (pantallas del carro); Play no lo usa -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove"/>
+    <!-- BYD DiLink D++ OEM permissions are not used on Google Play builds -->
+    <uses-permission android:name="android.permission.BYDAUTO_AC_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_AC_GET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_AC_SET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_GET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_SET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_DOOR_LOCK_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_DOOR_LOCK_GET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_DOOR_LOCK_SET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_SETTING_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_SETTING_GET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_SETTING_SET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_TYRE_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_TYRE_GET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_TYRE_SET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_LIGHT_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_LIGHT_GET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_LIGHT_SET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_PM2P5_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_ENERGY_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_ENGINE_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_SPEED_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_GEARBOX_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_STATISTIC_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_CHARGING_COMMON" tools:node="remove"/>
+    <uses-permission android:name="android.permission.BYDAUTO_INSTRUMENT_COMMON" tools:node="remove"/>
 
     <!-- Almacenamiento (bloque P3): en Android 11+ los mapas, las copias, los videos y las fotos se eligen con el
          selector de Android (no pide permisos). Play no deja a un launcher los permisos de fotos y videos
@@ -63,6 +90,28 @@
         <!-- 2.55.1 (#157): Bluetooth de fábrica NWD (servicio de los botones) y su app «Musica BT» -->
         <package android:name="com.bt.bc03"/>
         <package android:name="com.nwd.bt.music"/>
+        <!-- BYD DiLink & Chinese car ecosystem apps -->
+        <package android:name="com.byd.automap"/>
+        <package android:name="com.byd.launchermap"/>
+        <package android:name="com.byd.naviauto"/>
+        <package android:name="com.byd.carsettings"/>
+        <package android:name="com.byd.systemsettings"/>
+        <package android:name="com.byd.appstartmanagement"/>
+        <package android:name="com.byd.byddevelopmenttools"/>
+        <package android:name="com.byd.avc"/>
+        <package android:name="com.byd.mediacenter"/>
+        <package android:name="com.autonavi.amapauto"/>
+        <package android:name="com.autonavi.minimap"/>
+        <package android:name="com.baidu.naviauto"/>
+        <package android:name="com.tencent.wecarnavi"/>
+        <package android:name="com.luna.music.car"/>
+        <package android:name="com.tencent.qqmusiccar"/>
+        <package android:name="com.netease.cloudmusic.iot"/>
+        <package android:name="com.kugou.android.auto"/>
+        <package android:name="cn.kuwo.kwmusiccar"/>
+        <package android:name="com.ximalaya.ting.android.car"/>
+        <package android:name="com.huawei.hicar"/>
+        <package android:name="com.baidu.carlife"/>
     </queries>
 
     <!-- requestLegacyExternalStorage: Android 10 sigue leyendo la memoria como antes (los .map, la copia de seguridad).

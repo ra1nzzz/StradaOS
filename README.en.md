@@ -24,6 +24,8 @@
 
 **Contents:** [Features](#-features) · [Themes](#-themes) · [StradaOS Link](#-stradaos-link-your-phone-on-the-car-screen) · [Install](#-install) · [Compatibility](#-compatibility) · [FAQ](#-faq) · [Support](#-support-the-project)
 
+> 🚗 **2022 BYD Han DM-i China Edition & DSHGO Agent Runtime:** [Chinese deployment & configuration guide](docs/BYD-HAN-DMI-2022-CN.md) (DiLink 4.0 compliant permissions, AutoNavi/SodaMusic/GB 3095 AQI, DeepSeek/China LLMs, MCP/dsh-Go pairing, and standalone Go ARM64 daemon).
+
 ## ✨ Features
 
 <table>

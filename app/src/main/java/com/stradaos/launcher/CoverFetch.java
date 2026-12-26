@@ -97,6 +97,11 @@ public class CoverFetch {
         catch (Throwable e) { if (err == null) err = e; it = brief(e); }
         if (plainUsed) it += " (sin cifrar)";
         if (b != null) { lastInfo = title + ": descargada de iTunes" + (plainUsed ? " (sin cifrar)" : ""); return b; }
+        boolean preferCn = "zh".equals(I18n.lang) || hasCjk(a) || hasCjk(t);
+        if (preferCn) {
+            try { b = ChinaCarMedia.fetchChinaCover(c, a, t); } catch (Throwable ignored) { }
+            if (b != null) { lastInfo = title + ": descargada de fuente China"; return b; }
+        }
         // 2.36 r2: Deezer, tercera fuente (su API y sus imágenes responden también sin cifrar)
         boolean dzAnswered = false;
         String dz;
@@ -107,6 +112,10 @@ public class CoverFetch {
         catch (Throwable e) { if (err == null) err = e; dz = brief(e); }
         if (plainUsed) dz += " (sin cifrar)";
         if (b != null) { lastInfo = title + ": descargada de Deezer" + (plainUsed ? " (sin cifrar)" : ""); return b; }
+        if (!preferCn) {
+            try { b = ChinaCarMedia.fetchChinaCover(c, a, t); } catch (Throwable ignored) { }
+            if (b != null) { lastInfo = title + ": descargada de fuente China"; return b; }
+        }
         if (mbAnswered && itAnswered && dzAnswered) {
             // las tres respondieron y no hay portada: se anota (sin internet no se llega aquí)
             save(dir, none, new byte[0]);
@@ -115,6 +124,15 @@ public class CoverFetch {
         }
         lastInfo = title + ": falló · MusicBrainz: " + mb + " · iTunes: " + it + " · Deezer: " + dz;
         return null;
+    }
+
+    private static boolean hasCjk(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= '\u4E00' && ch <= '\u9FFF') return true;
+        }
+        return false;
     }
 
     /** MusicBrainz + Cover Art Archive. null si respondieron y no hay portada. */

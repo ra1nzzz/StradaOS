@@ -86,11 +86,11 @@ public class Main extends Activity {
 
     // ranuras configurables: id, nombre, palabras clave en el nombre de la app, palabras clave en el paquete
     static final String[][] SLOTS = {
-        {"radio", "Radio", "radio|fm|收音", "radio|fm"},
+        {"radio", "Radio", "radio|fm|收音|媒体中心", "radio|fm|mediacenter"},
         {"bt", "Bluetooth", "bluetooth|bt|teléfono|telefono|phone", "bluetooth|.bt|btphone|btmusic"},
-        {"cam", "Cámara", "cámara|camara|camera|avin|reversa|dvr", "avin|camera|dvr|backcar|reverse"},
+        {"cam", "Cámara", "cámara|camara|camera|avin|reversa|dvr|全景|记录仪", "avin|camera|dvr|backcar|reverse|avc|carrecorder"},
         {"files", "Archivos", "archivo|explorador|gestor|file|files", "filemanager|fileexplorer|documentsui|file"},
-        {"settings", "Ajustes", "", ""},
+        {"settings", "Ajustes", "车辆设置|系统设置", "com.byd.carsettings|com.byd.systemsettings|byd"},
     };
     static final String[] SLOT_ICONS = {"radio", "bluetooth", "photo_camera", "folder", "settings"};
 
@@ -136,8 +136,8 @@ public class Main extends Activity {
     /** Escala de 1024x600 para Ajustes, el cajón y sus ventanas: con la barra lateral el inicio se agranda, pero
      *  esas pantallas deben conservar su tamaño (en un S23 con barra lateral Ajustes quedaba cortado arriba). */
     private float uiS = 1f;
-    static final int[] SIM_W = {0, 1024, 1280, 1920, 2000, 1280, 768, 1080, 768};
-    static final int[] SIM_H = {0, 600, 720, 720, 1200, 480, 1024, 1920, 880};   // 8: tipo Tesla con barra de clima (casi cuadrada)
+    static final int[] SIM_W = {0, 1024, 1280, 1920, 2000, 1280, 768, 1080, 768, 1920};
+    static final int[] SIM_H = {0, 600, 720, 720, 1200, 480, 1024, 1920, 880, 1080};   // 8: tipo Tesla con barra de clima; 9: 15.6" BYD DiLink Pad horizontal
 
     private TextView weatherTv, weatherCityTv;
     private ImageView weatherIc;
@@ -274,6 +274,9 @@ public class Main extends Activity {
             getContentResolver().registerContentObserver(android.provider.Settings.System.getUriFor(Fyt.CAR_MODE), false, lightsObs);
         } catch (Throwable ignored) { }
         startFyt();
+        DshGoCarBinder.bind(this);
+        startByd();
+        if (prefs.getBoolean("dshgo_enabled", false) || bydOn()) DshGoService.ensureStarted(this);
         IntentFilter t = new IntentFilter(Intent.ACTION_TIME_TICK);
         t.addAction(Intent.ACTION_TIME_CHANGED);
         t.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -505,6 +508,9 @@ public class Main extends Activity {
         }}, "StradaObsOff").start();
         h.removeCallbacks(themeRecheck);
         stopFyt();
+        stopByd();
+        try { if (dshGoPanel != null) { dshGoPanel.destroy(); dshGoPanel = null; } } catch (Throwable ignored) { }
+        try { if (bydCockpitPanel != null) { bydCockpitPanel.closeNow(); bydCockpitPanel = null; } } catch (Throwable ignored) { }
         try { unregisterReceiver(screenReceiver); } catch (Throwable ignored) { }
         try { prefs.unregisterOnSharedPreferenceChangeListener(backupWatch); } catch (Throwable ignored) { }
         try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) { }
@@ -1254,6 +1260,7 @@ public class Main extends Activity {
                     else e.putString(k, val);
                     e.apply();
                     if (k.startsWith("fyt_data") || "hw".equals(k)) { stopFyt(); startFyt(); }
+                    if ("hw".equals(k) || "byd_demo".equals(k)) { stopByd(); startByd(); }
                     if (k.startsWith("link_")) syncLink();
                     applyThemeNow(); applyAccent(); rebuild();
                 }
@@ -1627,6 +1634,8 @@ public class Main extends Activity {
             if (liveMap != null && liveMap.isExploring()) liveMap.follow();
             if (vpanel != null && vpanel.isOpen()) vpanel.close();
             if (ppanel != null && ppanel.isOpen()) ppanel.close();
+            if (dshGoPanel != null && dshGoPanel.isOpen()) dshGoPanel.close();
+            if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) bydCockpitPanel.close();
             if (settingsView != null) closeSettings();
             closeDrawer();
         } catch (Throwable e) { android.util.Log.w("StradaOS", "Inicio: " + e); }
@@ -1638,6 +1647,8 @@ public class Main extends Activity {
         if (mirageWallOpen()) { closeMirageWall(); return; }   // 2.46: la ventana del fondo de Mirage Glass
         if (videoBig != null && videoCard != null) { videoMode(videoCard, 0); return; }
         if (liveMap != null && liveMap.isExploring()) { liveMap.follow(); return; }
+        if (dshGoPanel != null && dshGoPanel.isOpen()) { dshGoPanel.close(); return; }
+        if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) { bydCockpitPanel.close(); return; }
         if (vpanel != null && vpanel.isOpen()) { vpanel.close(); return; }
         if (ppanel != null && ppanel.isOpen()) { if (ppanel.isExpanded()) ppanel.setExpanded(false); else ppanel.close(); return; }
         if (settingsView != null) {
@@ -4620,6 +4631,8 @@ public class Main extends Activity {
         {"carplay", "CarPlay", "phone_iphone"}, {"web", "Navegador web", "public"}, {"files", "Archivos", "folder"},
         {"nav_home", "Ir a Casa", "location_on"}, {"nav_work", "Ir a Trabajo", "directions_car"},
         {"obd", "Vehículo (OBD-II)", "car_repair"}, {"phone", "Celular", "phone_android"},
+        {"dshgo", "DSHGO 智能副驾", "lightbulb"}, {"byd_cockpit", "比亚迪车控舱", "directions_car"},
+        {"byd_360", "360° 全景影像", "photo_camera"}, {"nav_charge", "附近充电站", "electric_bolt"},
         {"settings", "Ajustes", "settings"}, {"apps", "Apps", "apps"},
     };
 
@@ -13147,6 +13160,10 @@ public class Main extends Activity {
         else if ("nav_work".equals(id)) navigateSavedSlot("nav_work", "Trabajo");
         else if ("obd".equals(id)) openVehiclePanel();
         else if ("phone".equals(id)) openPhonePanel();
+        else if ("dshgo".equals(id)) openDshGoPanel();
+        else if ("byd_cockpit".equals(id)) openBydCockpit();
+        else if ("byd_360".equals(id)) BydCarActions.open360Panorama(this);
+        else if ("nav_charge".equals(id)) navigateCharging();
         else openDrawer();
     }
 
@@ -13297,13 +13314,20 @@ public class Main extends Activity {
 
     // ── apps preferidas ──
 
-    static final String[] MUSIC_PKGS = {"com.spotify.music", "in.krosbits.musicolet", "com.google.android.apps.youtube.music",
+    private static String[] mergePkgs(String[] base, String[] extra) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
+        for (String p : base) set.add(p);
+        if (extra != null) for (String p : extra) set.add(p);
+        return set.toArray(new String[set.size()]);
+    }
+
+    static final String[] MUSIC_PKGS = mergePkgs(new String[]{"com.spotify.music", "in.krosbits.musicolet", "com.google.android.apps.youtube.music",
         "com.maxrave.simpmusic", "com.maxmpz.audioplayer", "org.videolan.vlc", "deezer.android.app", "com.amazon.mp3",
         "com.apple.android.music", "com.soundcloud.android", "com.google.android.youtube", "com.aspiro.tidal", "com.zionhuang.music",
-        "it.vfsfitvnm.vimusic", "app.vitune.android", "com.kapp.youtube.final"};
-    static final String[] NAV_PKGS = {"com.waze", "com.google.android.apps.maps", "com.google.android.apps.mapslite", "com.sygic.aura",
+        "it.vfsfitvnm.vimusic", "app.vitune.android", "com.kapp.youtube.final"}, ChinaCarMedia.CN_MUSIC_PKGS);
+    static final String[] NAV_PKGS = mergePkgs(new String[]{"com.waze", "com.google.android.apps.maps", "com.google.android.apps.mapslite", "com.sygic.aura",
         "net.osmand", "net.osmand.plus", "app.organicmaps", "com.mapswithme.maps.pro", "com.here.app.maps", "ru.yandex.yandexnavi",
-        "com.huawei.maps.app", "cz.seznam.mapy", "com.tomtom.gplay.navapp", "com.navitel", "com.magicearth.app"};
+        "com.huawei.maps.app", "cz.seznam.mapy", "com.tomtom.gplay.navapp", "com.navitel", "com.magicearth.app"}, ChinaCarNav.CN_NAV_PKGS);
 
     private String firstInstalled(String[] pkgs) {
         for (String p : pkgs) if (getPackageManager().getLaunchIntentForPackage(p) != null) return p;
@@ -15475,6 +15499,14 @@ public class Main extends Activity {
         if (upgrade) {
             prefs.edit().putBoolean("setup_done", true).apply();
         } else {
+            if (Locale.getDefault().getLanguage().equals("zh") || BydHal.detect(this)) {
+                SharedPreferences.Editor ed = prefs.edit();
+                if (!prefs.contains("car_name")) ed.putString("car_name", "比亚迪汉 DM-i 2022");
+                if (!prefs.contains("obd_vehicle")) ed.putString("obd_vehicle", "比亚迪 汉 DM-i 2022款 1.5Ti EHS混动");
+                if (!prefs.contains("obd_displacement")) ed.putFloat("obd_displacement", 1.5f);
+                if (!prefs.contains("hw")) ed.putString("hw", "auto");
+                ed.apply();
+            }
             h.postDelayed(new Runnable() { public void run() { wizard(); } }, 600);
         }
     }
@@ -15683,6 +15715,13 @@ public class Main extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_DSHGO_VOICE) {
+            if (res == RESULT_OK && data != null && dshGoPanel != null) {
+                ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                if (matches != null && !matches.isEmpty()) dshGoPanel.onVoiceResult(matches.get(0));
+            }
+            return;
+        }
         if (req == REQ_HOME) { homeResult(); return; }
         if (Canal.PLAY && (req == REQ_MAP_DOC || req == REQ_VIDEO_TREE)) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
@@ -16092,7 +16131,7 @@ public class Main extends Activity {
     // ── Equipo: marca de la pantalla (Ajustes → Tu vehículo → Equipo) ──
 
     /**
-     * Pantalla FYT: elegida a mano o detectada (pref hw = auto | generic | fyt).
+     * Pantalla FYT: elegida a mano o detectada (pref hw = auto | generic | fyt | byd).
      * Por defecto «generic»: nada cambia hasta que el usuario elige FYT o Automático.
      */
     private boolean fytOn() {
@@ -16100,8 +16139,179 @@ public class Main extends Activity {
         return "fyt".equals(hw) || ("auto".equals(hw) && Fyt.detect(this));
     }
 
+    private boolean bydOn() {
+        String hw = prefs.getString("hw", "generic");
+        return "byd".equals(hw) || ("auto".equals(hw) && BydHal.detect(this)) || prefs.getBoolean(BydHal.PREF_DEMO, false);
+    }
+
+    private static final int REQ_DSHGO_VOICE = 91;
     private Fyt fyt;
     private TextView carDataTv;
+    private boolean bydStarted;
+    private DshGoPanel dshGoPanel;
+    private BydCockpitPanel bydCockpitPanel;
+    private final BydHal.Listener bydListener = new BydHal.Listener() {
+        public void onSnapshot(BydHal.Snapshot s) {
+            h.post(new Runnable() { public void run() { updateCarData(); } });
+        }
+    };
+    private final ChinaCarNav.HudListener bydHudListener = new ChinaCarNav.HudListener() {
+        public void onHudUpdate(ChinaCarNav.HudState state) {
+            h.post(new Runnable() { public void run() { updateCarData(); } });
+        }
+    };
+
+    private void startByd() {
+        if (bydStarted || !bydOn()) return;
+        bydStarted = true;
+        try { BydHal.addListener(bydListener); } catch (Throwable e) { Guard.log("BYD HAL: " + e); }
+        try { ChinaCarNav.registerHudReceiver(this, bydHudListener); } catch (Throwable ignored) { }
+        try { BydHal.readSnapshot(this); } catch (Throwable ignored) { }
+        updateCarData();
+    }
+
+    private void stopByd() {
+        if (!bydStarted) return;
+        bydStarted = false;
+        try { BydHal.removeListener(bydListener); } catch (Throwable ignored) { }
+        try { ChinaCarNav.unregisterHudReceiver(this); } catch (Throwable ignored) { }
+        updateCarData();
+    }
+
+    private void openBydCockpit() {
+        if (settingsView != null) closeSettings();
+        closeDrawer();
+        if (vpanel != null && vpanel.isOpen()) vpanel.closeNow();
+        if (ppanel != null && ppanel.isOpen()) ppanel.closeNow();
+        if (dshGoPanel != null && dshGoPanel.isOpen()) dshGoPanel.closeNow();
+        if (root == null || root.getWidth() <= 0 || s <= 0) return;
+        if (bydCockpitPanel == null) {
+            bydCockpitPanel = new BydCockpitPanel(this, s, root.getWidth() / s, root.getHeight() / s, vehicleLeft(),
+                new BydCockpitPanel.Host() {
+                    public View backdrop() { return root; }
+                    public void onClosed() { updateCarData(); }
+                });
+            root.addView(bydCockpitPanel, BydCockpitPanel.match());
+        } else {
+            bydCockpitPanel.resize(root.getWidth() / s, root.getHeight() / s);
+        }
+        bydCockpitPanel.refresh();
+        bydCockpitPanel.open();
+    }
+
+    private void openDshGoPanel() {
+        DshGoCarBinder.bind(this);
+        DshGoService.ensureStarted(this);
+        if (settingsView != null) closeSettings();
+        closeDrawer();
+        if (vpanel != null && vpanel.isOpen()) vpanel.closeNow();
+        if (ppanel != null && ppanel.isOpen()) ppanel.closeNow();
+        if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) bydCockpitPanel.closeNow();
+        if (root == null || root.getWidth() <= 0 || s <= 0) return;
+        if (dshGoPanel == null) {
+            dshGoPanel = new DshGoPanel(this, s, root.getWidth() / s, root.getHeight() / s, !vehicleLeft(),
+                new DshGoPanel.Host() {
+                    public View backdrop() { return root; }
+                    public void onClosed() { }
+                    public void requestVoiceInput() { requestDshGoVoice(); }
+                    public void openSettings() { settingsSub = null; showSettings(C_VEHICLE); }
+                });
+            root.addView(dshGoPanel, DshGoPanel.match());
+        }
+        dshGoPanel.refreshHeader();
+        dshGoPanel.open();
+    }
+
+    private void requestDshGoVoice() {
+        try {
+            Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, I18n.t("请说出您的指令"));
+            startActivityForResult(i, REQ_DSHGO_VOICE);
+        } catch (Throwable e) {
+            toast(I18n.t("此设备不支持系统语音识别"));
+        }
+    }
+
+    private void navigateCharging() {
+        boolean ok = ChinaCarNav.navigateChargingStation(this);
+        if (!ok) {
+            if (prefs.getBoolean("map_live", true)) openNavSearch();
+            else toast(I18n.t("未找到可用的高德或比亚迪导航应用"));
+        }
+    }
+
+    private void editDshGoField(String title, String initial, final boolean secret, final StrCb cb) {
+        final android.widget.EditText et = field();
+        et.setSingleLine(true);
+        if (secret) et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        et.setText(initial != null ? initial : "");
+        et.setSelection(et.getText().length());
+        FrameLayout wrap = new FrameLayout(this);
+        int pad = (int) (20 * s);
+        wrap.setPadding(pad, pad / 2, pad, 0);
+        wrap.addView(et);
+        new TB(this, dlg())
+            .setTitle(title)
+            .setView(wrap)
+            .setPositiveButton("Guardar", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
+                if (cb != null) cb.on(et.getText().toString().trim());
+            }})
+            .setNegativeButton("Cancelar", null)
+            .show();
+    }
+
+    private void showBydPermissionWizard() {
+        final String status = BydCarActions.checkPermissionStatus(this);
+        final java.util.List<String> cmds = BydCarActions.buildAdbGrantCommands(getPackageName());
+        final StringBuilder cmdText = new StringBuilder();
+        for (int i = 0; i < cmds.size(); i++) {
+            if (i > 0) cmdText.append('\n');
+            cmdText.append(cmds.get(i));
+        }
+        String[] items = {
+            I18n.t("查看授权状态与复制 ADB 命令"),
+            I18n.t("打开自启动管理"),
+            I18n.t("打开 BYD 车辆设置"),
+            I18n.t("打开开发者 / ADB 设置"),
+            I18n.t("打开悬浮窗权限"),
+            I18n.t("打开应用详情页")
+        };
+        new TB(this, dlg())
+            .setTitle("DiLink 权限与自启动向导")
+            .setItems(items, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    if (which == 0) {
+                        new TB(Main.this, dlg())
+                            .setTitle("BYD D++ 权限检测")
+                            .setMessage(status + "\n\n" + cmdText.toString())
+                            .setPositiveButton(I18n.t("复制 ADB 命令"), new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d2, int w2) {
+                                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("adb-byd", cmdText.toString()));
+                                    toast(I18n.t("已复制 ADB 授权命令"));
+                                }
+                            })
+                            .setNegativeButton("Cerrar", null)
+                            .show();
+                    } else if (which == 1) {
+                        BydCarActions.openAutoStartSettings(Main.this);
+                    } else if (which == 2) {
+                        BydCarActions.openCarSettings(Main.this);
+                    } else if (which == 3) {
+                        BydCarActions.openAdbSettings(Main.this);
+                    } else if (which == 4) {
+                        BydCarActions.openOverlaySettings(Main.this);
+                    } else {
+                        BydCarActions.openAppDetails(Main.this);
+                    }
+                }
+            })
+            .setNegativeButton("Cerrar", null)
+            .show();
+    }
 
     /** Datos del carro de la FYT (batería y temperatura exterior): solo con la opción activada. */
     private void startFyt() {
@@ -16122,6 +16332,9 @@ public class Main extends Activity {
     private void addCarData(LinearLayout bar) {
         carDataTv = tv("", 15, TEXT, true);
         carDataTv.setPadding(0, 0, (int) (12 * s), 0);
+        carDataTv.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { if (bydOn()) openBydCockpit(); }
+        });
         bar.addView(carDataTv);
         updateCarData();
     }
@@ -16131,6 +16344,10 @@ public class Main extends Activity {
 
     /** all = true: todo lo que llegó, aunque no se muestre en el inicio (para Ajustes). */
     private String carDataText(boolean all) {
+        if (bydOn()) {
+            String bydTxt = BydHal.topBarSummary(prefs);
+            if (bydTxt != null && bydTxt.length() > 0) return bydTxt;
+        }
         if (fyt == null) return "";
         StringBuilder b = new StringBuilder();
         if (fyt.hasVolt() && (all || prefs.getBoolean("fyt_volt", false)))
@@ -16563,7 +16780,11 @@ public class Main extends Activity {
         Weather.fetch(this, wLat, wLon, new Weather.Listener() {
             public void onWeather(final Weather.Now n, String err) {
                 h.post(new Runnable() { public void run() {
-                    if (n != null) weatherNow = n;
+                    if (n != null) {
+                        weatherNow = n;
+                        double tc = "F".equals(n.unit) ? (n.temp - 32.0) * 5.0 / 9.0 : n.temp;
+                        DshGoCarBinder.updateEnvironment(wLat, wLon, tc);
+                    }
                     // sin datos, o con el pronóstico guardado (#46): reintenta en 5 min para traer el de internet
                     if (n == null || n.cachedAt > 0) weatherAt = SystemClock.elapsedRealtime() - 25 * 60 * 1000L;
                     showWeather();
@@ -17284,16 +17505,19 @@ public class Main extends Activity {
                     prefs.edit().putInt("speed_warn_hide", WARN_HIDE_S[i]).apply(); showSettings(settingsCat);
                 }});
         }
-        // Equipo: marca de la pantalla. Automático detecta FYT (com.syu.ms); con FYT se ofrecen las luces y los datos del carro
+        // Equipo: marca de la pantalla. Automático detecta FYT (com.syu.ms) y BYD DiLink
         LinearLayout eq = section(body, "Equipo");
-        final String[] hws = {"auto", "generic", "fyt"};
+        final String[] hws = {"auto", "generic", "fyt", "byd"};
         boolean det = Fyt.detect(this);
-        String detTxt = det ? I18n.t("Detectada:") + " FYT" + (Fyt.platform().length() > 0 ? " · " + Fyt.platform() : "")
+        boolean detByd = BydHal.detect(this);
+        String detTxt = detByd ? I18n.t("Detectada:") + " BYD DiLink"
+                : det ? I18n.t("Detectada:") + " FYT" + (Fyt.platform().length() > 0 ? " · " + Fyt.platform() : "")
                 : I18n.t("No se detectó una marca con funciones propias");
-        segmented(eq, "Marca de la pantalla", detTxt, new String[]{"Auto", "Genérica", "FYT"},
+        segmented(eq, "Marca de la pantalla", detTxt, new String[]{"Auto", "Genérica", "FYT", "BYD DiLink"},
             Math.max(0, java.util.Arrays.asList(hws).indexOf(prefs.getString("hw", "generic"))), new IntCb() { public void on(int i) {
                 prefs.edit().putString("hw", hws[i]).apply();
                 stopFyt(); startFyt();
+                stopByd(); startByd();
                 applyThemeNow(); applyAccent(); rebuild(); showSettings(settingsCat);   // «Sistema» pasa a seguir (o no) las luces
             }});
         if (fytOn()) {
@@ -17323,6 +17547,117 @@ public class Main extends Activity {
             row(eq, "Luces del carro", "Para seguirlas, elige Apariencia → Tema → Modo → Sistema",
                 l < 0 ? I18n.t("Sin datos") : I18n.t(l == 1 ? "Encendidas" : "Apagadas"), new Runnable() { public void run() { showSettings(C_LOOK); } });
         }
+        // BYD Han DM-i 2022 & DiLink 4.0
+        LinearLayout bydSec = section(body, "比亚迪汉 DM-i 2022 & DiLink 4.0");
+        String curTrim = BydHanDmiProfile.getSavedTrim(this);
+        segmented(bydSec, "汉 DM-i 车型版本", "18.3 kWh（121KM）或 37.5 kWh（242KM）",
+            new String[]{"121KM", "242KM"}, BydHanDmiProfile.TRIM_242.equals(curTrim) ? 1 : 0, new IntCb() { public void on(int i) {
+                BydHanDmiProfile.setSavedTrim(Main.this, i == 1 ? BydHanDmiProfile.TRIM_242 : BydHanDmiProfile.TRIM_121);
+                updateCarData(); showSettings(settingsCat);
+            }});
+        row(bydSec, "打开比亚迪车控舱", "三电胎压、空调座椅绿净、门窗车控与授权状态", null,
+            new Runnable() { public void run() { openBydCockpit(); } });
+        row(bydSec, "导入 DM-i 双里程保养模板", "首保、HEV 机油、滤芯、EHS 油液与月度刀片电池校准", null,
+            new Runnable() { public void run() {
+                int added = BydHanDmiProfile.installMaintenanceTemplates(Main.this);
+                toast(added > 0 ? "已导入 " + added + " 项 DM-i 保养模板" : "DM-i 保养模板已存在");
+            }});
+        toggle(bydSec, "演示仿真沙盒模式", "在无实车权限或模拟器上体验完整车控与状态",
+            prefs.getBoolean(BydHal.PREF_DEMO, false), new IntCb() { public void on(int i) {
+                BydHal.setDemoMode(Main.this, i == 1);
+                if (i == 1) startByd(); else if (!bydOn()) stopByd();
+                updateCarData(); showSettings(settingsCat);
+            }});
+        row(bydSec, "DiLink 权限与自启动向导", "系统设置、ADB 授权命令与权限检测", null,
+            new Runnable() { public void run() { showBydPermissionWizard(); } });
+        // DSHGO 智能体运行时
+        LinearLayout dshSec = section(body, "DSHGO 智能体运行时");
+        final DshGoProviders.Config dCfg = DshGoProviders.loadConfig(this);
+        row(dshSec, "打开 DSHGO 智能副驾", "流式对话、工具调用、安全门控确认与扫码配对", null,
+            new Runnable() { public void run() { openDshGoPanel(); } });
+        toggle(dshSec, "启用 DSHGO 后台桥接服务", "启动本机 /dsh-go/v1 与 /mcp 服务",
+            prefs.getBoolean("dshgo_enabled", false), new IntCb() { public void on(int i) {
+                prefs.edit().putBoolean("dshgo_enabled", i == 1).apply();
+                if (i == 1) { DshGoCarBinder.bind(Main.this); DshGoService.ensureStarted(Main.this); }
+                else DshGoService.stopService(Main.this);
+                showSettings(settingsCat);
+            }});
+        final String[] dModes = {DshGoProviders.MODE_EMBEDDED, DshGoProviders.MODE_OFFLINE, DshGoProviders.MODE_REMOTE};
+        segmented(dshSec, "运行模式", "本机引擎直连大模型 / 离线直控车机 / 远程主机",
+            new String[]{"本机引擎", "离线直控", "远程主机"},
+            Math.max(0, java.util.Arrays.asList(dModes).indexOf(dCfg.mode)), new IntCb() { public void on(int i) {
+                dCfg.mode = dModes[i];
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+                showSettings(settingsCat);
+            }});
+        String[] pNames = new String[DshGoProviders.PRESETS.length];
+        int pSel = 0;
+        for (int pi = 0; pi < DshGoProviders.PRESETS.length; pi++) {
+            pNames[pi] = DshGoProviders.PRESETS[pi][1];
+            if (DshGoProviders.PRESETS[pi][0].equals(dCfg.providerId)) pSel = pi;
+        }
+        choice(dshSec, "模型渠道预设", dCfg.resolvedBaseUrl(), pNames, pSel, new IntCb() { public void on(int i) {
+            String[] p = DshGoProviders.PRESETS[i];
+            dCfg.providerId = p[0];
+            dCfg.baseUrl = p[2];
+            if (p[3].length() > 0) dCfg.model = p[3];
+            DshGoProviders.saveConfig(Main.this, dCfg);
+            if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+            showSettings(settingsCat);
+        }});
+        row(dshSec, "DSHGO API Key", "仅保存在本机，不会写入日志", dCfg.maskedApiKey(),
+            new Runnable() { public void run() { editDshGoField("API Key", dCfg.apiKey, true, new StrCb() { public void on(String val) {
+                dCfg.apiKey = val;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+                showSettings(settingsCat);
+            }}); }});
+        row(dshSec, "模型名称", "留空使用当前渠道默认模型", dCfg.resolvedModel(),
+            new Runnable() { public void run() { editDshGoField("模型名称", dCfg.model, false, new StrCb() { public void on(String val) {
+                dCfg.model = val;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+                showSettings(settingsCat);
+            }}); }});
+        row(dshSec, "远程主机地址", "仅远程模式使用（如 http://192.168.1.10:18766）", dCfg.resolvedRemoteUrl(),
+            new Runnable() { public void run() { editDshGoField("远程主机地址", dCfg.remoteBaseUrl, false, new StrCb() { public void on(String val) {
+                dCfg.remoteBaseUrl = val;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+                showSettings(settingsCat);
+            }}); }});
+        toggle(dshSec, "局域网配对（MCP / dsh-Go）", "开启后强制 Bearer 令牌鉴权",
+            dCfg.lanEnabled, new IntCb() { public void on(int i) {
+                dCfg.lanEnabled = i == 1;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (DshGoService.isRunning() || i == 1) {
+                    DshGoCarBinder.bind(Main.this);
+                    DshGoService.ensureStarted(Main.this);
+                    DshGoService.reloadConfig(Main.this);
+                }
+                showSettings(settingsCat);
+            }});
+        DshGoBridgeServer srv = DshGoService.getBridge();
+        String epTxt = srv != null && srv.isRunning() ? srv.getDisplayEndpoint() : I18n.t("未启动");
+        row(dshSec, "桥接服务状态与令牌", epTxt, dCfg.lanEnabled ? I18n.t("点击刷新令牌") : I18n.t("仅本机回环"),
+            new Runnable() { public void run() {
+                if (dCfg.lanEnabled) {
+                    DshGoService.rotateBridgeToken(Main.this);
+                    toast("已轮换桥接配对令牌");
+                    showSettings(settingsCat);
+                } else {
+                    DshGoCarBinder.bind(Main.this);
+                    DshGoService.ensureStarted(Main.this);
+                    showSettings(settingsCat);
+                }
+            }});
+        row(dshSec, "高德开放平台 Key（amap_key）", "可选：用于中国 POI 搜索与逆地理编码",
+            prefs.getString("amap_key", "").length() > 0 ? DshGoProviders.maskKey(prefs.getString("amap_key", "")) : I18n.t("未设置"),
+            edit("amap_key", "amap_key", ""));
+        row(dshSec, "和风天气 Key（qweather_key）", "可选：留空则使用 Open-Meteo",
+            prefs.getString("qweather_key", "").length() > 0 ? DshGoProviders.maskKey(prefs.getString("qweather_key", "")) : I18n.t("未设置"),
+            edit("qweather_key", "qweather_key", ""));
         // 2.26: escáner OBD-II (motor del PR #42 de Jaacern). Apagado por defecto: sin él, nada cambia en el inicio
         LinearLayout ob = section(body, "Escáner OBD-II");
         row(ob, "Guía del escáner", "Qué comprar, cómo conectarlo y qué significa cada cosa · sin internet", null, obdGo("obd_guide"));
@@ -18803,7 +19138,7 @@ public class Main extends Activity {
         row(out, "Desinstalar StradaOS", "Android pide confirmar", null, new Runnable() { public void run() { uninstallSelf(); } });
         if (getPackageName().endsWith(".debug")) {
             LinearLayout sm = section(body, "Versión de prueba");
-            choice(sm, "Simular pantalla", "Para probar otros tamaños en una tablet o celular", new String[]{"Real", "1024×600", "1280×720", "1920×720", "2000×1200", "1280×480", "768×1024", "1080×1920"},
+            choice(sm, "Simular pantalla", "Para probar otros tamaños en una tablet o celular", new String[]{"Real", "1024×600", "1280×720", "1920×720", "2000×1200", "1280×480", "768×1024", "1080×1920", "768×880", "1920×1080 (BYD 15.6\")"},
                 prefs.getInt("sim_screen", 0), new IntCb() { public void on(int i) {
                     prefs.edit().putInt("sim_screen", i).apply(); rebuild(); showSettings(settingsCat);
                 }});

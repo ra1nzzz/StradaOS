@@ -1,0 +1,403 @@
+package com.stradaos.launcher;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Deterministic fast-path Chinese offline intent matcher (<15ms, zero network/API-key dependency).
+ * High-risk commands (door locks, clear DTC) still emit tool calls routed through DshGoSafetyGate.
+ */
+public final class DshGoOfflineIntent {
+
+    private static final Pattern TEMP_PAT = Pattern.compile("(1[7-9]|2[0-9]|3[0-2])(?:\\.\\d)?\\s*度");
+    private static final Pattern WIND_PAT = Pattern.compile("(?:风量|风速).*?([1-7])");
+    private static final Pattern PCT_PAT = Pattern.compile("(\\d{1,3})\\s*%");
+    private static final Pattern SOC_PAT = Pattern.compile("(\\d{2})\\s*%?");
+    private static final Pattern PLAY_ARTIST_SONG = Pattern.compile("(?:播放|来一首|放一首|听)(.{1,16}?)的(.{1,24})");
+    private static final Pattern PLAY_KEYWORD = Pattern.compile("(?:播放|来一首|放一首|听)(.{1,30})");
+    private static final Pattern NAV_TO = Pattern.compile("(?:导航去|帮我导航去|带我去|导航到|去)(.{1,32})");
+    private static final Pattern NAV_NEARBY = Pattern.compile("(?:附近|找附近|搜附近|最近的)(.{1,24})");
+    private static final Pattern OPEN_APP = Pattern.compile("(?:打开|启动)(.{1,20})");
+
+    private DshGoOfflineIntent() { }
+
+    public static final class IntentCall {
+        public final String toolName;
+        public final JSONObject args;
+        public final String label;
+
+        public IntentCall(String toolName, JSONObject args, String label) {
+            this.toolName = toolName;
+            this.args = args != null ? args : new JSONObject();
+            this.label = label != null ? label : toolName;
+        }
+    }
+
+    public static IntentCall match(String userText) {
+        if (userText == null) return null;
+        String raw = clean(userText);
+        if (raw.isEmpty()) return null;
+        String lower = raw.toLowerCase(Locale.US);
+        boolean isOff = containsAny(lower, "关闭", "关掉", "关了", "停止", "取消") || lower.equals("关");
+
+        // 1. Scene macros (highest priority for combined comfort actions).
+        if (containsAny(lower, "极速降温", "一键降温", "太热了", "快热死了")) {
+            return call("dshgo_scene_macro", obj("scene", "cool_down"), "极速降温");
+        }
+        if (containsAny(lower, "冬季暖车", "一键暖车", "好冷", "太冷了", "暖车")) {
+            return call("dshgo_scene_macro", obj("scene", "warm_up"), "冬季暖车");
+        }
+        if (containsAny(lower, "雾霾绿净", "一键绿净", "净化空气", "除霾")) {
+            return call("dshgo_scene_macro", obj("scene", "purify_air"), "雾霾绿净");
+        }
+        if (containsAny(lower, "长途保电", "高速保电", "保电模式")) {
+            return call("dshgo_scene_macro", obj("scene", "highway_save"), "长途保电");
+        }
+        if (containsAny(lower, "露营小憩", "小憩模式", "午休模式", "休息模式")) {
+            return call("dshgo_scene_macro", obj("scene", "camp_rest"), "露营小憩");
+        }
+
+        // 2. Door lock (ALWAYS routed to tool so SafetyGate enforces parked + approval).
+        if (containsAny(lower, "解锁车门", "解锁", "开锁", "打开车锁", "开门锁")) {
+            return call("byd_control_door_lock", obj("action", "unlock"), "解锁车门");
+        }
+        if (containsAny(lower, "锁车", "锁门", "锁上车门", "全车上锁", "上锁")) {
+            return call("byd_control_door_lock", obj("action", "lock"), "锁定车门");
+        }
+
+        // 3. OBD diagnostics & clear DTC (clear_dtc routed through SafetyGate HIGH_RISK).
+        if (containsAny(lower, "清除故障码", "清空故障码", "消码", "清码")) {
+            return call("obd_diagnose_health", obj("action", "clear_dtc"), "清除故障码");
+        }
+        if (containsAny(lower, "故障诊断", "故障码", "检测故障", "车况诊断", "obd")) {
+            return call("obd_diagnose_health", obj("action", "read"), "故障诊断");
+        }
+
+        // 4. Maintenance / energy advisor / weather / cabin air.
+        if (containsAny(lower, "保养提醒", "保养", "首保", "机油", "换油")) {
+            return call("dmi_maintenance_manager", obj("action", "status"), "保养提醒");
+        }
+        if (containsAny(lower, "保电建议", "保电顾问", "能耗建议", "混动建议", "续航建议", "用ev还是hev")) {
+            return call("dmi_energy_advisor", new JSONObject(), "保电顾问");
+        }
+        if (containsAny(lower, "天气", "室外空气", "aqi", "外面空气")) {
+            return call("china_weather_air", new JSONObject(), "天气与空气");
+        }
+        if (containsAny(lower, "pm2.5", "pm25", "绿净", "空气净化", "负离子", "空气质量")) {
+            boolean explicitToggle = containsAny(lower, "打开", "开启", "启动", "关闭", "关掉", "关了");
+            if (!explicitToggle && containsAny(lower, "pm2.5", "pm25", "空气质量", "多少", "怎么样", "如何", "查询", "状态")) {
+                return call("byd_query_vehicle_status", obj("scope", "air"), "空气质量查询");
+            }
+            return call("byd_control_air_purifier", obj2("action", isOff ? "off" : "on", "anion", !isOff),
+                    isOff ? "关闭绿净" : "打开绿净");
+        }
+
+        // 5. Steering wheel & seat comfort.
+        if (containsAny(lower, "方向盘加热", "方向盘")) {
+            int level = isOff ? 0 : parseLevel(lower, 1);
+            JSONObject a = new JSONObject();
+            put(a, "target", "steering");
+            put(a, "feature", "heat");
+            put(a, "level", level);
+            return call("byd_control_seat_comfort", a, level == 0 ? "关闭方向盘加热" : "打开方向盘加热");
+        }
+        if (lower.contains("座椅") && (lower.contains("通风") || lower.contains("加热"))) {
+            String target = lower.contains("副驾") ? "passenger"
+                    : (lower.contains("前排") || lower.contains("两个") || lower.contains("全车")) ? "both"
+                    : "driver";
+            String feature = lower.contains("通风") ? "vent" : "heat";
+            int level = isOff ? 0 : parseLevel(lower, 1);
+            JSONObject a = new JSONObject();
+            put(a, "target", target);
+            put(a, "feature", feature);
+            put(a, "level", level);
+            return call("byd_control_seat_comfort", a, "座椅" + ("vent".equals(feature) ? "通风" : "加热"));
+        }
+
+        // 6. Windows / sunroof / sunshade.
+        if (lower.contains("遮阳帘")) {
+            String action = isOff ? "close" : "open";
+            JSONObject a = obj("target", "sunshade");
+            put(a, "action", action);
+            int pct = parsePercent(lower);
+            if (pct >= 0) put(a, "percent", pct);
+            return call("byd_control_windows_sunroof", a, isOff ? "关闭遮阳帘" : "打开遮阳帘");
+        }
+        if (lower.contains("天窗")) {
+            String action = containsAny(lower, "透气", "微开", "翘起", "一条缝") ? "ventilate" : (isOff ? "close" : "open");
+            JSONObject a = obj("target", "sunroof");
+            put(a, "action", action);
+            int pct = parsePercent(lower);
+            if (pct >= 0) put(a, "percent", pct);
+            return call("byd_control_windows_sunroof", a, "控制天窗");
+        }
+        if (containsAny(lower, "车窗", "窗户") || lower.equals("透气") || lower.contains("开窗透气")) {
+            String action = containsAny(lower, "透气", "微开", "留缝", "一条缝") ? "ventilate"
+                    : (containsAny(lower, "关闭", "关掉", "关窗", "升起", "升窗", "全关") ? "close" : "open");
+            return call("byd_control_windows_sunroof", obj2("target", "windows", "action", action), "控制车窗");
+        }
+
+        // 7. Air conditioning.
+        if (containsAny(lower, "最大制冷", "强力制冷", "极速制冷")) {
+            return call("byd_control_ac", obj("action", "max_cool"), "最大制冷");
+        }
+        if (containsAny(lower, "前除霜", "除雾", "前风挡除雾")) {
+            return call("byd_control_ac", obj2("action", "defrost_front", "on", !isOff), isOff ? "关闭前除霜" : "打开前除霜");
+        }
+        if (containsAny(lower, "后除霜", "后窗除雾")) {
+            return call("byd_control_ac", obj2("action", "defrost_rear", "on", !isOff), isOff ? "关闭后除霜" : "打开后除霜");
+        }
+        if (lower.contains("内循环")) {
+            return call("byd_control_ac", obj2("action", "cycle", "cycle", "INTERNAL"), "空调内循环");
+        }
+        if (lower.contains("外循环")) {
+            return call("byd_control_ac", obj2("action", "cycle", "cycle", "EXTERNAL"), "空调外循环");
+        }
+        if (lower.contains("空调") || TEMP_PAT.matcher(raw).find()) {
+            Matcher tm = TEMP_PAT.matcher(raw);
+            if (tm.find()) {
+                int temp = Integer.parseInt(tm.group(1));
+                JSONObject a = new JSONObject();
+                put(a, "action", "set_temp");
+                put(a, "temp_c", temp);
+                put(a, "on", true);
+                return call("byd_control_ac", a, "空调调至 " + temp + "°C");
+            }
+            Matcher wm = WIND_PAT.matcher(raw);
+            if (wm.find()) {
+                int lvl = Integer.parseInt(wm.group(1));
+                JSONObject a = new JSONObject();
+                put(a, "action", "set_wind");
+                put(a, "wind_level", lvl);
+                return call("byd_control_ac", a, "风量 " + lvl + " 档");
+            }
+            if (containsAny(lower, "调高", "升高", "高一点", "热一点")) {
+                return call("byd_control_ac", obj("action", "temp_up"), "调高空调温度");
+            }
+            if (containsAny(lower, "调低", "降低", "低一点", "冷一点")) {
+                return call("byd_control_ac", obj("action", "temp_down"), "调低空调温度");
+            }
+            if (isOff) {
+                return call("byd_control_ac", obj("action", "off"), "关闭空调");
+            }
+            return call("byd_control_ac", obj("action", "on"), "打开空调");
+        }
+
+        // 8. Navigation.
+        if (containsAny(lower, "退出导航", "结束导航", "停止导航", "取消导航")) {
+            return call("china_navigate", obj("action", "exit"), "退出导航");
+        }
+        if (containsAny(lower, "回家")) {
+            return call("china_navigate", obj("action", "home"), "导航回家");
+        }
+        if (containsAny(lower, "去公司", "回公司")) {
+            return call("china_navigate", obj("action", "company"), "导航去公司");
+        }
+        if (containsAny(lower, "充电站", "快充", "充电桩")) {
+            return call("china_navigate", obj("action", "charging"), "附近充电站");
+        }
+        Matcher nm = NAV_NEARBY.matcher(raw);
+        if (nm.find()) {
+            String kw = stripTail(nm.group(1));
+            if (!kw.isEmpty()) {
+                return call("china_navigate", obj2("action", "nearby", "keyword", kw), "搜索附近" + kw);
+            }
+        }
+        Matcher nt = NAV_TO.matcher(raw);
+        if (nt.find()) {
+            String dest = stripTail(nt.group(1));
+            if (!dest.isEmpty() && !dest.contains("哪")) {
+                return call("china_navigate", obj2("action", "keyword", "destination", dest), "导航去" + dest);
+            }
+        }
+
+        // 9. Driving features.
+        if (lower.contains("动能回收")) {
+            int fb = containsAny(lower, "较大", "强", "高", "2", "二") ? 2 : 1;
+            return call("byd_control_driving_features", objInt("energy_feedback", fb),
+                    fb == 2 ? "动能回收设为较大" : "动能回收设为标准");
+        }
+        if (lower.contains("保电目标") || (lower.contains("soc") && lower.contains("目标"))) {
+            Matcher sm = SOC_PAT.matcher(raw);
+            if (sm.find()) {
+                int target = Math.max(20, Math.min(70, Integer.parseInt(sm.group(1))));
+                return call("byd_control_driving_features", objInt("soc_target", target), "保电目标 " + target + "%");
+            }
+        }
+        if (containsAny(lower, "纯电模式", "ev模式", "切换ev", "切到ev")) {
+            return call("byd_control_driving_features", obj("drive_mode", "EV"), "切换纯电 EV 模式");
+        }
+        if (containsAny(lower, "混动模式", "hev模式", "切换hev", "切到hev")) {
+            return call("byd_control_driving_features", obj("drive_mode", "HEV"), "切换混动 HEV 模式");
+        }
+        if (lower.contains("模拟声浪")) {
+            JSONObject a = new JSONObject();
+            put(a, "engine_voice_simulator", !isOff);
+            return call("byd_control_driving_features", a, isOff ? "关闭模拟声浪" : "打开模拟声浪");
+        }
+
+        // 10. Media controls & music playback.
+        if (containsAny(lower, "下一首", "切歌", "换一首")) {
+            return call("car_media_control", obj("action", "next"), "下一首");
+        }
+        if (containsAny(lower, "上一首")) {
+            return call("car_media_control", obj("action", "previous"), "上一首");
+        }
+        if (containsAny(lower, "暂停音乐", "暂停播放", "停止播放") || lower.equals("暂停")) {
+            return call("car_media_control", obj("action", "pause"), "暂停播放");
+        }
+        if (containsAny(lower, "继续播放", "恢复播放")) {
+            return call("car_media_control", obj("action", "play"), "继续播放");
+        }
+        if (containsAny(lower, "音量调大", "大声点", "声音大一点", "提高音量", "加音量")) {
+            return call("car_media_control", obj("action", "volume_up"), "调大音量");
+        }
+        if (containsAny(lower, "音量调小", "小声点", "声音小一点", "降低音量", "减音量")) {
+            return call("car_media_control", obj("action", "volume_down"), "调小音量");
+        }
+        if (lower.contains("取消静音")) {
+            return call("car_media_control", obj("action", "unmute"), "取消静音");
+        }
+        if (lower.contains("静音")) {
+            return call("car_media_control", obj("action", "mute"), "静音");
+        }
+        Matcher pas = PLAY_ARTIST_SONG.matcher(raw);
+        if (pas.find()) {
+            String artist = stripTail(pas.group(1));
+            String song = stripTail(pas.group(2));
+            if (!artist.isEmpty() && !song.isEmpty()) {
+                JSONObject a = new JSONObject();
+                put(a, "mode", "search");
+                put(a, "artist", artist);
+                put(a, "song", song);
+                return call("china_play_music", a, "播放 " + artist + "《" + song + "》");
+            }
+        }
+        Matcher pk = PLAY_KEYWORD.matcher(raw);
+        if (pk.find()) {
+            String kw = stripTail(pk.group(1));
+            if (!kw.isEmpty()) {
+                JSONObject a = new JSONObject();
+                put(a, "mode", "search");
+                put(a, "keyword", kw);
+                return call("china_play_music", a, "播放 " + kw);
+            }
+        }
+
+        // 11. Vehicle status queries.
+        if (lower.contains("胎压") && containsAny(lower, "电量", "续航", "油量", "soc")) {
+            return call("byd_query_vehicle_status", obj("scope", "all"), "查询胎压与电量");
+        }
+        if (lower.contains("胎压")) {
+            return call("byd_query_vehicle_status", obj("scope", "tyre"), "查询胎压");
+        }
+        if (containsAny(lower, "电量", "续航", "油量", "soc", "还剩多少电")) {
+            return call("byd_query_vehicle_status", obj("scope", "power"), "查询电量续航");
+        }
+        if (containsAny(lower, "车辆状态", "车况", "查询状态", "状态报告")) {
+            return call("byd_query_vehicle_status", obj("scope", "all"), "查询车辆状态");
+        }
+
+        // 12. App launching (after hardware commands so "打开空调/天窗" never triggers app launch).
+        if (containsAny(lower, "360全景", "全景影像", "打开360")) {
+            return call("car_launch_app", obj("app_name", "360全景"), "打开 360 全景");
+        }
+        Matcher appm = OPEN_APP.matcher(raw);
+        if (appm.find()) {
+            String app = stripTail(appm.group(1));
+            if (!app.isEmpty()) {
+                return call("car_launch_app", obj("app_name", app), "打开 " + app);
+            }
+        }
+
+        return null;
+    }
+
+    public static String supportedCommandsHint() {
+        return "离线模式支持高频车控指令：\n"
+            + "• 空调：打开空调 / 关闭空调 / 空调22度 / 最大制冷 / 前除霜\n"
+            + "• 座椅：主驾座椅通风 / 副驾座椅加热二档 / 打开方向盘加热\n"
+            + "• 车窗：打开天窗 / 透气 / 关闭所有车窗 / 打开遮阳帘\n"
+            + "• 门锁：锁车 / 解锁车门（需停稳确认）\n"
+            + "• 绿净与查询：打开绿净 / 车内PM2.5 / 胎压多少 / 剩余电量 / 故障诊断\n"
+            + "• 导航与媒体：导航回家 / 附近充电站 / 导航去深圳北站 / 播放周杰伦的晴天 / 下一首\n"
+            + "• 场景宏：极速降温 / 冬季暖车 / 雾霾绿净 / 长途保电 / 露营小憩\n"
+            + "• 应用：打开360全景 / 打开汽水音乐 / 打开高德 / 打开B站";
+    }
+
+    private static int parseLevel(String lower, int defaultLevel) {
+        if (containsAny(lower, "二档", "2档", "高档", "最大", "强档", "二级")) return 2;
+        if (containsAny(lower, "一档", "1档", "低档", "弱档", "一级")) return 1;
+        return defaultLevel;
+    }
+
+    private static int parsePercent(String lower) {
+        Matcher m = PCT_PAT.matcher(lower);
+        if (m.find()) {
+            try {
+                return Math.max(0, Math.min(100, Integer.parseInt(m.group(1))));
+            } catch (NumberFormatException ignored) { }
+        }
+        return -1;
+    }
+
+    private static String clean(String s) {
+        String t = s.trim();
+        t = t.replaceAll("[。！？!?，,；;]+$", "").trim();
+        String[] prefixes = {"帮我", "请帮我", "请", "麻烦你", "麻烦", "能不能", "可以", "我想", "我要", "小迪", "你好"};
+        boolean stripped = true;
+        while (stripped) {
+            stripped = false;
+            for (String p : prefixes) {
+                if (t.startsWith(p) && t.length() > p.length()) {
+                    t = t.substring(p.length()).trim();
+                    stripped = true;
+                }
+            }
+        }
+        return t;
+    }
+
+    private static String stripTail(String s) {
+        if (s == null) return "";
+        return s.trim().replaceAll("(吧|一下|啊|呀|哦|呢)$", "").trim();
+    }
+
+    private static boolean containsAny(String haystack, String... needles) {
+        for (String n : needles) {
+            if (haystack.contains(n)) return true;
+        }
+        return false;
+    }
+
+    private static IntentCall call(String tool, JSONObject args, String label) {
+        return new IntentCall(tool, args, label);
+    }
+
+    private static JSONObject obj(String k, String v) {
+        JSONObject o = new JSONObject();
+        put(o, k, v);
+        return o;
+    }
+
+    private static JSONObject objInt(String k, int v) {
+        JSONObject o = new JSONObject();
+        put(o, k, v);
+        return o;
+    }
+
+    private static JSONObject obj2(String k1, String v1, String k2, Object v2) {
+        JSONObject o = new JSONObject();
+        put(o, k1, v1);
+        put(o, k2, v2);
+        return o;
+    }
+
+    private static void put(JSONObject o, String k, Object v) {
+        try { o.put(k, v); } catch (JSONException ignored) { }
+    }
+}

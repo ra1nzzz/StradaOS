@@ -91,6 +91,10 @@ android {
         checkReleaseBuilds false
     }
 
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
     // F-Droid: sin el bloque binario de metadatos de dependencias.
     dependenciesInfo {
         includeInApk false
@@ -146,4 +150,6 @@ dependencies {
         implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
     }
     implementation files(layout.buildDirectory.file('intermediates/hiddenapi/stradaos-legacy-rc.jar')).builtBy(legacyJar)
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20231013'
 }

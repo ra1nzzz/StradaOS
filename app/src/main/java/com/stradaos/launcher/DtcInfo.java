@@ -113,6 +113,12 @@ public class DtcInfo {
     /** Proveedores: id, nombre, dirección de la API, modelo por defecto ("" = el usuario lo elige de la lista). */
     static final String[][] PRESETS = {
         {"anthropic", "Claude (Anthropic)", "https://api.anthropic.com/v1", "claude-opus-5-5"},
+        {"deepseek", "DeepSeek (深度求索)", "https://api.deepseek.com", "deepseek-chat"},
+        {"volcengine", "豆包 (火山方舟)", "https://ark.cn-beijing.volces.com/api/v3", ""},
+        {"qwen", "通义千问 (百炼)", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"},
+        {"zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"},
+        {"moonshot", "Kimi (月之暗面)", "https://api.moonshot.cn/v1", "moonshot-v1-8k"},
+        {"siliconflow", "硅基流动 (SiliconFlow)", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"},
         {"groq", "Groq", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b"},
         {"openai", "OpenAI", "https://api.openai.com/v1", ""},
         {"gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", ""},

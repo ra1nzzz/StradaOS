@@ -24,6 +24,8 @@
 
 **Contenido:** [Qué trae](#-qué-trae) · [Temas](#-temas) · [StradaOS Link](#-stradaos-link-tu-celular-en-la-pantalla-del-carro) · [Instalación](#-instalación) · [Compatibilidad](#-compatibilidad) · [Preguntas](#-preguntas-frecuentes) · [Apoya](#-apoya-el-proyecto)
 
+> 🚗 **2022 款比亚迪汉 DM-i 中国版 & DSHGO 智能体运行时：** [查看中文部署与配置指南](docs/BYD-HAN-DMI-2022-CN.md)（DiLink 4.0 合规授权、高德/汽水音乐/GB 3095 AQI、DeepSeek/国内大模型、MCP/dsh-Go 配对与 Go ARM64 守护进程）。
+
 ## ✨ Qué trae
 
 <table>

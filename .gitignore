@@ -19,3 +19,6 @@ keystore.properties
 # Sistema
 .DS_Store
 Thumbs.db
+
+# DSHGO Go companion build output
+dshgo-runtime/dist/

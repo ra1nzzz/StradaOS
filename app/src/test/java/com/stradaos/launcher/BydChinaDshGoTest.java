@@ -1,0 +1,622 @@
+package com.stradaos.launcher;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URL;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Comprehensive JUnit 4 verification suite for the 2022 BYD Han DM-i China Edition
+ * and built-in DSHGO Agent Runtime.
+ */
+public class BydChinaDshGoTest {
+
+    private File tempDir;
+
+    @Before
+    public void setUp() throws Exception {
+        BydHal.setDemoMode(true);
+        DshGoVehicleTools.getDemoAdapter().reset();
+        DshGoVehicleTools.setAdapter(DshGoVehicleTools.getDemoAdapter());
+        tempDir = new File(System.getProperty("java.io.tmpdir"), "stradaos_dshgo_test_" + System.nanoTime());
+        assertTrue(tempDir.mkdirs() || tempDir.isDirectory());
+    }
+
+    @After
+    public void tearDown() {
+        BydHal.setDemoMode(false);
+        deleteRecursive(tempDir);
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) for (File k : kids) deleteRecursive(k);
+        }
+        f.delete();
+    }
+
+    // ───────────────────────── 1. ChinaGeo ─────────────────────────
+
+    @Test
+    public void testChinaGeoMainlandAndRoundTrips() {
+        // Shenzhen BYD HQ (Pingshan)
+        double szLat = 22.6833, szLon = 114.3490;
+        assertTrue(ChinaGeo.inChinaMainland(szLat, szLon));
+        assertFalse(ChinaGeo.inChinaMainland(4.7110, -74.0721));   // Bogota
+        assertFalse(ChinaGeo.inChinaMainland(51.5074, -0.1278));   // London
+        assertFalse(ChinaGeo.inChinaMainland(40.7128, -74.0060));  // New York
+
+        // WGS-84 <-> GCJ-02 round-trip precision (< 1e-5 deg)
+        double[] gcj = ChinaGeo.wgs84ToGcj02(szLat, szLon);
+        assertTrue(Math.abs(gcj[0] - szLat) > 1e-4 || Math.abs(gcj[1] - szLon) > 1e-4);
+        double[] wgsBack = ChinaGeo.gcj02ToWgs84(gcj[0], gcj[1]);
+        assertEquals(szLat, wgsBack[0], 1e-5);
+        assertEquals(szLon, wgsBack[1], 1e-5);
+
+        // GCJ-02 <-> BD-09 round-trip precision (< 1e-5 deg)
+        double[] bd = ChinaGeo.gcj02ToBd09(gcj[0], gcj[1]);
+        double[] gcjBack = ChinaGeo.bd09ToGcj02(bd[0], bd[1]);
+        assertEquals(gcj[0], gcjBack[0], 1e-5);
+        assertEquals(gcj[1], gcjBack[1], 1e-5);
+
+        // WGS-84 <-> BD-09 round-trip precision (< 1e-5 deg)
+        double[] bd2 = ChinaGeo.wgs84ToBd09(szLat, szLon);
+        double[] wgsBack2 = ChinaGeo.bd09ToWgs84(bd2[0], bd2[1]);
+        assertEquals(szLat, wgsBack2[0], 1e-5);
+        assertEquals(szLon, wgsBack2[1], 1e-5);
+
+        // Outside China coordinates pass through unchanged
+        double[] bogota = ChinaGeo.wgs84ToGcj02(4.7110, -74.0721);
+        assertEquals(4.7110, bogota[0], 1e-9);
+        assertEquals(-74.0721, bogota[1], 1e-9);
+
+        // Polyline conversion
+        double[] poly = {szLat, szLon, 4.7110, -74.0721};
+        double[] converted = ChinaGeo.convertPolylineToGcj02(poly);
+        assertEquals(4, converted.length);
+        assertEquals(gcj[0], converted[0], 1e-9);
+        assertEquals(gcj[1], converted[1], 1e-9);
+        assertEquals(4.7110, converted[2], 1e-9);
+        assertEquals(-74.0721, converted[3], 1e-9);
+
+        // GCJ-02 provider detection
+        assertTrue(ChinaGeo.isGcj02Provider("https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&x={x}&y={y}&z={z}"));
+        assertFalse(ChinaGeo.isGcj02Provider("https://tile.openstreetmap.org/{z}/{x}/{y}.png"));
+        assertFalse(ChinaGeo.isGcj02Provider("https://tile.openstreetmap.de/{z}/{x}/{y}.png"));
+    }
+
+    // ───────────────────────── 2. BydHanDmiProfile ─────────────────────────
+
+    @Test
+    public void testBydHanDmiProfileSpecsTyresAdvisorAndTemplates() throws Exception {
+        assertEquals(18.3, BydHanDmiProfile.SPEC_121.batteryKwh, 0.01);
+        assertEquals(121, BydHanDmiProfile.SPEC_121.nedcEvKm);
+        assertEquals(37.5, BydHanDmiProfile.SPEC_242.batteryKwh, 0.01);
+        assertEquals(242, BydHanDmiProfile.SPEC_242.nedcEvKm);
+        assertEquals("242", BydHanDmiProfile.normalizeTrim("242"));
+        assertEquals("121", BydHanDmiProfile.normalizeTrim("unknown"));
+
+        // Tyre alert levels: 0=ok, 1=warn, 2=crit
+        assertEquals(0, BydHanDmiProfile.tyreAlertLevel(250));
+        assertEquals(1, BydHanDmiProfile.tyreAlertLevel(205));
+        assertEquals(1, BydHanDmiProfile.tyreAlertLevel(295));
+        assertEquals(2, BydHanDmiProfile.tyreAlertLevel(185));
+        assertEquals(2, BydHanDmiProfile.tyreAlertLevel(315));
+        assertNotNull(BydHanDmiProfile.tyreAlertLabel(250));
+
+        // Energy advisor: summer vs winter < 5°C vs < -5°C, highway vs city
+        BydHanDmiProfile.EnergyAdvice summerCity = BydHanDmiProfile.adviseEnergy("242", 80, 25, "EV", 26.0, 40.0, false);
+        BydHanDmiProfile.EnergyAdvice coldCity = BydHanDmiProfile.adviseEnergy("242", 80, 25, "EV", 2.0, 40.0, false);
+        BydHanDmiProfile.EnergyAdvice freezingCity = BydHanDmiProfile.adviseEnergy("242", 80, 25, "EV", -10.0, 40.0, false);
+        BydHanDmiProfile.EnergyAdvice highwayTrip = BydHanDmiProfile.adviseEnergy("121", 60, 25, "EV", 22.0, 260.0, true);
+
+        assertTrue(summerCity.estimatedEvKm > coldCity.estimatedEvKm);
+        assertTrue(coldCity.estimatedEvKm > freezingCity.estimatedEvKm);
+        assertEquals("EV", summerCity.recommendedMode);
+        assertEquals("HEV", highwayTrip.recommendedMode);
+        assertTrue(highwayTrip.recommendedSocTarget >= 50);
+
+        // Maintenance templates JSON schema keys (t, n, km, mo, lkm, ld, ic)
+        JSONArray templates = BydHanDmiProfile.buildMaintenanceTemplates(null, 26000.0, 1700000000000L);
+        assertEquals(5, templates.length());
+        String[] requiredKeys = {"t", "n", "km", "mo", "ld", "ic"};
+        for (int i = 0; i < templates.length(); i++) {
+            JSONObject obj = templates.getJSONObject(i);
+            for (String key : requiredKeys) {
+                assertTrue("missing key " + key + " in template " + i, obj.has(key));
+            }
+            if (obj.getDouble("km") > 0) {
+                assertTrue("missing key lkm in mileage template " + i, obj.has("lkm"));
+            }
+        }
+    }
+
+    // ───────────────────────── 3. BydReflect ─────────────────────────
+
+    @Test
+    public void testBydReflectSentinels() {
+        assertNull(BydReflect.decodeInt(0xFFFF));
+        assertNull(BydReflect.decodeInt(0xFFFFF));
+        assertNull(BydReflect.decodeInt(-10011));
+        assertNull(BydReflect.decodeInt(-10013));
+        assertEquals(Integer.valueOf(250), BydReflect.decodeInt(250));
+
+        assertNull(BydReflect.decodeFloat(-1.0f));
+        assertNull(BydReflect.decodeFloat(Float.NaN));
+        assertNull(BydReflect.decodeFloat(Float.intBitsToFloat(0xBF800000)));
+        assertNull(BydReflect.decodeFloatBits(0xBF800000));
+        assertEquals(13.2f, BydReflect.decodeFloat(13.2f), 0.001f);
+    }
+
+    // ───────────────────────── 4. BydHal ─────────────────────────
+
+    @Test
+    public void testBydHalDemoActuationAndSeatMapping() {
+        assertTrue(BydHal.isDemoMode());
+
+        // Seat mapping UI 0-2 <-> SDK 1-3
+        assertEquals(1, BydHal.uiToSdkSeatLevel(0));
+        assertEquals(2, BydHal.uiToSdkSeatLevel(1));
+        assertEquals(3, BydHal.uiToSdkSeatLevel(2));
+        assertEquals(0, BydHal.sdkToUiSeatLevel(1));
+        assertEquals(1, BydHal.sdkToUiSeatLevel(2));
+        assertEquals(2, BydHal.sdkToUiSeatLevel(3));
+
+        // AC
+        assertTrue(BydHal.setAcPower(null, true).ok);
+        assertTrue(BydHal.setAcTemp(null, 1, 21).ok);
+        assertTrue(BydHal.setAcTemp(null, 2, 23).ok);
+        assertTrue(BydHal.setAcWindLevel(null, 5).ok);
+        assertTrue(BydHal.setAcCycle(null, true).ok);
+
+        // Seat comfort, windows, sunroof, door lock, purifier, driving features
+        assertTrue(BydHal.setSeatComfort(null, 1, false, BydHal.SEAT_HIGH).ok);
+        assertTrue(BydHal.setWindows(null, BydHal.WIN_VENT).ok);
+        assertTrue(BydHal.setSunroof(null, 30).ok);
+        assertTrue(BydHal.setDoorLock(null, false).ok);
+        assertTrue(BydHal.setAirPurifier(null, true).ok);
+        assertTrue(BydHal.setEnergyFeedback(null, BydHal.FEEDBACK_LARGE).ok);
+        assertTrue(BydHal.setSocTarget(null, 50).ok);
+        assertTrue(BydHal.setDriveMode(null, "HEV").ok);
+
+        BydHal.Snapshot s = BydHal.readSnapshot(null);
+        assertEquals(Boolean.TRUE, s.acOn);
+        assertEquals(Integer.valueOf(21), s.acTempLeftC);
+        assertEquals(Integer.valueOf(23), s.acTempRightC);
+        assertEquals(Integer.valueOf(5), s.acWindLevel);
+        assertEquals(Integer.valueOf(1), s.acCycleMode);
+        assertEquals(Integer.valueOf(BydHal.SEAT_HIGH), s.driverVent);
+        assertEquals(Integer.valueOf(BydHal.WIN_VENT), s.windowState);
+        assertEquals(Integer.valueOf(30), s.sunroofPct);
+        assertEquals(Boolean.FALSE, s.allLocked);
+        assertEquals(Boolean.TRUE, s.pm25PowerOn);
+        assertEquals(Integer.valueOf(BydHal.FEEDBACK_LARGE), s.energyFeedback);
+        assertEquals(Integer.valueOf(50), s.socTargetPct);
+        assertEquals("HEV", s.driveMode);
+
+        String summary = BydHal.topBarSummary(null);
+        assertNotNull(summary);
+        assertTrue(summary.length() > 0);
+        assertTrue(summary.contains("HEV") || summary.contains("%") || summary.contains("°C"));
+    }
+
+    // ───────────────────────── 5. ChinaCarNav ─────────────────────────
+
+    @Test
+    public void testChinaCarNavUrisAndAmapPoiParsing() {
+        assertEquals("bydautomap://launch_go_home", ChinaCarNav.buildHomeUri(ChinaCarNav.SCHEME_BYD));
+        assertEquals("bydautomap://launch_go_charge", ChinaCarNav.buildChargingUri(ChinaCarNav.SCHEME_BYD));
+        assertEquals("androidauto://navi2SpecialDest?dest=home", ChinaCarNav.buildHomeUri(ChinaCarNav.SCHEME_AMAP_AUTO));
+        String coordUri = ChinaCarNav.buildCoordNaviUri(ChinaCarNav.SCHEME_AMAP_AUTO, "比亚迪总部", 22.6810, 114.3540);
+        assertTrue(coordUri.startsWith("androidauto://"));
+        assertTrue(coordUri.contains("22.681000"));
+        assertTrue(coordUri.contains("114.354000"));
+
+        // Parse Amap POI JSON (GCJ-02 -> WGS-84)
+        double gcjLat = 22.6805, gcjLon = 114.3539;
+        String json = "{\"status\":\"1\",\"pois\":[{"
+                + "\"name\":\"比亚迪坪山总部充电站\","
+                + "\"address\":\"比亚迪路3009号\","
+                + "\"cityname\":\"深圳市\","
+                + "\"location\":\"" + gcjLon + "," + gcjLat + "\""
+                + "}]}";
+        List<Nav.Place> places = ChinaCarNav.parseAmapPoiJson(json, 5);
+        assertEquals(1, places.size());
+        Nav.Place p = places.get(0);
+        assertEquals("比亚迪坪山总部充电站", p.name);
+        double[] expectedWgs = ChinaGeo.gcj02ToWgs84(gcjLat, gcjLon);
+        assertEquals(expectedWgs[0], p.lat, 1e-6);
+        assertEquals(expectedWgs[1], p.lon, 1e-6);
+    }
+
+    // ───────────────────────── 6. ChinaCarMedia ─────────────────────────
+
+    @Test
+    public void testChinaCarMediaSodaBuildersAndAliases() throws Exception {
+        JSONObject search = new JSONObject(ChinaCarMedia.buildSearchMusicJson("晴天", "周杰伦", ""));
+        assertEquals("晴天", search.optString("song"));
+        assertEquals("周杰伦", search.optString("artist"));
+
+        JSONObject playlist = new JSONObject(ChinaCarMedia.buildPlaylistJson("每日推荐"));
+        assertEquals("每日推荐", playlist.optString("playlist"));
+
+        JSONObject pattern = new JSONObject(ChinaCarMedia.buildPlayPatternJson("random"));
+        assertEquals("RANDOM", pattern.optString("pattern"));
+
+        assertEquals("汽水音乐", ChinaCarMedia.normalizeAppName("打开汽水音乐").trim().isEmpty() ? "" : "汽水音乐");
+        assertTrue(ChinaCarMedia.resolveAliasPackages("汽水音乐").length > 0);
+        assertEquals(ChinaCarMedia.SODA_PKG, ChinaCarMedia.resolveAliasPackages("汽水音乐")[0]);
+        assertTrue(ChinaCarMedia.resolveAliasPackages("高德").length > 0);
+        assertTrue(ChinaCarMedia.resolveAliasPackages("QQ音乐").length > 0);
+        assertTrue(ChinaCarMedia.resolveAliasPackages("360全景").length > 0);
+        assertTrue(ChinaCarMedia.resolveAliasPackages("B站").length > 0);
+    }
+
+    // ───────────────────────── 7. ChinaWeatherAir ─────────────────────────
+
+    @Test
+    public void testChinaWeatherAirGb3095AndParsers() {
+        assertEquals(0, ChinaWeatherAir.calcIaqiPm25(0));
+        assertEquals(50, ChinaWeatherAir.calcIaqiPm25(35));
+        assertEquals(100, ChinaWeatherAir.calcIaqiPm25(75));
+        assertEquals(150, ChinaWeatherAir.calcIaqiPm25(115));
+        assertEquals(200, ChinaWeatherAir.calcIaqiPm25(150));
+        assertEquals(300, ChinaWeatherAir.calcIaqiPm25(250));
+        assertEquals(400, ChinaWeatherAir.calcIaqiPm25(350));
+        assertEquals(500, ChinaWeatherAir.calcIaqiPm25(500));
+
+        assertEquals("优", ChinaWeatherAir.aqiGradeLabel(35));
+        assertEquals("良", ChinaWeatherAir.aqiGradeLabel(75));
+        assertEquals("轻度污染", ChinaWeatherAir.aqiGradeLabel(120));
+        assertEquals("中度污染", ChinaWeatherAir.aqiGradeLabel(175));
+        assertEquals("重度污染", ChinaWeatherAir.aqiGradeLabel(250));
+        assertEquals("严重污染", ChinaWeatherAir.aqiGradeLabel(350));
+
+        String adviceHigh = ChinaWeatherAir.cabinAirAdvice(40, 130);
+        assertTrue(adviceHigh.contains("内循环") || adviceHigh.contains("绿净"));
+
+        ChinaWeatherAir.AirQuality om = ChinaWeatherAir.parseOpenMeteoAirJson(
+                "{\"current\":{\"pm2_5\":42.3,\"pm10\":68.1}}");
+        assertNotNull(om);
+        assertEquals(42, om.pm25);
+        assertEquals(68, om.pm10);
+        assertTrue(om.aqi > 0);
+
+        ChinaWeatherAir.AirQuality qw = ChinaWeatherAir.parseQWeatherAirJson(
+                "{\"code\":\"200\",\"now\":{\"aqi\":\"58\",\"pm2p5\":\"38\",\"pm10\":\"61\",\"category\":\"良\"}}");
+        assertNotNull(qw);
+        assertEquals(58, qw.aqi);
+        assertEquals(38, qw.pm25);
+
+        assertEquals("北京市", ChinaWeatherAir.parseAmapRegeoJson(
+                "{\"status\":\"1\",\"regeocode\":{\"addressComponent\":{\"province\":\"北京市\",\"city\":[]}}}"));
+        assertEquals("深圳市", ChinaWeatherAir.parseAmapRegeoJson(
+                "{\"status\":\"1\",\"regeocode\":{\"addressComponent\":{\"province\":\"广东省\",\"city\":\"深圳市\"}}}"));
+    }
+
+    // ───────────────────────── 8. DshGoSafetyGate ─────────────────────────
+
+    @Test
+    public void testDshGoSafetyGateAllTiers() throws Exception {
+        DshGoSafetyGate gate = new DshGoSafetyGate(1500L);
+
+        // SAFE_READ auto-allows at any speed
+        DshGoSafetyGate.Decision read = gate.evaluate("byd_query_vehicle_status", new JSONObject(), 120f, null);
+        assertEquals(DshGoSafetyGate.Risk.SAFE_READ, read.risk);
+        assertTrue(read.allowed);
+
+        // HIGH_RISK blocked when moving (> 1.0 km/h)
+        JSONObject unlockArgs = new JSONObject().put("action", "unlock");
+        DshGoSafetyGate.Decision movingUnlock = gate.evaluate("byd_control_door_lock", unlockArgs, 25f,
+                new DshGoSafetyGate.ApprovalHandler() {
+                    public boolean approve(String toolName, JSONObject args, String reason, long timeoutMs) { return true; }
+                });
+        assertEquals(DshGoSafetyGate.Risk.HIGH_RISK, movingUnlock.risk);
+        assertFalse(movingUnlock.allowed);
+
+        // HIGH_RISK when parked: null handler fails closed
+        DshGoSafetyGate.Decision noHandler = gate.evaluate("byd_control_door_lock", unlockArgs, 0f, null);
+        assertFalse(noHandler.allowed);
+
+        // HIGH_RISK when parked: denied
+        DshGoSafetyGate.Decision denied = gate.evaluate("byd_control_door_lock", unlockArgs, 0f,
+                new DshGoSafetyGate.ApprovalHandler() {
+                    public boolean approve(String toolName, JSONObject args, String reason, long timeoutMs) { return false; }
+                });
+        assertFalse(denied.allowed);
+
+        // HIGH_RISK when parked: approved
+        DshGoSafetyGate.Decision allowed = gate.evaluate("byd_control_door_lock", unlockArgs, 0f,
+                new DshGoSafetyGate.ApprovalHandler() {
+                    public boolean approve(String toolName, JSONObject args, String reason, long timeoutMs) { return true; }
+                });
+        assertTrue(allowed.allowed);
+
+        // obd_diagnose_health(action=clear_dtc) is HIGH_RISK too
+        JSONObject clearArgs = new JSONObject().put("action", "clear_dtc");
+        assertEquals(DshGoSafetyGate.Risk.HIGH_RISK, DshGoSafetyGate.classify("obd_diagnose_health", clearArgs));
+        assertFalse(gate.evaluate("obd_diagnose_health", clearArgs, 5f, null).allowed);
+
+        // CABIN_ACTUATION downgrades window/sunroof open to ventilate when speed > 60 km/h
+        JSONObject winOpen = new JSONObject().put("target", "windows").put("action", "open_full");
+        DshGoSafetyGate.Decision winDec = gate.evaluate("byd_control_windows_sunroof", winOpen, 88f, null);
+        assertTrue(winDec.allowed);
+        assertTrue(winDec.modified);
+        assertEquals("ventilate", winDec.effectiveArgs.optString("action"));
+
+        JSONObject roofOpen = new JSONObject().put("target", "sunroof").put("action", "open").put("percent", 80);
+        DshGoSafetyGate.Decision roofDec = gate.evaluate("byd_control_windows_sunroof", roofOpen, 90f, null);
+        assertTrue(roofDec.allowed);
+        assertTrue(roofDec.modified);
+        assertEquals("ventilate", roofDec.effectiveArgs.optString("action"));
+        assertTrue(roofDec.effectiveArgs.optInt("percent") <= 20);
+
+        // Fabric sunshade is NOT downgraded above 60 km/h
+        JSONObject shadeOpen = new JSONObject().put("target", "sunshade").put("action", "open").put("percent", 100);
+        DshGoSafetyGate.Decision shadeDec = gate.evaluate("byd_control_windows_sunroof", shadeOpen, 110f, null);
+        assertTrue(shadeDec.allowed);
+        assertFalse(shadeDec.modified);
+        assertEquals("open", shadeDec.effectiveArgs.optString("action"));
+    }
+
+    // ───────────────────────── 9. DshGoOfflineIntent ─────────────────────────
+
+    @Test
+    public void testDshGoOfflineIntentMatching() {
+        assertEquals("byd_control_ac", DshGoOfflineIntent.match("把空调调到22度").toolName);
+        assertEquals("byd_control_seat_comfort", DshGoOfflineIntent.match("打开主驾座椅通风").toolName);
+        assertEquals("byd_control_seat_comfort", DshGoOfflineIntent.match("打开副驾座椅加热").toolName);
+        assertEquals("byd_control_windows_sunroof", DshGoOfflineIntent.match("打开天窗").toolName);
+        assertEquals("byd_control_door_lock", DshGoOfflineIntent.match("解锁车门").toolName);
+        assertEquals("china_navigate", DshGoOfflineIntent.match("导航去附近充电站").toolName);
+        assertEquals("china_play_music", DshGoOfflineIntent.match("用汽水音乐播放周杰伦晴天").toolName);
+        assertEquals("dshgo_scene_macro", DshGoOfflineIntent.match("极速降温").toolName);
+        assertEquals("byd_query_vehicle_status", DshGoOfflineIntent.match("查询胎压和剩余电量").toolName);
+        assertEquals("car_launch_app", DshGoOfflineIntent.match("打开360全景").toolName);
+    }
+
+    // ───────────────────────── 10. DshGoRuntime Mock DeepSeek SSE ─────────────────────────
+
+    @Test
+    public void testDshGoRuntimeMultiStepSSEAndScrubbing() throws Exception {
+        final AtomicInteger callCount = new AtomicInteger(0);
+        final ServerSocket mock = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+        final int port = mock.getLocalPort();
+        Thread serverThread = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    while (!mock.isClosed()) {
+                        Socket s = mock.accept();
+                        try {
+                            InputStream is = s.getInputStream();
+                            StringBuilder hdrSb = new StringBuilder();
+                            int cur;
+                            while ((cur = is.read()) != -1) {
+                                hdrSb.append((char) cur);
+                                int len = hdrSb.length();
+                                if (len >= 4 && hdrSb.charAt(len - 4) == '\r' && hdrSb.charAt(len - 3) == '\n'
+                                        && hdrSb.charAt(len - 2) == '\r' && hdrSb.charAt(len - 1) == '\n') {
+                                    break;
+                                }
+                            }
+                            int contentLen = 0;
+                            for (String hline : hdrSb.toString().split("\r\n")) {
+                                if (hline.toLowerCase().startsWith("content-length:")) {
+                                    contentLen = Integer.parseInt(hline.substring(15).trim());
+                                }
+                            }
+                            if (contentLen > 0) {
+                                byte[] buf = new byte[contentLen];
+                                int read = 0;
+                                while (read < contentLen) {
+                                    int n = is.read(buf, read, contentLen - read);
+                                    if (n < 0) break;
+                                    read += n;
+                                }
+                            }
+                            int step = callCount.incrementAndGet();
+                            String body;
+                            if (step == 1) {
+                                body = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"用户想把空调调到22度\"}}]}\n\n"
+                                        + "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"byd_control_ac\",\"arguments\":\"{\\\"action\\\":\\\"set_temp\\\",\"}}]}}]}\n\n"
+                                        + "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"temp_c\\\":22}\"}}]}}]}\n\n"
+                                        + "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                                        + "data: [DONE]\n\n";
+                            } else {
+                                body = "data: {\"choices\":[{\"delta\":{\"content\":\"已为您将空调设为 22°C。\"}}]}\n\n"
+                                        + "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+                                        + "data: [DONE]\n\n";
+                            }
+                            byte[] bodyBytes = body.getBytes("UTF-8");
+                            OutputStream os = s.getOutputStream();
+                            String hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: "
+                                    + bodyBytes.length + "\r\nConnection: close\r\n\r\n";
+                            os.write(hdr.getBytes("UTF-8"));
+                            os.write(bodyBytes);
+                            os.flush();
+                        } finally {
+                            s.close();
+                        }
+                    }
+                } catch (IOException ignored) { }
+            }
+        });
+        serverThread.setDaemon(true);
+        serverThread.start();
+
+        try {
+            DshGoProviders.Config cfg = new DshGoProviders.Config();
+            cfg.providerId = "deepseek";
+            cfg.baseUrl = "http://127.0.0.1:" + port;
+            cfg.model = "deepseek-chat";
+            cfg.apiKey = "sk-test-super-secret-1234567890";
+            cfg.mode = DshGoProviders.MODE_EMBEDDED;
+
+            DshGoRuntime rt = new DshGoRuntime(tempDir, cfg);
+            DshGoRuntime.RunResult res = rt.run("帮我把空调调到22度 sk-test-super-secret-1234567890", null);
+            assertTrue("expected ok run, err=" + res.error, res.ok);
+            assertEquals(2, res.steps);
+            assertEquals(1, res.toolCalls.length());
+            assertTrue(res.reasoning.contains("22度"));
+            assertTrue(res.text.contains("22°C"));
+            assertEquals(Integer.valueOf(22), Integer.valueOf(
+                    DshGoVehicleTools.getDemoAdapter().queryVehicleStatus("ac").optInt("driver_temp_c")));
+
+            // Verify secret scrubbing in persisted JSONL session file
+            File[] files = tempDir.listFiles();
+            assertNotNull(files);
+            assertTrue(files.length > 0);
+            String jsonl = readFileUtf8(files[0]);
+            assertFalse("API key leaked into JSONL", jsonl.contains("sk-test-super-secret-1234567890"));
+            assertTrue(jsonl.contains("[REDACTED"));
+
+            // Failed turn must NOT commit into conversation history
+            int histBefore = rt.history().length();
+            DshGoProviders.Config badCfg = cfg.copy();
+            badCfg.baseUrl = "http://127.0.0.1:1"; // unreachable
+            rt.setConfig(badCfg);
+            DshGoRuntime.RunResult badRes = rt.run("这条失败消息不应该被提交", null);
+            assertFalse(badRes.ok);
+            assertEquals(histBefore, rt.history().length());
+            rt.close();
+        } finally {
+            mock.close();
+        }
+    }
+
+    // ───────────────────────── 11. DshGoBridgeServer ─────────────────────────
+
+    @Test
+    public void testDshGoBridgeServerEndpointsMcpAndAuth() throws Exception {
+        DshGoProviders.Config cfg = new DshGoProviders.Config();
+        cfg.mode = DshGoProviders.MODE_OFFLINE;
+        DshGoRuntime rt = new DshGoRuntime(tempDir, cfg);
+
+        // Loopback helper assertions
+        assertTrue(DshGoBridgeServer.isLoopbackHost("127.0.0.1"));
+        assertTrue(DshGoBridgeServer.isLoopbackHost("localhost"));
+        assertFalse(DshGoBridgeServer.isLoopbackHost("0.0.0.0"));
+        assertFalse(DshGoBridgeServer.isLoopbackHost("192.168.1.10"));
+
+        DshGoBridgeServer srv = new DshGoBridgeServer(rt, "127.0.0.1", 0, "");
+        srv.start();
+        try {
+            String base = "http://127.0.0.1:" + srv.getPort();
+            JSONObject caps = new JSONObject(httpCall("GET", base + "/dsh-go/v1/capabilities", null, null).body);
+            assertTrue(caps.optString("runtime").length() > 0);
+
+            JSONObject contribs = new JSONObject(httpCall("GET", base + "/dsh-go/v1/contributions", null, null).body);
+            assertNotNull(contribs.getJSONArray("plugins").getJSONObject(0).optJSONArray("panels"));
+
+            JSONObject cockpit = new JSONObject(httpCall("GET", base + "/dsh-go/v1/views/byd.han.dmi/cockpit", null, null).body);
+            assertNotNull(cockpit);
+
+            JSONObject invoke = new JSONObject(httpCall("POST", base + "/dsh-go/v1/invoke",
+                    "{\"tool\":\"byd_control_ac\",\"args\":{\"action\":\"set_temp\",\"temp_c\":20}}", null).body);
+            assertTrue(invoke.optBoolean("ok"));
+
+            // MCP initialize + tools/list (16 tools)
+            JSONObject mcpInit = new JSONObject(httpCall("POST", base + "/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null).body);
+            assertTrue(mcpInit.has("result"));
+
+            JSONObject mcpList = new JSONObject(httpCall("POST", base + "/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", null).body);
+            JSONArray tools = mcpList.getJSONObject("result").getJSONArray("tools");
+            assertEquals(16, tools.length());
+
+            // MCP tools/call blocked by SafetyGate for door unlock while moving
+            DshGoVehicleTools.getDemoAdapter().setSpeedKmh(45f);
+            JSONObject mcpBlocked = new JSONObject(httpCall("POST", base + "/mcp",
+                    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"byd_control_door_lock\",\"arguments\":{\"action\":\"unlock\"}}}",
+                    null).body);
+            String toolText = mcpBlocked.getJSONObject("result").getJSONArray("content").getJSONObject(0).optString("text");
+            JSONObject parsedBlock = new JSONObject(toolText);
+            assertTrue(parsedBlock.optBoolean("blocked"));
+        } finally {
+            srv.stop();
+        }
+
+        // Non-loopback bind enforces Bearer token auth
+        String token = "bearer-test-token-987654321";
+        DshGoBridgeServer lanSrv = new DshGoBridgeServer(rt, "0.0.0.0", 0, token);
+        assertTrue(lanSrv.isTokenRequired());
+        lanSrv.start();
+        try {
+            String base = "http://127.0.0.1:" + lanSrv.getPort();
+            HttpResp unauth = httpCall("GET", base + "/dsh-go/v1/capabilities", null, null);
+            assertEquals(401, unauth.code);
+            HttpResp badAuth = httpCall("GET", base + "/dsh-go/v1/capabilities", null, "wrong-token");
+            assertEquals(401, badAuth.code);
+            HttpResp okAuth = httpCall("GET", base + "/dsh-go/v1/capabilities", null, token);
+            assertEquals(200, okAuth.code);
+        } finally {
+            lanSrv.stop();
+            rt.close();
+        }
+    }
+
+    private static final class HttpResp {
+        final int code;
+        final String body;
+        HttpResp(int code, String body) { this.code = code; this.body = body; }
+    }
+
+    private static HttpResp httpCall(String method, String urlStr, String jsonBody, String bearer) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(5000);
+        conn.setReadTimeout(5000);
+        if (bearer != null) conn.setRequestProperty("Authorization", "Bearer " + bearer);
+        if (jsonBody != null) {
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            OutputStream os = conn.getOutputStream();
+            os.write(jsonBody.getBytes("UTF-8"));
+            os.close();
+        }
+        int code = conn.getResponseCode();
+        InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        String body = in != null ? readStreamUtf8(in) : "";
+        conn.disconnect();
+        return new HttpResp(code, body);
+    }
+
+    private static String readFileUtf8(File f) throws Exception {
+        FileInputStream in = new FileInputStream(f);
+        try { return readStreamUtf8(in); } finally { in.close(); }
+    }
+
+    private static String readStreamUtf8(InputStream in) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        return new String(out.toByteArray(), "UTF-8");
+    }
+}

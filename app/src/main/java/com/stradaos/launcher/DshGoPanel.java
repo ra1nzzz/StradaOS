@@ -1,0 +1,977 @@
+package com.stradaos.launcher;
+
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.tts.TextToSpeech;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Slide-over glassmorphic DSHGO agent panel for StradaOS (2022 BYD Han DM-i).
+ * Supports streaming DeepSeek reasoning_content, tool call badges, inline SafetyGate
+ * HIGH_RISK approval cards with countdown, voice input hook, TTS output, and QR pairing.
+ */
+public class DshGoPanel extends FrameLayout {
+
+    public interface Host {
+        View backdrop();
+        void onClosed();
+        void requestVoiceInput();
+        void openSettings();
+    }
+
+    private static final String[][] QUICK_SCENES = {
+        {"极速降温", "极速降温"},
+        {"冬季暖车", "冬季暖车"},
+        {"胎压电量", "查询胎压和剩余电量"},
+        {"附近快充", "导航去附近充电站"},
+        {"保电顾问", "给我DM-i保电建议"},
+        {"雾霾绿净", "雾霾绿净"}
+    };
+
+    private final float k;
+    private final Host host;
+    private final boolean left;
+    private final ImageView blur;
+    private final View dim;
+    private final LinearLayout sheet;
+    private final float sheetW;
+
+    private final TextView badgeTv;
+    private final TextView ttsBtn;
+    private final ScrollView scroll;
+    private final LinearLayout messagesBox;
+    private final EditText inputEt;
+    private final TextView sendBtn;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final List<Runnable> pendingCancels = new ArrayList<Runnable>();
+
+    private boolean open;
+    private boolean busy;
+    private boolean ttsMuted;
+    private Bitmap shot;
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private int ttsSeq;
+
+    public DshGoPanel(Context c, float scale, float boardW, float boardH, boolean left, Host host) {
+        super(c);
+        this.k = scale;
+        this.host = host;
+        this.left = left;
+        setVisibility(GONE);
+        setClickable(true);
+
+        blur = new ImageView(c);
+        blur.setScaleType(ImageView.ScaleType.FIT_XY);
+        addView(blur, new LayoutParams(-1, -1));
+
+        dim = new View(c);
+        dim.setBackgroundColor(Main.LIGHT ? 0x66FFFFFF : 0x77000000);
+        addView(dim, new LayoutParams(-1, -1));
+        dim.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { close(); }
+        });
+
+        boolean narrow = boardW < boardH;
+        sheetW = narrow ? 0.94f * boardW : Math.min(0.76f * boardW, Math.max(0.58f * boardW, 620f));
+        sheet = new LinearLayout(c);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(px(18), px(14), px(18), px(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor((Main.CARD & 0x00FFFFFF) | (Main.LIGHT ? 0xF2000000 : 0xED000000));
+        bg.setCornerRadius(px(24));
+        bg.setStroke(Math.max(1, px(1)), Main.LIGHT ? 0x16000000 : 0x22FFFFFF);
+        sheet.setBackground(bg);
+        sheet.setClickable(true);
+        LayoutParams slp = new LayoutParams(px(sheetW), -1);
+        slp.gravity = left ? Gravity.LEFT : Gravity.RIGHT;
+        slp.topMargin = slp.bottomMargin = px(12);
+        if (left) slp.leftMargin = px(12); else slp.rightMargin = px(12);
+        addView(sheet, slp);
+
+        sheet.setOnTouchListener(new OnTouchListener() {
+            float x0;
+            boolean drag;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { x0 = e.getRawX(); drag = false; }
+                else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    float dx = e.getRawX() - x0;
+                    if (Math.abs(dx) > px(28)) drag = true;
+                    if (drag) sheet.setTranslationX(left ? Math.min(0, dx) : Math.max(0, dx));
+                } else if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    if (drag && Math.abs(sheet.getTranslationX()) > px(96)) close();
+                    else sheet.animate().translationX(0).setDuration(160).start();
+                }
+                return drag;
+            }
+        });
+
+        // ── Header ──
+        LinearLayout head = new LinearLayout(c);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titles = new LinearLayout(c);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.addView(tv(I18n.t("DSHGO 智能副驾"), 20, Main.TEXT, true));
+        badgeTv = tv("", 12, Main.MUTED, false);
+        badgeTv.setSingleLine(true);
+        badgeTv.setEllipsize(TextUtils.TruncateAt.END);
+        titles.addView(badgeTv);
+        head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView micBtn = pill("语音", Main.BTN, Main.TEXT);
+        micBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (DshGoPanel.this.host != null) DshGoPanel.this.host.requestVoiceInput();
+            }
+        });
+        head.addView(micBtn, lp(-2, px(36), px(6), 0));
+
+        ttsBtn = pill("播报", Main.BTN, Main.TEXT);
+        ttsBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { toggleTtsMute(); }
+        });
+        head.addView(ttsBtn, lp(-2, px(36), px(6), 0));
+
+        TextView qrBtn = pill("配对", Main.BTN, Main.TEXT);
+        qrBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { showPairingDialog(); }
+        });
+        head.addView(qrBtn, lp(-2, px(36), px(6), 0));
+
+        TextView setBtn = pill("设置", Main.BTN, Main.TEXT);
+        setBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (DshGoPanel.this.host != null) {
+                    closeNow();
+                    DshGoPanel.this.host.openSettings();
+                }
+            }
+        });
+        head.addView(setBtn, lp(-2, px(36), px(6), 0));
+
+        TextView resetBtn = pill("清空", Main.BTN, Main.TEXT);
+        resetBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { resetSession(); }
+        });
+        head.addView(resetBtn, lp(-2, px(36), px(6), 0));
+
+        TextView closeBtn = pill("✕", Main.BTN, Main.TEXT);
+        closeBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { close(); }
+        });
+        head.addView(closeBtn, lp(px(40), px(36), px(6), 0));
+        sheet.addView(head);
+
+        // ── Quick scene pills row ──
+        HorizontalScrollView hsv = new HorizontalScrollView(c);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout pillsRow = new LinearLayout(c);
+        pillsRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < QUICK_SCENES.length; i++) {
+            final String label = QUICK_SCENES[i][0];
+            final String prompt = QUICK_SCENES[i][1];
+            TextView p = pill(label, Main.LIGHT ? 0x12000000 : 0x1AFFFFFF, Main.TEXT);
+            p.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13 * k * Main.FONT);
+            p.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) { submitPrompt(prompt); }
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, px(34));
+            if (i > 0) plp.leftMargin = px(8);
+            pillsRow.addView(p, plp);
+        }
+        hsv.addView(pillsRow);
+        LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(-1, -2);
+        hsvLp.topMargin = px(10);
+        sheet.addView(hsv, hsvLp);
+
+        // ── Message stream ──
+        scroll = new ScrollView(c);
+        scroll.setFillViewport(false);
+        messagesBox = new LinearLayout(c);
+        messagesBox.setOrientation(LinearLayout.VERTICAL);
+        messagesBox.setPadding(0, px(6), 0, px(10));
+        scroll.addView(messagesBox, new FrameLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(-1, 0, 1);
+        scLp.topMargin = px(8);
+        sheet.addView(scroll, scLp);
+
+        // ── Bottom composer ──
+        LinearLayout composer = new LinearLayout(c);
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setPadding(px(10), px(8), px(8), px(8));
+        composer.setBackground(round(Main.LIGHT ? 0x10000000 : 0x16FFFFFF, 16));
+
+        inputEt = new EditText(c);
+        inputEt.setHint("说点什么，比如：空调22度 / 附近快充 / 胎压多少");
+        inputEt.setHintTextColor(Main.MUTED);
+        inputEt.setTextColor(Main.TEXT);
+        inputEt.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * k * Main.FONT);
+        inputEt.setBackgroundColor(Color.TRANSPARENT);
+        inputEt.setSingleLine(true);
+        inputEt.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        inputEt.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    onComposerAction();
+                    return true;
+                }
+                return false;
+            }
+        });
+        composer.addView(inputEt, new LinearLayout.LayoutParams(0, -2, 1));
+
+        sendBtn = pill("发送", Main.RED, 0xFFFFFFFF);
+        sendBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { onComposerAction(); }
+        });
+        composer.addView(sendBtn, lp(-2, px(40), px(8), 0));
+
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(-1, -2);
+        cpLp.topMargin = px(8);
+        sheet.addView(composer, cpLp);
+
+        addWelcomeCard();
+        refreshHeader();
+    }
+
+    public boolean isOpen() {
+        return open;
+    }
+
+    public void open() {
+        if (open) return;
+        open = true;
+        DshGoService.ensureStarted(getContext());
+        attachApprovalHandler();
+        refreshHeader();
+        initTtsIfNeeded();
+
+        blur.setImageDrawable(null);
+        blur.setAlpha(0f);
+        dim.setAlpha(0f);
+        if (Build.VERSION.SDK_INT >= 21) takeShot();
+        setVisibility(VISIBLE);
+
+        float from = (left ? -1 : 1) * (px(sheetW) + px(30));
+        sheet.setTranslationX(from);
+        sheet.animate().translationX(0).setDuration(240)
+                .setInterpolator(new DecelerateInterpolator(1.6f)).withLayer().start();
+        blur.animate().alpha(1f).setDuration(240).start();
+        dim.animate().alpha(1f).setDuration(240).start();
+    }
+
+    public void close() {
+        if (!open) return;
+        open = false;
+        hideKeyboard();
+        cancelPendingApprovals();
+        float to = (left ? -1 : 1) * (px(sheetW) + px(30));
+        sheet.animate().translationX(to).setDuration(200)
+                .setInterpolator(new DecelerateInterpolator()).withLayer().start();
+        dim.animate().alpha(0f).setDuration(200).start();
+        blur.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
+            @Override public void run() { finishClose(); }
+        }).start();
+    }
+
+    public void closeNow() {
+        if (!open) return;
+        open = false;
+        hideKeyboard();
+        cancelPendingApprovals();
+        finishClose();
+    }
+
+    public void onVoiceResult(String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        inputEt.setText(text.trim());
+        submitPrompt(text.trim());
+    }
+
+    public void refreshHeader() {
+        DshGoProviders.Config cfg = DshGoProviders.loadConfig(getContext());
+        String modeLabel;
+        if (cfg.isRemote()) {
+            modeLabel = "远程 DSH-Go";
+        } else if (cfg.isOffline() || !cfg.hasApiKey()) {
+            modeLabel = "离线快捷模式";
+        } else {
+            modeLabel = cfg.displayName() + " · " + cfg.resolvedModel();
+        }
+        DshGoBridgeServer bridge = DshGoService.getBridge();
+        if (bridge != null && bridge.isRunning()) {
+            modeLabel += "  |  :" + bridge.getPort();
+        }
+        badgeTv.setText(modeLabel);
+        ttsBtn.setText(ttsMuted ? "静音" : "播报");
+        ttsBtn.setTextColor(ttsMuted ? Main.MUTED : Main.TEXT);
+    }
+
+    public void submitPrompt(String rawPrompt) {
+        final String prompt = rawPrompt != null ? rawPrompt.trim() : "";
+        if (prompt.isEmpty()) return;
+        if (busy) {
+            Toast.makeText(getContext(), "上一轮指令执行中，请先点击停止", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        DshGoService.ensureStarted(getContext());
+        DshGoService.reloadConfig(getContext());
+        final DshGoRuntime rt = DshGoService.getRuntime();
+        if (rt == null) return;
+        attachApprovalHandler();
+        refreshHeader();
+
+        hideKeyboard();
+        inputEt.setText("");
+        addUserBubble(prompt);
+        final AssistantCard card = addAssistantCard();
+        setBusy(true);
+        scrollToBottom();
+
+        worker.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    rt.run(prompt, new DshGoRuntime.EventListener() {
+                        @Override public void onTextDelta(final String delta) {
+                            main.post(new Runnable() {
+                                @Override public void run() {
+                                    card.appendText(delta);
+                                    scrollToBottom();
+                                }
+                            });
+                        }
+
+                        @Override public void onReasoningDelta(final String delta) {
+                            main.post(new Runnable() {
+                                @Override public void run() {
+                                    card.appendReasoning(delta);
+                                    scrollToBottom();
+                                }
+                            });
+                        }
+
+                        @Override public void onToolStart(final String toolName, final JSONObject args) {
+                            main.post(new Runnable() {
+                                @Override public void run() {
+                                    card.addToolStart(toolName);
+                                    scrollToBottom();
+                                }
+                            });
+                        }
+
+                        @Override public void onToolEnd(final String toolName, final JSONObject result) {
+                            main.post(new Runnable() {
+                                @Override public void run() {
+                                    boolean ok = result != null && result.optBoolean("ok", true);
+                                    String note = result != null ? result.optString("safety_note", "") : "";
+                                    card.finishTool(toolName, ok, note);
+                                    scrollToBottom();
+                                }
+                            });
+                        }
+
+                        @Override public void onDone(final DshGoRuntime.RunResult result) {
+                            main.post(new Runnable() {
+                                @Override public void run() {
+                                    if (result.text.length() > 0 && card.bodyText.length() == 0) {
+                                        card.appendText(result.text);
+                                    }
+                                    card.finish();
+                                    setBusy(false);
+                                    scrollToBottom();
+                                    if (!ttsMuted && result.text.length() > 0) speak(result.text);
+                                }
+                            });
+                        }
+
+                        @Override public void onError(final String error) {
+                            main.post(new Runnable() {
+                                @Override public void run() {
+                                    card.showError(error);
+                                    setBusy(false);
+                                    scrollToBottom();
+                                }
+                            });
+                        }
+                    });
+                } catch (final Throwable t) {
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            card.showError(String.valueOf(t.getMessage()));
+                            setBusy(false);
+                            scrollToBottom();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    public void destroy() {
+        cancelPendingApprovals();
+        DshGoRuntime rt = DshGoService.getRuntime();
+        if (rt != null) {
+            rt.cancel();
+            rt.setApprovalHandler(null);
+        }
+        worker.shutdownNow();
+        if (tts != null) {
+            try { tts.stop(); tts.shutdown(); } catch (Throwable ignored) { }
+            tts = null;
+        }
+        if (shot != null) {
+            shot.recycle();
+            shot = null;
+        }
+    }
+
+    private void onComposerAction() {
+        if (busy) {
+            cancelPendingApprovals();
+            DshGoRuntime rt = DshGoService.getRuntime();
+            if (rt != null) rt.cancel();
+            setBusy(false);
+            return;
+        }
+        submitPrompt(inputEt.getText() != null ? inputEt.getText().toString() : "");
+    }
+
+    private void setBusy(boolean b) {
+        busy = b;
+        sendBtn.setText(b ? "停止" : "发送");
+        sendBtn.setBackground(round(b ? ObdDialogs.AMBER : Main.RED, 12));
+    }
+
+    private void resetSession() {
+        if (busy) {
+            DshGoRuntime rt = DshGoService.getRuntime();
+            if (rt != null) rt.cancel();
+            cancelPendingApprovals();
+            setBusy(false);
+        }
+        DshGoRuntime rt = DshGoService.getRuntime();
+        if (rt != null) {
+            try { rt.reset(); } catch (Throwable ignored) { }
+        }
+        messagesBox.removeAllViews();
+        addWelcomeCard();
+    }
+
+    private void attachApprovalHandler() {
+        DshGoRuntime rt = DshGoService.getRuntime();
+        if (rt == null) return;
+        rt.setApprovalHandler(new DshGoSafetyGate.ApprovalHandler() {
+            @Override public boolean approve(final String toolName, final JSONObject args,
+                                             final String reason, final long timeoutMs) {
+                final CountDownLatch latch = new CountDownLatch(1);
+                final AtomicBoolean approved = new AtomicBoolean(false);
+                final AtomicBoolean resolved = new AtomicBoolean(false);
+                final Runnable[] cancelRef = new Runnable[1];
+
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        final LinearLayout card = new LinearLayout(getContext());
+                        card.setOrientation(LinearLayout.VERTICAL);
+                        card.setPadding(px(14), px(12), px(14), px(12));
+                        GradientDrawable g = new GradientDrawable();
+                        g.setColor((ObdDialogs.AMBER & 0x00FFFFFF) | 0x26000000);
+                        g.setCornerRadius(px(14));
+                        g.setStroke(Math.max(1, px(1)), ObdDialogs.AMBER);
+                        card.setBackground(g);
+
+                        TextView title = tv("安全确认 · 高风险操作", 15, ObdDialogs.AMBER, true);
+                        card.addView(title);
+                        TextView desc = tv(reason + "（工具：" + toolName + "）", 13, Main.TEXT, false);
+                        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
+                        dlp.topMargin = px(4);
+                        card.addView(desc, dlp);
+
+                        final TextView timerTv = tv("", 12, Main.MUTED, false);
+                        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+                        tlp.topMargin = px(4);
+                        card.addView(timerTv, tlp);
+
+                        final LinearLayout btns = new LinearLayout(getContext());
+                        final TextView allowBtn = pill("允许执行", ObdDialogs.GOOD, 0xFFFFFFFF);
+                        final TextView denyBtn = pill("拒绝", ObdDialogs.DANGER, 0xFFFFFFFF);
+                        btns.addView(allowBtn, new LinearLayout.LayoutParams(0, px(38), 1));
+                        LinearLayout.LayoutParams denyLp = new LinearLayout.LayoutParams(0, px(38), 1);
+                        denyLp.leftMargin = px(10);
+                        btns.addView(denyBtn, denyLp);
+                        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+                        blp.topMargin = px(10);
+                        card.addView(btns, blp);
+
+                        final long expireAt = System.currentTimeMillis() + timeoutMs;
+                        final Runnable tick = new Runnable() {
+                            @Override public void run() {
+                                if (resolved.get()) return;
+                                long leftSec = Math.max(0L, (expireAt - System.currentTimeMillis() + 999L) / 1000L);
+                                timerTv.setText("请在 " + leftSec + " 秒内确认（超时自动拒绝）");
+                                if (leftSec > 0) main.postDelayed(this, 1000L);
+                            }
+                        };
+
+                        final Runnable finishAction = new Runnable() {
+                            @Override public void run() {
+                                if (resolved.compareAndSet(false, true)) {
+                                    approved.set(false);
+                                    allowBtn.setEnabled(false);
+                                    denyBtn.setEnabled(false);
+                                    btns.setVisibility(GONE);
+                                    timerTv.setText("已取消/超时，操作未执行。");
+                                    latch.countDown();
+                                }
+                            }
+                        };
+                        cancelRef[0] = finishAction;
+                        synchronized (pendingCancels) { pendingCancels.add(finishAction); }
+
+                        allowBtn.setOnClickListener(new OnClickListener() {
+                            @Override public void onClick(View v) {
+                                if (resolved.compareAndSet(false, true)) {
+                                    approved.set(true);
+                                    btns.setVisibility(GONE);
+                                    timerTv.setText("✓ 驾驶员已允许执行。");
+                                    timerTv.setTextColor(ObdDialogs.GOOD);
+                                    synchronized (pendingCancels) { pendingCancels.remove(finishAction); }
+                                    latch.countDown();
+                                }
+                            }
+                        });
+                        denyBtn.setOnClickListener(new OnClickListener() {
+                            @Override public void onClick(View v) {
+                                if (resolved.compareAndSet(false, true)) {
+                                    approved.set(false);
+                                    btns.setVisibility(GONE);
+                                    timerTv.setText("✕ 驾驶员已拒绝。");
+                                    timerTv.setTextColor(ObdDialogs.DANGER);
+                                    synchronized (pendingCancels) { pendingCancels.remove(finishAction); }
+                                    latch.countDown();
+                                }
+                            }
+                        });
+
+                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+                        clp.bottomMargin = px(8);
+                        messagesBox.addView(card, clp);
+                        main.post(tick);
+                        scrollToBottom();
+                    }
+                });
+
+                try {
+                    boolean ok = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+                    if (!ok && cancelRef[0] != null) main.post(cancelRef[0]);
+                    return ok && approved.get();
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    if (cancelRef[0] != null) main.post(cancelRef[0]);
+                    return false;
+                }
+            }
+        });
+    }
+
+    private void cancelPendingApprovals() {
+        List<Runnable> copy;
+        synchronized (pendingCancels) {
+            copy = new ArrayList<Runnable>(pendingCancels);
+            pendingCancels.clear();
+        }
+        for (Runnable r : copy) {
+            main.post(r);
+        }
+    }
+
+    private void addWelcomeCard() {
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(px(14), px(12), px(14), px(12));
+        card.setBackground(round(Main.LIGHT ? 0x0C000000 : 0x12FFFFFF, 16));
+        card.addView(tv("你好，我是 DSHGO 智能副驾", 15, Main.TEXT, true));
+        TextView d = tv("可直接说「空调22度」「主驾座椅通风」「胎压多少」「附近快充」；涉及门锁与清除故障码等高风险操作会停稳并弹出确认卡片。", 13, Main.SOFT, false);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
+        dlp.topMargin = px(4);
+        card.addView(d, dlp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = px(8);
+        messagesBox.addView(card, lp);
+    }
+
+    private void addUserBubble(String text) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.RIGHT);
+        TextView b = tv(text, 15, 0xFFFFFFFF, false);
+        b.setPadding(px(14), px(10), px(14), px(10));
+        b.setBackground(round(Main.RED, 16));
+        b.setMaxWidth(px(sheetW * 0.78f));
+        row.addView(b, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = px(8);
+        messagesBox.addView(row, lp);
+    }
+
+    private AssistantCard addAssistantCard() {
+        AssistantCard card = new AssistantCard(getContext());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = px(8);
+        messagesBox.addView(card.root, lp);
+        return card;
+    }
+
+    private final class AssistantCard {
+        final LinearLayout root;
+        final LinearLayout toolsRow;
+        final TextView reasonToggle;
+        final TextView reasonBody;
+        final TextView replyTv;
+        final StringBuilder bodyText = new StringBuilder();
+        final StringBuilder reasonText = new StringBuilder();
+        final HashMap<String, TextView> toolBadges = new HashMap<String, TextView>();
+        boolean reasonExpanded;
+
+        AssistantCard(Context c) {
+            root = new LinearLayout(c);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(px(14), px(10), px(14), px(10));
+            root.setBackground(round(Main.LIGHT ? 0x0E000000 : 0x16FFFFFF, 16));
+
+            reasonToggle = tv("思考过程 ▸", 12, Main.MUTED, true);
+            reasonToggle.setVisibility(GONE);
+            reasonToggle.setPadding(0, 0, 0, px(4));
+            root.addView(reasonToggle);
+
+            reasonBody = tv("", 12, Main.MUTED, false);
+            reasonBody.setVisibility(GONE);
+            reasonBody.setPadding(px(10), px(6), px(10), px(6));
+            reasonBody.setBackground(round(Main.LIGHT ? 0x0A000000 : 0x12FFFFFF, 10));
+            LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(-1, -2);
+            rblp.bottomMargin = px(6);
+            root.addView(reasonBody, rblp);
+
+            reasonToggle.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    reasonExpanded = !reasonExpanded;
+                    reasonBody.setVisibility(reasonExpanded ? VISIBLE : GONE);
+                    reasonToggle.setText(reasonExpanded ? "思考过程 ▾" : "思考过程 ▸");
+                }
+            });
+
+            toolsRow = new LinearLayout(c);
+            toolsRow.setOrientation(LinearLayout.VERTICAL);
+            toolsRow.setVisibility(GONE);
+            root.addView(toolsRow);
+
+            replyTv = tv("正在思考…", 15, Main.TEXT, false);
+            replyTv.setLineSpacing(px(2), 1.15f);
+            root.addView(replyTv);
+        }
+
+        void appendReasoning(String delta) {
+            reasonText.append(delta);
+            reasonToggle.setVisibility(VISIBLE);
+            reasonBody.setText(reasonText.toString());
+        }
+
+        void appendText(String delta) {
+            bodyText.append(delta);
+            replyTv.setText(bodyText.toString());
+        }
+
+        void addToolStart(String name) {
+            toolsRow.setVisibility(VISIBLE);
+            TextView badge = tv("⟳ " + name, 12, ObdDialogs.AMBER, true);
+            badge.setPadding(px(10), px(4), px(10), px(4));
+            badge.setBackground(round((ObdDialogs.AMBER & 0x00FFFFFF) | 0x22000000, 10));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+            blp.bottomMargin = px(4);
+            toolsRow.addView(badge, blp);
+            toolBadges.put(name, badge);
+        }
+
+        void finishTool(String name, boolean ok, String note) {
+            TextView badge = toolBadges.get(name);
+            String prefix = ok ? "✓ " : "✕ ";
+            int col = ok ? ObdDialogs.GOOD : ObdDialogs.DANGER;
+            String label = prefix + name + (note != null && note.length() > 0 ? " · " + note : "");
+            if (badge == null) {
+                toolsRow.setVisibility(VISIBLE);
+                badge = tv(label, 12, col, true);
+                badge.setPadding(px(10), px(4), px(10), px(4));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+                blp.bottomMargin = px(4);
+                toolsRow.addView(badge, blp);
+                toolBadges.put(name, badge);
+            } else {
+                badge.setText(label);
+                badge.setTextColor(col);
+                badge.setBackground(round((col & 0x00FFFFFF) | 0x22000000, 10));
+            }
+        }
+
+        void finish() {
+            if (bodyText.length() == 0) {
+                replyTv.setText("已完成。");
+            }
+        }
+
+        void showError(String error) {
+            String msg = bodyText.length() > 0 ? bodyText.toString() + "\n\n" : "";
+            replyTv.setText(msg + "出错：" + error);
+            replyTv.setTextColor(ObdDialogs.DANGER);
+        }
+    }
+
+    private void showPairingDialog() {
+        DshGoService.ensureStarted(getContext());
+        final DshGoBridgeServer bridge = DshGoService.getBridge();
+        if (bridge == null || !bridge.isRunning()) {
+            Toast.makeText(getContext(), "桥接服务未启动", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final SharedPreferences prefs = getContext().getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE);
+        final boolean lanOn = prefs.getBoolean(DshGoProviders.PREF_LAN_ENABLED, false);
+        final String pairUrl = bridge.getPairingUrl(getContext());
+        final String endpoint = bridge.getDisplayEndpoint();
+
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(px(20), px(16), px(20), px(10));
+
+        try {
+            Bitmap qr = makeQrBitmap(pairUrl, px(220));
+            ImageView iv = new ImageView(getContext());
+            iv.setImageBitmap(qr);
+            box.addView(iv, new LinearLayout.LayoutParams(px(220), px(220)));
+        } catch (Throwable t) {
+            box.addView(tv("无法生成二维码：" + t.getMessage(), 13, ObdDialogs.DANGER, false));
+        }
+
+        TextView info = tv("接口地址：" + endpoint + "\n"
+                + (lanOn ? "局域网配对已启用（强制 Bearer Token 鉴权）" : "仅本机回环 127.0.0.1（点击下方按钮开启局域网配对）"),
+                13, Main.TEXT, false);
+        info.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
+        ilp.topMargin = px(12);
+        box.addView(info, ilp);
+
+        new AlertDialog.Builder(getContext())
+                .setTitle("DSH-Go 配对二维码")
+                .setView(box)
+                .setPositiveButton(lanOn ? "关闭局域网" : "开启局域网配对", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        prefs.edit().putBoolean(DshGoProviders.PREF_LAN_ENABLED, !lanOn).apply();
+                        DshGoService.reloadConfig(getContext());
+                        refreshHeader();
+                        showPairingDialog();
+                    }
+                })
+                .setNeutralButton("复制配对码", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        copyText("dshgo-pair", pairUrl);
+                        Toast.makeText(getContext(), "已复制配对链接", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private static Bitmap makeQrBitmap(String text, int size) {
+        io.nayuki.qrcodegen.QrCode q = io.nayuki.qrcodegen.QrCode.encodeText(text, io.nayuki.qrcodegen.QrCode.Ecc.MEDIUM);
+        int border = 2;
+        int n = q.size + border * 2;
+        int scale = Math.max(1, size / n);
+        Bitmap b = Bitmap.createBitmap(n * scale, n * scale, Bitmap.Config.RGB_565);
+        b.eraseColor(Color.WHITE);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint();
+        p.setColor(Color.BLACK);
+        for (int y = 0; y < q.size; y++) {
+            for (int x = 0; x < q.size; x++) {
+                if (q.getModule(x, y)) {
+                    c.drawRect((x + border) * scale, (y + border) * scale,
+                            (x + border + 1) * scale, (y + border + 1) * scale, p);
+                }
+            }
+        }
+        return b;
+    }
+
+    private void initTtsIfNeeded() {
+        if (tts != null) return;
+        try {
+            tts = new TextToSpeech(getContext().getApplicationContext(), new TextToSpeech.OnInitListener() {
+                @Override public void onInit(int status) {
+                    if (status == TextToSpeech.SUCCESS && tts != null) {
+                        try {
+                            tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                            if (Build.VERSION.SDK_INT >= 21) VoiceModern.nav(tts);
+                            ttsReady = true;
+                        } catch (Throwable ignored) { }
+                    }
+                }
+            });
+        } catch (Throwable ignored) { }
+    }
+
+    private void toggleTtsMute() {
+        ttsMuted = !ttsMuted;
+        if (ttsMuted && tts != null) {
+            try { tts.stop(); } catch (Throwable ignored) { }
+        }
+        refreshHeader();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void speak(String text) {
+        if (!ttsReady || tts == null || text == null || text.trim().isEmpty()) return;
+        String clean = text.length() > 180 ? text.substring(0, 180) : text;
+        try {
+            if (Build.VERSION.SDK_INT >= 21) {
+                tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "dshgo_" + (++ttsSeq));
+            } else {
+                HashMap<String, String> params = new HashMap<String, String>();
+                params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "dshgo_" + (++ttsSeq));
+                tts.speak(clean, TextToSpeech.QUEUE_FLUSH, params);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void copyText(String label, String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, text));
+        } catch (Throwable ignored) { }
+    }
+
+    private void takeShot() {
+        View b = host != null ? host.backdrop() : null;
+        if (b == null || b.getWidth() <= 0) return;
+        try {
+            int f = 6;
+            int w = Math.max(1, b.getWidth() / f), h = Math.max(1, b.getHeight() / f);
+            Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(bm);
+            cv.drawColor(Main.BG);
+            cv.scale(1f / f, 1f / f);
+            int vis = getVisibility();
+            if (b != this) setVisibility(INVISIBLE);
+            try { b.draw(cv); } finally { setVisibility(vis); }
+            VehiclePanel.boxBlur(bm, 3);
+            VehiclePanel.boxBlur(bm, 3);
+            shot = bm;
+            blur.setImageBitmap(bm);
+        } catch (Throwable t) {
+            blur.setImageDrawable(null);
+            blur.setBackgroundColor(Main.BG);
+        }
+    }
+
+    private void finishClose() {
+        setVisibility(GONE);
+        blur.setImageDrawable(null);
+        if (shot != null) { shot.recycle(); shot = null; }
+        if (host != null) host.onClosed();
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(inputEt.getWindowToken(), 0);
+        } catch (Throwable ignored) { }
+    }
+
+    private void scrollToBottom() {
+        scroll.post(new Runnable() {
+            @Override public void run() {
+                scroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
+    }
+
+    private int px(float v) { return Math.round(v * k); }
+
+    private TextView tv(String s, float size, int color, boolean bold) {
+        TextView t = new TextView(getContext());
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * Main.FONT);
+        t.setTextColor(color);
+        t.setIncludeFontPadding(false);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private TextView pill(String s, int bg, int fg) {
+        TextView t = tv(s, 13, fg, true);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(px(12), 0, px(12), 0);
+        t.setMinWidth((int) Math.ceil(t.getPaint().measureText(s)) + px(24) + px(4));
+        t.setBackground(round(bg, 12));
+        return t;
+    }
+
+    private GradientDrawable round(int color, float r) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(px(r));
+        return d;
+    }
+
+    private LinearLayout.LayoutParams lp(int w, int h, int l, int t) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+        p.leftMargin = l;
+        p.topMargin = t;
+        return p;
+    }
+
+    public static ViewGroup.LayoutParams match() {
+        return new LayoutParams(-1, -1);
+    }
+}

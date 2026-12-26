@@ -211,10 +211,22 @@ public class Nav {
                     out = searchOfflineMap(q, null, biasLat, biasLon, mph, 10);
                 }
                 if (out == null || out.isEmpty()) {
-                    try {
-                        out = searchPhoton(app, q, biasLat, biasLon);
-                    } catch (Throwable e) {
-                        err = shortErr(e);
+                    boolean tryChina = app != null && (ChinaGeo.inChinaMainland(biasLat, biasLon)
+                        || app.getSharedPreferences("launcher", 0).getString("amap_key", "").trim().length() > 0);
+                    if (tryChina) {
+                        try {
+                            List<Place> cn = ChinaCarNav.searchPlaces(app, q, biasLat, biasLon, 10);
+                            if (cn != null && !cn.isEmpty()) out = cn;
+                        } catch (Throwable e) {
+                            err = shortErr(e);
+                        }
+                    }
+                    if (out == null || out.isEmpty()) {
+                        try {
+                            out = searchPhoton(app, q, biasLat, biasLon);
+                        } catch (Throwable e) {
+                            if (err == null) err = shortErr(e);
+                        }
                     }
                     if (out == null || out.isEmpty()) {
                         try {

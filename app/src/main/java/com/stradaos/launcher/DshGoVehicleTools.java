@@ -1,0 +1,962 @@
+package com.stradaos.launcher;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Registry of all 16 BYD Han DM-i & China ecosystem tools, OpenAI/MCP JSON schemas,
+ * pluggable DshGoVehicleAdapter interface (with built-in DemoAdapter fallback), and
+ * SafetyGate-enforced execution entrypoint.
+ */
+public final class DshGoVehicleTools {
+
+    public interface DshGoVehicleAdapter {
+        JSONObject queryVehicleStatus(String scope);
+        float getVehicleSpeedKmh();
+        JSONObject controlAc(JSONObject args);
+        JSONObject controlSeatComfort(JSONObject args);
+        JSONObject controlWindowsSunroof(JSONObject args);
+        JSONObject controlAirPurifier(JSONObject args);
+        JSONObject controlDrivingFeatures(JSONObject args);
+        JSONObject controlDoorLock(String action);
+        JSONObject chinaNavigate(JSONObject args);
+        JSONObject chinaPlayMusic(JSONObject args);
+        JSONObject mediaControl(JSONObject args);
+        JSONObject launchApp(String appName);
+        JSONObject diagnoseObd(JSONObject args);
+        JSONObject energyAdvisor(JSONObject args);
+        JSONObject maintenanceManager(JSONObject args);
+        JSONObject weatherAndAir(JSONObject args);
+        JSONObject runSceneMacro(String scene);
+    }
+
+    public static final String[] TOOL_NAMES = {
+        "byd_query_vehicle_status",
+        "byd_control_ac",
+        "byd_control_seat_comfort",
+        "byd_control_windows_sunroof",
+        "byd_control_air_purifier",
+        "byd_control_driving_features",
+        "byd_control_door_lock",
+        "china_navigate",
+        "china_play_music",
+        "car_media_control",
+        "car_launch_app",
+        "obd_diagnose_health",
+        "dmi_energy_advisor",
+        "dmi_maintenance_manager",
+        "china_weather_air",
+        "dshgo_scene_macro"
+    };
+
+    private static final DemoAdapter DEFAULT_DEMO = new DemoAdapter();
+    private static DshGoVehicleAdapter activeAdapter = DEFAULT_DEMO;
+
+    private DshGoVehicleTools() { }
+
+    public static synchronized void setAdapter(DshGoVehicleAdapter adapter) {
+        activeAdapter = adapter != null ? adapter : DEFAULT_DEMO;
+    }
+
+    public static synchronized DshGoVehicleAdapter getAdapter() {
+        return activeAdapter;
+    }
+
+    public static DemoAdapter getDemoAdapter() {
+        return DEFAULT_DEMO;
+    }
+
+    /** Executes a registered tool through DshGoSafetyGate before invoking the active adapter. */
+    public static JSONObject execute(String toolName, JSONObject args, DshGoSafetyGate gate,
+                                     DshGoSafetyGate.ApprovalHandler approval) {
+        String name = toolName != null ? toolName.trim() : "";
+        JSONObject inArgs = args != null ? args : new JSONObject();
+        DshGoSafetyGate effGate = gate != null ? gate : new DshGoSafetyGate();
+        DshGoVehicleAdapter adapter = getAdapter();
+
+        float speedKmh;
+        try {
+            speedKmh = adapter.getVehicleSpeedKmh();
+        } catch (Throwable t) {
+            speedKmh = Float.NaN;
+        }
+
+        DshGoSafetyGate.Decision decision = effGate.evaluate(name, inArgs, speedKmh, approval);
+        if (!decision.allowed) {
+            JSONObject blocked = new JSONObject();
+            put(blocked, "ok", false);
+            put(blocked, "tool", name);
+            put(blocked, "blocked", true);
+            put(blocked, "risk", decision.risk.name());
+            put(blocked, "message", decision.reason);
+            put(blocked, "safety_note", decision.reason);
+            put(blocked, "data", new JSONObject());
+            return blocked;
+        }
+
+        JSONObject effArgs = decision.effectiveArgs;
+        JSONObject raw;
+        try {
+            raw = dispatch(adapter, name, effArgs);
+        } catch (Throwable t) {
+            JSONObject err = new JSONObject();
+            put(err, "ok", false);
+            put(err, "tool", name);
+            put(err, "message", "执行失败：" + DshGoProviders.scrubSecrets(String.valueOf(t.getMessage())));
+            put(err, "data", new JSONObject());
+            return err;
+        }
+
+        if (raw == null) raw = new JSONObject();
+        boolean ok = raw.has("ok") ? raw.optBoolean("ok", true) : true;
+        String msg = optStr(raw, "message");
+        if (msg.isEmpty()) msg = ok ? ("已执行 " + name) : ("执行未完成：" + name);
+        if (decision.modified && decision.reason.length() > 0) {
+            msg = msg + "（" + decision.reason + "）";
+        }
+
+        JSONObject out = new JSONObject();
+        put(out, "ok", ok);
+        put(out, "tool", name);
+        put(out, "risk", decision.risk.name());
+        put(out, "message", DshGoProviders.scrubSecrets(msg));
+        if (decision.modified) {
+            put(out, "modified", true);
+            put(out, "safety_note", decision.reason);
+        }
+        put(out, "data", raw);
+        return out;
+    }
+
+    private static JSONObject dispatch(DshGoVehicleAdapter adapter, String name, JSONObject args) {
+        if ("byd_query_vehicle_status".equals(name)) {
+            return adapter.queryVehicleStatus(args.optString("scope", "all"));
+        } else if ("byd_control_ac".equals(name)) {
+            return adapter.controlAc(args);
+        } else if ("byd_control_seat_comfort".equals(name)) {
+            return adapter.controlSeatComfort(args);
+        } else if ("byd_control_windows_sunroof".equals(name)) {
+            return adapter.controlWindowsSunroof(args);
+        } else if ("byd_control_air_purifier".equals(name)) {
+            return adapter.controlAirPurifier(args);
+        } else if ("byd_control_driving_features".equals(name)) {
+            return adapter.controlDrivingFeatures(args);
+        } else if ("byd_control_door_lock".equals(name)) {
+            return adapter.controlDoorLock(args.optString("action", "lock"));
+        } else if ("china_navigate".equals(name)) {
+            return adapter.chinaNavigate(args);
+        } else if ("china_play_music".equals(name)) {
+            return adapter.chinaPlayMusic(args);
+        } else if ("car_media_control".equals(name)) {
+            return adapter.mediaControl(args);
+        } else if ("car_launch_app".equals(name)) {
+            return adapter.launchApp(args.optString("app_name", args.optString("app", "")));
+        } else if ("obd_diagnose_health".equals(name)) {
+            return adapter.diagnoseObd(args);
+        } else if ("obd_clear_dtc".equals(name)) {
+            JSONObject clearArgs = new JSONObject();
+            put(clearArgs, "action", "clear_dtc");
+            return adapter.diagnoseObd(clearArgs);
+        } else if ("dmi_energy_advisor".equals(name)) {
+            return adapter.energyAdvisor(args);
+        } else if ("dmi_maintenance_manager".equals(name)) {
+            return adapter.maintenanceManager(args);
+        } else if ("china_weather_air".equals(name)) {
+            return adapter.weatherAndAir(args);
+        } else if ("dshgo_scene_macro".equals(name)) {
+            return adapter.runSceneMacro(args.optString("scene", ""));
+        }
+        JSONObject unknown = new JSONObject();
+        put(unknown, "ok", false);
+        put(unknown, "message", "未知工具：" + name);
+        return unknown;
+    }
+
+    /** OpenAI function-calling schema array for all 16 tools. */
+    public static JSONArray toolSchemas() {
+        JSONArray arr = new JSONArray();
+        JSONArray defs = buildToolDefs();
+        for (int i = 0; i < defs.length(); i++) {
+            JSONObject d = defs.optJSONObject(i);
+            if (d == null) continue;
+            JSONObject fn = new JSONObject();
+            put(fn, "name", d.optString("name"));
+            put(fn, "description", d.optString("description"));
+            put(fn, "parameters", d.optJSONObject("inputSchema"));
+            JSONObject wrap = new JSONObject();
+            put(wrap, "type", "function");
+            put(wrap, "function", fn);
+            arr.put(wrap);
+        }
+        return arr;
+    }
+
+    /** MCP tools/list schema array for all 16 tools. */
+    public static JSONArray mcpToolSchemas() {
+        return buildToolDefs();
+    }
+
+    private static JSONArray buildToolDefs() {
+        JSONArray arr = new JSONArray();
+
+        arr.put(def("byd_query_vehicle_status",
+                "查询 2022 比亚迪汉 DM-i 车辆状态（电量、纯电/燃油续航、胎压、空调、门窗、空气PM2.5、车速挡位）。",
+                schema(new String[0],
+                        "scope", propEnum("string", "查询范围", new String[]{"all", "summary", "power", "tyre", "ac", "air", "doors"}))));
+
+        arr.put(def("byd_control_ac",
+                "控制双区自动空调（开关、17-32°C调温、风量1-7、内外循环、前后除霜、最大制冷）。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "动作", new String[]{"on", "off", "set_temp", "temp_up", "temp_down", "set_wind", "cycle", "defrost_front", "defrost_rear", "max_cool"}),
+                        "temp_c", prop("number", "目标温度（17-32°C）"),
+                        "zone", propEnum("string", "温区", new String[]{"both", "driver", "passenger"}),
+                        "wind_level", prop("integer", "风量档位（1-7）"),
+                        "cycle", propEnum("string", "循环模式", new String[]{"INTERNAL", "EXTERNAL", "AUTO"}),
+                        "on", prop("boolean", "除霜或空调开关状态"))));
+
+        arr.put(def("byd_control_seat_comfort",
+                "控制前排主/副驾座椅通风与加热（0关/1低/2高）及方向盘加热。",
+                schema(new String[]{"target", "feature", "level"},
+                        "target", propEnum("string", "目标位置", new String[]{"driver", "passenger", "both", "steering"}),
+                        "feature", propEnum("string", "功能", new String[]{"vent", "heat"}),
+                        "level", prop("integer", "档位：0=关闭，1=低档，2=高档"))));
+
+        arr.put(def("byd_control_windows_sunroof",
+                "控制四门车窗、全景天窗和遮阳帘（车速>60km/h时完全开启自动降级为透气微开）。",
+                schema(new String[]{"target", "action"},
+                        "target", propEnum("string", "部位", new String[]{"windows", "sunroof", "sunshade"}),
+                        "action", propEnum("string", "动作", new String[]{"open", "open_full", "close", "ventilate"}),
+                        "percent", prop("integer", "开启百分比 0-100"))));
+
+        arr.put(def("byd_control_air_purifier",
+                "控制 BYD 绿净系统（PM2.5净化与负离子）。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "动作", new String[]{"on", "off", "auto"}),
+                        "anion", prop("boolean", "负离子开关"))));
+
+        arr.put(def("byd_control_driving_features",
+                "设置 DM-i 驾驶参数：EV/HEV 模式、SOC 保电目标、动能回收档位（1标准/2较大）、模拟声浪、日行灯。",
+                schema(new String[0],
+                        "drive_mode", propEnum("string", "驱动模式", new String[]{"EV", "HEV"}),
+                        "soc_target", prop("integer", "SOC 保电目标（20-70%）"),
+                        "energy_feedback", prop("integer", "动能回收：1=标准，2=较大"),
+                        "engine_voice_simulator", prop("boolean", "低速提示/模拟声浪"),
+                        "drl", prop("boolean", "日间行车灯"))));
+
+        arr.put(def("byd_control_door_lock",
+                "【高风险】锁定或解锁全车门锁。仅允许停稳（<=1km/h）并经驾驶员二次确认后执行。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "门锁动作", new String[]{"lock", "unlock"}))));
+
+        arr.put(def("china_navigate",
+                "中国车机导航控制（高德/BYD地图）：回家、去公司、附近充电站、关键词导航、周边搜索、退出导航。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "导航动作", new String[]{"home", "company", "charging", "keyword", "nearby", "exit"}),
+                        "destination", prop("string", "目的地名称"),
+                        "keyword", prop("string", "周边搜索关键词"))));
+
+        arr.put(def("china_play_music",
+                "在汽水音乐等国内车机播放器中点歌或播放歌单。",
+                schema(new String[0],
+                        "mode", propEnum("string", "播放模式", new String[]{"search", "playlist"}),
+                        "artist", prop("string", "歌手"),
+                        "song", prop("string", "歌曲名"),
+                        "keyword", prop("string", "搜索关键词"),
+                        "playlist", prop("string", "歌单名称"))));
+
+        arr.put(def("car_media_control",
+                "车机媒体与音量控制（播放/暂停/上/下一首/音量增减/设置百分比/静音）。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "媒体动作", new String[]{"play", "pause", "toggle", "next", "previous", "volume_up", "volume_down", "set_volume", "mute", "unmute"}),
+                        "volume_pct", prop("integer", "目标音量 0-100"),
+                        "step", prop("integer", "音量调整步进"))));
+
+        arr.put(def("car_launch_app",
+                "按中文别名打开车机应用（如 360全景、汽水音乐、高德、B站、车辆设置等）。",
+                schema(new String[]{"app_name"},
+                        "app_name", prop("string", "应用名称或别名"))));
+
+        arr.put(def("obd_diagnose_health",
+                "OBD 健康诊断：读取故障码（安全只读）或清除故障码（clear_dtc，高风险需停稳+确认）。",
+                schema(new String[0],
+                        "action", propEnum("string", "诊断动作", new String[]{"read", "clear_dtc"}))));
+
+        arr.put(def("dmi_energy_advisor",
+                "根据汉 DM-i 车型（121KM/242KM）、电量、室外温度与计划里程给出 EV/HEV 与保电建议。",
+                schema(new String[0],
+                        "planned_km", prop("number", "计划行驶里程（km）"),
+                        "highway", prop("boolean", "是否以高速路段为主"))));
+
+        arr.put(def("dmi_maintenance_manager",
+                "查看或管理 DM-i 双里程保养提醒（首保、HEV机油、滤芯、制动液/EHS油、月度LFP满电校准）。",
+                schema(new String[0],
+                        "action", propEnum("string", "操作", new String[]{"status", "install_templates"}))));
+
+        arr.put(def("china_weather_air",
+                "查询室外天气与国标 GB 3095-2012 AQI/PM2.5，并给出车内通风/绿净建议。",
+                schema(new String[0],
+                        "city", prop("string", "可选城市名"))));
+
+        arr.put(def("dshgo_scene_macro",
+                "执行一键座舱场景宏（极速降温、冬季暖车、雾霾绿净、长途保电、露营小憩）。",
+                schema(new String[]{"scene"},
+                        "scene", propEnum("string", "场景标识", new String[]{"cool_down", "warm_up", "purify_air", "highway_save", "camp_rest"}))));
+
+        return arr;
+    }
+
+    private static JSONObject def(String name, String desc, JSONObject inputSchema) {
+        JSONObject o = new JSONObject();
+        put(o, "name", name);
+        put(o, "description", desc);
+        put(o, "inputSchema", inputSchema);
+        return o;
+    }
+
+    private static JSONObject schema(String[] required, Object... kv) {
+        JSONObject s = new JSONObject();
+        JSONObject props = new JSONObject();
+        for (int i = 0; i + 1 < kv.length; i += 2) {
+            put(props, String.valueOf(kv[i]), kv[i + 1]);
+        }
+        put(s, "type", "object");
+        put(s, "properties", props);
+        if (required != null && required.length > 0) {
+            JSONArray req = new JSONArray();
+            for (String r : required) req.put(r);
+            put(s, "required", req);
+        }
+        return s;
+    }
+
+    private static JSONObject prop(String type, String desc) {
+        JSONObject p = new JSONObject();
+        put(p, "type", type);
+        put(p, "description", desc);
+        return p;
+    }
+
+    private static JSONObject propEnum(String type, String desc, String[] values) {
+        JSONObject p = prop(type, desc);
+        JSONArray en = new JSONArray();
+        for (String v : values) en.put(v);
+        put(p, "enum", en);
+        return p;
+    }
+
+    static void put(JSONObject o, String k, Object v) {
+        try { o.put(k, v); } catch (JSONException ignored) { }
+    }
+
+    private static String optStr(JSONObject o, String k) {
+        if (o == null || !o.has(k) || o.isNull(k)) return "";
+        return o.optString(k, "");
+    }
+
+    /**
+     * Built-in realistic 2022 BYD Han DM-i (121KM / 242KM) in-memory simulator adapter.
+     * Used standalone on emulators, JVM tests, and before Wave 2 binds real BydHal.
+     */
+    public static final class DemoAdapter implements DshGoVehicleAdapter {
+        private String trim = "121";
+        private int socPct = 78;
+        private int targetSocPct = 25;
+        private int fuelPct = 82;
+        private double odoKm = 26840.0;
+        private double hevKm = 11230.0;
+        private String driveMode = "EV";
+        private String gear = "P";
+        private float speedKmh = 0.0f;
+        private float voltage12v = 13.2f;
+        private int energyFeedback = 1; // 1=标准, 2=较大
+        private boolean engineVoiceSimulator = false;
+        private boolean drlOn = true;
+
+        private boolean acOn = false;
+        private int driverTempC = 22;
+        private int passengerTempC = 22;
+        private int windLevel = 3;
+        private String cycleMode = "AUTO";
+        private boolean defrostFront = false;
+        private boolean defrostRear = false;
+
+        private int driverSeatVent = 0;
+        private int driverSeatHeat = 0;
+        private int passengerSeatVent = 0;
+        private int passengerSeatHeat = 0;
+        private boolean steeringHeat = false;
+
+        private String windowsState = "closed";
+        private int sunroofPct = 0;
+        private int sunshadePct = 35;
+        private boolean doorsLocked = true;
+
+        private boolean purifierOn = false;
+        private boolean anionOn = false;
+        private int cabinPm25 = 14;
+        private int outdoorPm25 = 46;
+        private int outdoorTempC = 26;
+        private final int[] tyreKpa = {250, 248, 251, 249};
+
+        private String activeNav = "";
+        private String playingMedia = "";
+        private int volumePct = 42;
+        private boolean muted = false;
+        private String lastScene = "";
+        private final List<String> dtcs = new ArrayList<String>();
+
+        public synchronized void reset() {
+            trim = "121";
+            socPct = 78;
+            targetSocPct = 25;
+            fuelPct = 82;
+            odoKm = 26840.0;
+            hevKm = 11230.0;
+            driveMode = "EV";
+            gear = "P";
+            speedKmh = 0.0f;
+            voltage12v = 13.2f;
+            energyFeedback = 1;
+            engineVoiceSimulator = false;
+            drlOn = true;
+            acOn = false;
+            driverTempC = 22;
+            passengerTempC = 22;
+            windLevel = 3;
+            cycleMode = "AUTO";
+            defrostFront = false;
+            defrostRear = false;
+            driverSeatVent = 0;
+            driverSeatHeat = 0;
+            passengerSeatVent = 0;
+            passengerSeatHeat = 0;
+            steeringHeat = false;
+            windowsState = "closed";
+            sunroofPct = 0;
+            sunshadePct = 35;
+            doorsLocked = true;
+            purifierOn = false;
+            anionOn = false;
+            cabinPm25 = 14;
+            outdoorPm25 = 46;
+            outdoorTempC = 26;
+            tyreKpa[0] = 250;
+            tyreKpa[1] = 248;
+            tyreKpa[2] = 251;
+            tyreKpa[3] = 249;
+            activeNav = "";
+            playingMedia = "";
+            volumePct = 42;
+            muted = false;
+            lastScene = "";
+            dtcs.clear();
+        }
+
+        public synchronized void setTrim(String newTrim) {
+            trim = "242".equals(newTrim) ? "242" : "121";
+        }
+
+        public synchronized void setSpeedKmh(float speed) {
+            this.speedKmh = Math.max(0.0f, speed);
+            this.gear = this.speedKmh > 0.5f ? "D" : "P";
+        }
+
+        public synchronized void setSocPct(int soc) {
+            this.socPct = Math.max(0, Math.min(100, soc));
+        }
+
+        public synchronized void addDemoDtc(String code) {
+            if (code != null && code.trim().length() > 0 && !dtcs.contains(code.trim())) {
+                dtcs.add(code.trim());
+            }
+        }
+
+        private int evRangeKm() {
+            int fullNedc = "242".equals(trim) ? 242 : 121;
+            return Math.round(fullNedc * (socPct / 100.0f));
+        }
+
+        private int fuelRangeKm() {
+            return Math.round(980 * (fuelPct / 100.0f));
+        }
+
+        @Override
+        public synchronized JSONObject queryVehicleStatus(String scope) {
+            String sc = scope != null ? scope.trim().toLowerCase(Locale.US) : "all";
+            JSONObject o = new JSONObject();
+            int evKm = evRangeKm();
+            int fuelKm = fuelRangeKm();
+            put(o, "trim", trim);
+            put(o, "model", "2022 比亚迪汉 DM-i " + trim + "KM");
+            put(o, "battery_kwh", "242".equals(trim) ? 37.5 : 18.3);
+            put(o, "soc_pct", socPct);
+            put(o, "target_soc_pct", targetSocPct);
+            put(o, "ev_range_km", evKm);
+            put(o, "fuel_range_km", fuelKm);
+            put(o, "total_range_km", evKm + fuelKm);
+            put(o, "fuel_pct", fuelPct);
+            put(o, "odo_km", odoKm);
+            put(o, "hev_km", hevKm);
+            put(o, "drive_mode", driveMode);
+            put(o, "gear", gear);
+            put(o, "speed_kmh", speedKmh);
+            put(o, "voltage_12v", voltage12v);
+            put(o, "energy_feedback", energyFeedback);
+            put(o, "doors_locked", doorsLocked);
+            put(o, "windows_state", windowsState);
+            put(o, "sunroof_pct", sunroofPct);
+            put(o, "sunshade_pct", sunshadePct);
+            put(o, "ac_on", acOn);
+            put(o, "driver_temp_c", driverTempC);
+            put(o, "passenger_temp_c", passengerTempC);
+            put(o, "wind_level", windLevel);
+            put(o, "cycle_mode", cycleMode);
+            put(o, "purifier_on", purifierOn);
+            put(o, "anion_on", anionOn);
+            put(o, "cabin_pm25", cabinPm25);
+            put(o, "outdoor_pm25", outdoorPm25);
+            put(o, "outdoor_temp_c", outdoorTempC);
+            JSONObject tyres = new JSONObject();
+            put(tyres, "fl_kpa", tyreKpa[0]);
+            put(tyres, "fr_kpa", tyreKpa[1]);
+            put(tyres, "rl_kpa", tyreKpa[2]);
+            put(tyres, "rr_kpa", tyreKpa[3]);
+            put(tyres, "target_kpa", 250);
+            put(o, "tyres", tyres);
+            put(o, "active_nav", activeNav);
+            put(o, "playing_media", playingMedia);
+            put(o, "volume_pct", volumePct);
+            put(o, "last_scene", lastScene);
+
+            String msg;
+            if ("tyre".equals(sc)) {
+                msg = String.format(Locale.US, "四轮胎压：左前 %d / 右前 %d / 左后 %d / 右后 %d kPa（标准 250 kPa，正常）。",
+                        tyreKpa[0], tyreKpa[1], tyreKpa[2], tyreKpa[3]);
+            } else if ("power".equals(sc)) {
+                msg = String.format(Locale.US, "当前电量 %d%%（%s 模式，保电目标 %d%%），纯电续航 %d km，燃油续航 %d km，总续航 %d km。",
+                        socPct, driveMode, targetSocPct, evKm, fuelKm, evKm + fuelKm);
+            } else if ("air".equals(sc)) {
+                msg = String.format(Locale.US, "车内 PM2.5：%d µg/m³，室外：%d µg/m³，绿净%s，负离子%s。",
+                        cabinPm25, outdoorPm25, purifierOn ? "开启" : "关闭", anionOn ? "开启" : "关闭");
+            } else {
+                msg = String.format(Locale.US, "汉 DM-i %sKM：电量 %d%%（%s），纯电 %d km / 综合 %d km，空调 %s %d°C，车内 PM2.5 %d，胎压正常（248-251 kPa）。",
+                        trim, socPct, driveMode, evKm, evKm + fuelKm, acOn ? "开" : "关", driverTempC, cabinPm25);
+            }
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized float getVehicleSpeedKmh() {
+            return speedKmh;
+        }
+
+        @Override
+        public synchronized JSONObject controlAc(JSONObject args) {
+            String action = args.optString("action", "on").toLowerCase(Locale.US);
+            String msg;
+            if ("off".equals(action)) {
+                acOn = false;
+                msg = "已关闭空调。";
+            } else if ("max_cool".equals(action)) {
+                acOn = true;
+                driverTempC = 17;
+                passengerTempC = 17;
+                windLevel = 7;
+                cycleMode = "INTERNAL";
+                msg = "已开启最大制冷（17°C，风量 7 档，内循环）。";
+            } else if ("set_temp".equals(action)) {
+                int t = Math.max(17, Math.min(32, (int) Math.round(args.optDouble("temp_c", driverTempC))));
+                String zone = args.optString("zone", "both").toLowerCase(Locale.US);
+                if ("driver".equals(zone)) driverTempC = t;
+                else if ("passenger".equals(zone)) passengerTempC = t;
+                else { driverTempC = t; passengerTempC = t; }
+                if (args.optBoolean("on", true)) acOn = true;
+                msg = "已将空调温度调至 " + t + "°C。";
+            } else if ("temp_up".equals(action)) {
+                driverTempC = Math.min(32, driverTempC + 1);
+                passengerTempC = Math.min(32, passengerTempC + 1);
+                acOn = true;
+                msg = "空调温度已调高至 " + driverTempC + "°C。";
+            } else if ("temp_down".equals(action)) {
+                driverTempC = Math.max(17, driverTempC - 1);
+                passengerTempC = Math.max(17, passengerTempC - 1);
+                acOn = true;
+                msg = "空调温度已调低至 " + driverTempC + "°C。";
+            } else if ("set_wind".equals(action)) {
+                windLevel = Math.max(1, Math.min(7, args.optInt("wind_level", windLevel)));
+                acOn = true;
+                msg = "已将空调风量调至 " + windLevel + " 档。";
+            } else if ("cycle".equals(action)) {
+                String cy = args.optString("cycle", "INTERNAL").toUpperCase(Locale.US);
+                cycleMode = "EXTERNAL".equals(cy) ? "EXTERNAL" : "AUTO".equals(cy) ? "AUTO" : "INTERNAL";
+                msg = "空调已切换为" + ("INTERNAL".equals(cycleMode) ? "内循环" : "EXTERNAL".equals(cycleMode) ? "外循环" : "自动循环") + "。";
+            } else if ("defrost_front".equals(action)) {
+                defrostFront = args.optBoolean("on", true);
+                if (defrostFront) acOn = true;
+                msg = defrostFront ? "已开启前风挡除霜。" : "已关闭前风挡除霜。";
+            } else if ("defrost_rear".equals(action)) {
+                defrostRear = args.optBoolean("on", true);
+                msg = defrostRear ? "已开启后窗除霜。" : "已关闭后窗除霜。";
+            } else {
+                acOn = true;
+                msg = "已打开空调（" + driverTempC + "°C，风量 " + windLevel + " 档）。";
+            }
+            JSONObject o = new JSONObject();
+            put(o, "ac_on", acOn);
+            put(o, "driver_temp_c", driverTempC);
+            put(o, "passenger_temp_c", passengerTempC);
+            put(o, "wind_level", windLevel);
+            put(o, "cycle_mode", cycleMode);
+            put(o, "defrost_front", defrostFront);
+            put(o, "defrost_rear", defrostRear);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlSeatComfort(JSONObject args) {
+            String target = args.optString("target", "driver").toLowerCase(Locale.US);
+            String feature = args.optString("feature", "vent").toLowerCase(Locale.US);
+            int level = Math.max(0, Math.min(2, args.optInt("level", 1)));
+            String msg;
+            if ("steering".equals(target)) {
+                steeringHeat = level > 0;
+                msg = steeringHeat ? "已打开方向盘加热。" : "已关闭方向盘加热。";
+            } else {
+                boolean isHeat = "heat".equals(feature);
+                if ("driver".equals(target) || "both".equals(target)) {
+                    if (isHeat) { driverSeatHeat = level; if (level > 0) driverSeatVent = 0; }
+                    else { driverSeatVent = level; if (level > 0) driverSeatHeat = 0; }
+                }
+                if ("passenger".equals(target) || "both".equals(target)) {
+                    if (isHeat) { passengerSeatHeat = level; if (level > 0) passengerSeatVent = 0; }
+                    else { passengerSeatVent = level; if (level > 0) passengerSeatHeat = 0; }
+                }
+                String who = "passenger".equals(target) ? "副驾" : "both".equals(target) ? "前排" : "主驾";
+                String fn = isHeat ? "加热" : "通风";
+                msg = level == 0 ? ("已关闭" + who + "座椅" + fn + "。") : ("已将" + who + "座椅" + fn + "设为 " + level + " 档。");
+            }
+            JSONObject o = new JSONObject();
+            put(o, "driver_vent", driverSeatVent);
+            put(o, "driver_heat", driverSeatHeat);
+            put(o, "passenger_vent", passengerSeatVent);
+            put(o, "passenger_heat", passengerSeatHeat);
+            put(o, "steering_heat", steeringHeat);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlWindowsSunroof(JSONObject args) {
+            String target = args.optString("target", "windows").toLowerCase(Locale.US);
+            String action = args.optString("action", "open").toLowerCase(Locale.US);
+            int pct = args.has("percent") ? Math.max(0, Math.min(100, args.optInt("percent", 50))) : -1;
+            String msg;
+            if ("sunshade".equals(target)) {
+                sunshadePct = "close".equals(action) ? 0 : (pct >= 0 ? pct : 100);
+                msg = sunshadePct == 0 ? "已关闭遮阳帘。" : "已将遮阳帘调至 " + sunshadePct + "%。";
+            } else if ("sunroof".equals(target)) {
+                if ("close".equals(action)) { sunroofPct = 0; msg = "已关闭全景天窗。"; }
+                else if ("ventilate".equals(action)) { sunroofPct = pct >= 0 ? Math.min(pct, 20) : 15; msg = "已将天窗设为透气微开（" + sunroofPct + "%）。"; }
+                else { sunroofPct = pct >= 0 ? pct : 80; msg = "已开启全景天窗至 " + sunroofPct + "%。"; }
+            } else {
+                if ("close".equals(action)) { windowsState = "closed"; msg = "已关闭全部车窗。"; }
+                else if ("ventilate".equals(action)) { windowsState = "ventilate"; msg = "已将四门车窗设为透气微开。"; }
+                else { windowsState = "open"; msg = "已降下四门车窗。"; }
+            }
+            JSONObject o = new JSONObject();
+            put(o, "windows_state", windowsState);
+            put(o, "sunroof_pct", sunroofPct);
+            put(o, "sunshade_pct", sunshadePct);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlAirPurifier(JSONObject args) {
+            String action = args.optString("action", "on").toLowerCase(Locale.US);
+            purifierOn = !"off".equals(action);
+            anionOn = args.has("anion") ? args.optBoolean("anion", purifierOn) : purifierOn;
+            if (purifierOn && cabinPm25 > 12) cabinPm25 = Math.max(8, cabinPm25 - 6);
+            JSONObject o = new JSONObject();
+            put(o, "purifier_on", purifierOn);
+            put(o, "anion_on", anionOn);
+            put(o, "cabin_pm25", cabinPm25);
+            put(o, "message", purifierOn ? ("已开启绿净与负离子净化，车内 PM2.5 约 " + cabinPm25 + " µg/m³。") : "已关闭绿净系统。");
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlDrivingFeatures(JSONObject args) {
+            List<String> changes = new ArrayList<String>();
+            if (args.has("drive_mode")) {
+                String dm = args.optString("drive_mode", "EV").toUpperCase(Locale.US);
+                driveMode = "HEV".equals(dm) ? "HEV" : "EV";
+                changes.add("模式 " + driveMode);
+            }
+            if (args.has("soc_target")) {
+                targetSocPct = Math.max(20, Math.min(70, args.optInt("soc_target", targetSocPct)));
+                changes.add("保电目标 " + targetSocPct + "%");
+            }
+            if (args.has("energy_feedback")) {
+                energyFeedback = args.optInt("energy_feedback", 1) >= 2 ? 2 : 1;
+                changes.add("动能回收" + (energyFeedback == 2 ? "较大" : "标准"));
+            }
+            if (args.has("engine_voice_simulator")) {
+                engineVoiceSimulator = args.optBoolean("engine_voice_simulator", engineVoiceSimulator);
+                changes.add("模拟声浪" + (engineVoiceSimulator ? "开" : "关"));
+            }
+            if (args.has("drl")) {
+                drlOn = args.optBoolean("drl", drlOn);
+                changes.add("日行灯" + (drlOn ? "开" : "关"));
+            }
+            JSONObject o = new JSONObject();
+            put(o, "drive_mode", driveMode);
+            put(o, "target_soc_pct", targetSocPct);
+            put(o, "energy_feedback", energyFeedback);
+            put(o, "engine_voice_simulator", engineVoiceSimulator);
+            put(o, "drl_on", drlOn);
+            put(o, "message", changes.isEmpty() ? "未变更驾驶参数。" : ("已更新：" + join(changes, "、") + "。"));
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlDoorLock(String action) {
+            boolean lock = !"unlock".equalsIgnoreCase(action);
+            doorsLocked = lock;
+            JSONObject o = new JSONObject();
+            put(o, "doors_locked", doorsLocked);
+            put(o, "message", lock ? "已锁定全车门锁。" : "已解锁全车门锁。");
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject chinaNavigate(JSONObject args) {
+            String action = args.optString("action", "keyword").toLowerCase(Locale.US);
+            String msg;
+            if ("exit".equals(action)) {
+                activeNav = "";
+                msg = "已退出导航。";
+            } else if ("home".equals(action)) {
+                activeNav = "家";
+                msg = "已发起高德/迪联导航：回家。";
+            } else if ("company".equals(action)) {
+                activeNav = "公司";
+                msg = "已发起导航：去公司。";
+            } else if ("charging".equals(action)) {
+                activeNav = "附近充电站";
+                msg = "正在搜索附近快充站（支持国标直流快充）。";
+            } else if ("nearby".equals(action)) {
+                String kw = args.optString("keyword", "加油站");
+                activeNav = "附近" + kw;
+                msg = "正在搜索附近 " + kw + "。";
+            } else {
+                String dest = args.optString("destination", args.optString("keyword", "目的地"));
+                activeNav = dest;
+                msg = "已发起导航至：" + dest + "。";
+            }
+            JSONObject o = new JSONObject();
+            put(o, "active_nav", activeNav);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject chinaPlayMusic(JSONObject args) {
+            String artist = args.optString("artist", "");
+            String song = args.optString("song", "");
+            String kw = args.optString("keyword", "");
+            String playlist = args.optString("playlist", "");
+            if (playlist.length() > 0) playingMedia = "歌单：" + playlist;
+            else if (artist.length() > 0 || song.length() > 0) playingMedia = (artist + " " + song).trim();
+            else playingMedia = kw.length() > 0 ? kw : "每日推荐";
+            JSONObject o = new JSONObject();
+            put(o, "playing_media", playingMedia);
+            put(o, "player", "汽水音乐车机版");
+            put(o, "message", "正在汽水音乐中播放：" + playingMedia + "。");
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject mediaControl(JSONObject args) {
+            String action = args.optString("action", "toggle").toLowerCase(Locale.US);
+            int step = Math.max(1, args.optInt("step", 8));
+            String msg;
+            if ("volume_up".equals(action)) {
+                volumePct = Math.min(100, volumePct + step);
+                muted = false;
+                msg = "音量已调至 " + volumePct + "%。";
+            } else if ("volume_down".equals(action)) {
+                volumePct = Math.max(0, volumePct - step);
+                msg = "音量已调至 " + volumePct + "%。";
+            } else if ("set_volume".equals(action)) {
+                volumePct = Math.max(0, Math.min(100, args.optInt("volume_pct", volumePct)));
+                muted = false;
+                msg = "音量已设为 " + volumePct + "%。";
+            } else if ("mute".equals(action)) {
+                muted = true;
+                msg = "已静音。";
+            } else if ("unmute".equals(action)) {
+                muted = false;
+                msg = "已取消静音（" + volumePct + "%）。";
+            } else if ("next".equals(action)) {
+                msg = "已切换下一首。";
+            } else if ("previous".equals(action)) {
+                msg = "已切换上一首。";
+            } else if ("pause".equals(action)) {
+                msg = "已暂停播放。";
+            } else if ("play".equals(action)) {
+                msg = "已恢复播放。";
+            } else {
+                msg = "已切换播放/暂停状态。";
+            }
+            JSONObject o = new JSONObject();
+            put(o, "action", action);
+            put(o, "volume_pct", volumePct);
+            put(o, "muted", muted);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject launchApp(String appName) {
+            String app = (appName != null && appName.trim().length() > 0) ? appName.trim() : "应用";
+            JSONObject o = new JSONObject();
+            put(o, "app_name", app);
+            put(o, "simulated", true);
+            put(o, "message", "已请求启动车机应用：" + app + "。");
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject diagnoseObd(JSONObject args) {
+            String action = args.optString("action", "read").toLowerCase(Locale.US);
+            JSONObject o = new JSONObject();
+            if ("clear_dtc".equals(action) || "clear".equals(action)) {
+                int count = dtcs.size();
+                dtcs.clear();
+                put(o, "cleared_count", count);
+                put(o, "dtcs", new JSONArray());
+                put(o, "message", "已清除 " + count + " 条 OBD 故障码。");
+                return o;
+            }
+            JSONArray arr = new JSONArray();
+            for (String code : dtcs) arr.put(code);
+            put(o, "dtcs", arr);
+            put(o, "voltage_12v", voltage12v);
+            put(o, "message", dtcs.isEmpty()
+                    ? String.format(Locale.US, "OBD 体检正常：无故障码，12V 蓄电池 %.1fV。", voltage12v)
+                    : "检测到故障码：" + join(dtcs, ", ") + "。");
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject energyAdvisor(JSONObject args) {
+            double plannedKm = args.optDouble("planned_km", 45.0);
+            boolean highway = args.optBoolean("highway", false);
+            double factor = outdoorTempC < -5 ? 0.72 : outdoorTempC < 5 ? 0.84 : 1.0;
+            int estEv = (int) Math.round(evRangeKm() * factor);
+            String recMode = (highway || plannedKm > estEv * 0.8) ? "HEV" : "EV";
+            int recTarget = highway ? 50 : 25;
+            JSONObject o = new JSONObject();
+            put(o, "trim", trim);
+            put(o, "soc_pct", socPct);
+            put(o, "estimated_ev_km", estEv);
+            put(o, "recommended_mode", recMode);
+            put(o, "recommended_soc_target", recTarget);
+            put(o, "message", String.format(Locale.US,
+                    "汉 DM-i %sKM：当前电量 %d%%，预估纯电续航 %d km；建议 %s 模式，SOC 保电目标 %d%%。",
+                    trim, socPct, estEv, recMode, recTarget));
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject maintenanceManager(JSONObject args) {
+            String action = args.optString("action", "status").toLowerCase(Locale.US);
+            JSONObject o = new JSONObject();
+            double nextOilKm = 15000.0;
+            double remainOil = Math.max(0.0, nextOilKm - hevKm);
+            put(o, "odo_km", odoKm);
+            put(o, "hev_km", hevKm);
+            put(o, "next_oil_hev_km", nextOilKm);
+            put(o, "remain_oil_km", remainOil);
+            put(o, "lfp_calibration_due", true);
+            if ("install_templates".equals(action)) {
+                put(o, "installed", 5);
+                put(o, "message", "已导入 5 项 DM-i 双里程保养模板（首保/机油/滤芯/EHS油/LFP月度满充）。");
+            } else {
+                put(o, "message", String.format(Locale.US,
+                        "总里程 %.0f km / HEV 里程 %.0f km：距下次机油保养约 %.0f km（HEV）；建议每月慢充至 100%% 校准刀片电池。",
+                        odoKm, hevKm, remainOil));
+            }
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject weatherAndAir(JSONObject args) {
+            JSONObject o = new JSONObject();
+            put(o, "city", args.optString("city", "深圳"));
+            put(o, "outdoor_temp_c", outdoorTempC);
+            put(o, "outdoor_pm25", outdoorPm25);
+            put(o, "cabin_pm25", cabinPm25);
+            put(o, "aqi", 64);
+            put(o, "aqi_label", "良");
+            String advice = outdoorPm25 > 75 ? "室外颗粒物偏高，建议保持内循环并开启绿净负离子。" : "空气良好，可按需外循环或微开天窗透气。";
+            put(o, "advice", advice);
+            put(o, "message", String.format(Locale.US, "当前室外 %d°C，PM2.5 %d（良）；车内 PM2.5 %d。%s",
+                    outdoorTempC, outdoorPm25, cabinPm25, advice));
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject runSceneMacro(String scene) {
+            String sc = scene != null ? scene.trim().toLowerCase(Locale.US) : "";
+            lastScene = sc;
+            String msg;
+            if ("cool_down".equals(sc)) {
+                acOn = true; driverTempC = 18; passengerTempC = 18; windLevel = 6; cycleMode = "INTERNAL";
+                driverSeatVent = 2; passengerSeatVent = 2; sunshadePct = 0;
+                msg = "已执行「极速降温」：空调 18°C 风量 6 档内循环、前排座椅通风 2 档、关闭遮阳帘。";
+            } else if ("warm_up".equals(sc)) {
+                acOn = true; driverTempC = 25; passengerTempC = 25; windLevel = 4; defrostFront = true;
+                driverSeatHeat = 2; passengerSeatHeat = 2; steeringHeat = true;
+                msg = "已执行「冬季暖车」：空调 25°C、前除霜、主副驾座椅加热 2 档、方向盘加热开启。";
+            } else if ("purify_air".equals(sc)) {
+                acOn = true; cycleMode = "INTERNAL"; purifierOn = true; anionOn = true;
+                windowsState = "closed"; sunroofPct = 0; cabinPm25 = Math.min(cabinPm25, 10);
+                msg = "已执行「雾霾绿净」：关闭车窗天窗、切换内循环、开启绿净与负离子净化。";
+            } else if ("highway_save".equals(sc)) {
+                driveMode = "HEV"; targetSocPct = 50; energyFeedback = 1;
+                msg = "已执行「长途保电」：切换 HEV 混动模式，SOC 保电目标 50%，动能回收标准。";
+            } else if ("camp_rest".equals(sc)) {
+                acOn = true; driverTempC = 23; passengerTempC = 23; windLevel = 2;
+                sunshadePct = 0; sunroofPct = 0; windowsState = "closed";
+                msg = "已执行「露营小憩」：空调恒温 23°C 轻风，关闭车窗与遮阳帘。";
+            } else {
+                JSONObject err = new JSONObject();
+                put(err, "ok", false);
+                put(err, "message", "未知场景宏：" + sc);
+                return err;
+            }
+            JSONObject o = new JSONObject();
+            put(o, "scene", sc);
+            put(o, "message", msg);
+            return o;
+        }
+    }
+
+    private static String join(List<String> items, String sep) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) sb.append(sep);
+            sb.append(items.get(i));
+        }
+        return sb.toString();
+    }
+}
