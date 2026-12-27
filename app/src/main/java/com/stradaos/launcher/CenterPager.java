@@ -8,6 +8,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.accessibility.AccessibilityEvent;
 import android.widget.FrameLayout;
 
 /**
@@ -45,6 +46,7 @@ public class CenterPager extends FrameLayout {
     private Listener listener;
     private float downX, downY, dx;
     private boolean dragging, settling;
+    private int pendingFlip;
     private VelocityTracker vt;
     private Gate gate;
     /** Deslizamiento que se queda en la página (lo maneja {@link Gate}). */
@@ -89,6 +91,9 @@ public class CenterPager extends FrameLayout {
         int n = getChildCount();
         if (n == 0) return;
         page = ((p % n) + n) % n;
+        pendingFlip = 0;
+        dragging = gated = settling = false;
+        if (vt != null) { vt.recycle(); vt = null; }
         lastDir = 0;
         for (int i = 0; i < n; i++) {
             View v = getChildAt(i);
@@ -102,7 +107,8 @@ public class CenterPager extends FrameLayout {
 
     /** Pasa a la página siguiente (+1) o a la anterior (-1) con la animación de siempre. */
     void flip(int dir) {
-        if (getChildCount() < 2 || settling) return;
+        if (getChildCount() < 2) return;
+        if (settling) { pendingFlip = dir > 0 ? 1 : -1; return; }
         dx = dir > 0 ? -1 : 1;
         layoutDrag();
         settle(true);
@@ -138,7 +144,7 @@ public class CenterPager extends FrameLayout {
         final int o = other();
         final View cur = getChildAt(page), nxt = getChildAt(o);
         settling = true;
-        long dur = 240;
+        long dur = Math.max(120, Math.round(240f * (go ? 1f - Math.min(1f, Math.abs(dx) / w) : Math.min(1f, Math.abs(dx) / w))));
         if (go) {
             cur.animate().translationX(dx < 0 ? -w : w).setDuration(dur);
             nxt.animate().translationX(0).setDuration(dur).withEndAction(new Runnable() { public void run() {
@@ -149,6 +155,8 @@ public class CenterPager extends FrameLayout {
                 lastDir = dx < 0 ? 1 : -1;
                 showDots();
                 if (listener != null) listener.onPage(page);
+                sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED);
+                flushFlip();
             }});
         } else {
             cur.animate().translationX(0).setDuration(dur);
@@ -156,9 +164,26 @@ public class CenterPager extends FrameLayout {
                 settling = false;
                 nxt.setVisibility(INVISIBLE);
                 nxt.setTranslationX(0);
+                flushFlip();
             }});
         }
         dragging = false;
+    }
+
+    private void flushFlip() {
+        if (pendingFlip == 0) return;
+        int dir = pendingFlip;
+        pendingFlip = 0;
+        flip(dir);
+    }
+
+    @Override public void onInitializeAccessibilityEvent(AccessibilityEvent event) {
+        super.onInitializeAccessibilityEvent(event);
+        if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            event.setItemCount(getChildCount());
+            event.setFromIndex(page);
+            event.setToIndex(page);
+        }
     }
 
     private boolean active() { return getChildCount() >= 2 || (gate != null && getChildCount() == 1); }
@@ -221,6 +246,7 @@ public class CenterPager extends FrameLayout {
                 gated = false;
                 if (Math.abs(e.getX() - downX) > 36 * s) gate.go(gateDir);
             } else if (a == MotionEvent.ACTION_CANCEL) gated = false;
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && vt != null) { vt.recycle(); vt = null; }
             return true;
         }
         switch (e.getActionMasked()) {
@@ -260,7 +286,7 @@ public class CenterPager extends FrameLayout {
         long now = SystemClock.uptimeMillis();
         float a = now < dotsUntil ? 1f : Math.max(0f, 1f - (now - dotsUntil) / (float) FADE_MS);
         if (a <= 0) return;
-        float r = 3.2f * s, gap = 12 * s, y = getHeight() - (dotsUp >= 0 ? dotsUp : 8 * s);
+        float r = 4f * s, gap = 15 * s, y = getHeight() - (dotsUp >= 0 ? dotsUp : 8 * s);
         float x0 = getWidth() / 2f - (n - 1) * gap / 2f;
         shade.setColor(0x000000);
         shade.setAlpha(Math.round(90 * a));
@@ -268,7 +294,7 @@ public class CenterPager extends FrameLayout {
         for (int i = 0; i < n; i++) {
             float x = x0 + i * gap;
             c.drawCircle(x, y, r + 1.4f * s, shade);
-            dot.setAlpha(Math.round((i == cur ? 255 : 110) * a));
+            dot.setAlpha(Math.round((i == cur ? 255 : 155) * a));
             c.drawCircle(x, y, r, dot);
         }
         removeCallbacks(redraw);
