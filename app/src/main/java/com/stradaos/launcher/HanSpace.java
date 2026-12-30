@@ -20,10 +20,14 @@ final class HanSpace {
     static final String ID = "hanspace";
     static final int COBALT = 0xFF4D6BFE;
     static final int CYAN = 0xFF60D5FF;
+    static final int SAPPHIRE = 0xFF38BDF8;
+    static final int ORB_BLUE = 0xFF3B82F6;
     static final int INDIGO = 0xFF283593;
 
     static int base(boolean light) { return light ? 0xFFEEF4FC : 0xFF050A16; }
     static int glass(boolean light) { return light ? 0xD8FFFFFF : 0xCC0D172C; }
+    static int glassVeil(boolean light) { return light ? 0xB8FFFFFF : 0xA60E1729; }
+    static int glassRim(boolean light) { return light ? 0x33102247 : 0x28FFFFFF; }
     static int glassEdge(boolean light) { return light ? 0x220F235E : 0x3372C9FF; }
     static int pill(boolean light) { return light ? 0xD8F2F7FF : 0xE60B1426; }
     static int pillEdge(boolean light) { return light ? 0x302C5CE6 : 0x3360D5FF; }

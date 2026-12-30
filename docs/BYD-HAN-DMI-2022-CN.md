@@ -212,4 +212,20 @@ export DEEPSEEK_API_KEY="sk-your-key"
   3. **语音与实时对话**：汇总语音模式、模型、音色、API Key 状态、唤醒词、计费提示（`0.65元/分` 空闲自动挂断），直达配置与唤醒模拟测试。
   4. **快速上手攻略**：驻车/行车自适应演示、动态/视频壁纸切换、自定义唤醒词与高频「你好小迪」平替口令速查。
 
+---
+
+## 十、HanSpace 3.0 · 纯方案 A 无界流体悬浮座舱（Fluid Glass）
+
+- **全屏实时模糊玻璃舞台（`Cristal.Stage` + `Cristal.Glass`）**：
+  - 默认以全屏高德暗色 3D 地图（`LiveMapView.tilt3d = true`）为底，左右悬浮两张 `28dp` 圆角 `Cristal.Glass` 实时模糊卡片（宽敞黄金比例 **`0.26 | 0.48 | 0.26`**，Android 12+ 原生 `RenderNode` 硬件模糊，Android 4.1–11 为 `1/8` 降采样快照模糊）。
+  - 顶栏精简为无底框悬浮 `38dp` 极简排版（左 **`21:38`**，右 **`24° 晴`** / **`P · 88% EV`** / **`•••` 控制中心**）。
+  - 底部居中 **`56dp`** 悬浮胶囊 Dock（双区温度 `< 22° >` / `< 23° >`、Home/Nav/Car/Apps/Music/Settings 原生细线矢量图标，居中 **`44dp` `VoiceOrbView` 蓝青呼吸光球**）。
+- **地图操作自动收起与导航自动展开**：
+  - 拖动/缩放地图或点击 Dock `Nav` 图标时，左右玻璃卡片通过 `Cristal.Spring` 平滑滑出屏幕两侧（`340ms`），底部浮现快捷操作胶囊（回家/去公司/充电站/搜索/高德/`+`/`−`/`⌖`/`展开卡片`）；**开始导航**（`shouldExpandOnNavTransition`）或点击归位 / `15s` 无操作时自动平滑弹回（`400ms`）。
+- **方案 3 原画双形态活图（彻底移除旧版手工 Canvas 贝塞尔小人）**：
+  - **`portrait`（默认，二次元半身立绘）**：`assets/whale_portrait/{neutral,blink,talk,happy,shy}.png`（`512×640` 像素对齐 RGBA），通过纯 Java `WhaleMeshDeformer`（`8×10` 网格、底边钉死、头/胸呼吸/两段式发梢摆动）驱动 `canvas.drawBitmapMesh` 并叠加同网格透明 crossfade 眨眼/口型/表情与底部 **`VoiceWaveView`** 声波曲线。
+  - **`chibi`（Q 版大肥鱼 · 15 套动态精灵）**：`assets/whale_sprites/manifest.json` + 15 张 RGBA 精灵表，支持 `idle/working/celebrate/error/disappointed/joy/eat/play/drag/walk/sleep/wake/welcome/think/wait`，点击右上角调色盘图标一键在「立绘 ↔ Q 版」间切换；长按支持导入自定义透明 PNG（`custom`）、投喂/玩耍互动与完整面板。
+  - **MIT 署名**：`whale_sprites/` 资源附带 `app/src/main/assets/whale_sprites/NOTICE.txt`，严格遵循原项目 MIT 许可署名要求。
+
+
 

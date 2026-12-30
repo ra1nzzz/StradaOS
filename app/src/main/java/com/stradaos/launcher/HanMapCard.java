@@ -1,26 +1,25 @@
 package com.stradaos.launcher;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * HanSpace 2.0 center-column navigation card wrapping StradaOS's real LiveMapView
- * with rounded minSdk-16-safe clipping, floating HUD/search header, quick BYD/AutoNavi
- * destination pills, and compact map zoom/center controls.
+ * HanSpace 3.0 (Concept A · Fluid Glass) transparent center map overlay.
+ *
+ * The outer FrameLayout is completely transparent and non-clickable so all drags,
+ * pinches, and taps pass straight through to the full-bleed LiveMapView beneath.
+ * - Top-center: floating Cristal.Glass turn-by-turn HUD card (or slim search pill when idle)
+ * - Bottom-center (shown only when side cards are retracted during map exploration):
+ *   compact floating quick-nav, zoom, recenter, and "展开卡片" capsule bar.
  */
 public class HanMapCard extends FrameLayout {
 
@@ -28,83 +27,95 @@ public class HanMapCard extends FrameLayout {
         void onOpenNavSearch();
         void onOpenAmapApp();
         void onShowMapDiag();
+        void onRequestRetractToggle(boolean retract);
+        void onRecenterMap();
+        void onZoomMap(int delta);
     }
 
     private final float k;
     private boolean light = false;
-    private int accent = HanSpace.CYAN;
+    private int accent = HanSpace.SAPPHIRE;
     private Host host;
+    private Cristal.Stage glassStage;
 
-    private final FrameLayout mapHost;
-    private final LinearLayout placeholder;
-    private View mapView;
+    private FrameLayout hudCardWrap;
+    private LinearLayout hudRow;
+    private HanDockIcons.IconView hudArrowIc;
+    private LinearLayout hudTextCol;
+    private TextView hudDistTv;
+    private TextView hudStreetTv;
+    private TextView hudEtaTv;
+    private TextView speedLimitTv;
 
-    private final LinearLayout topBar;
-    private final TextView hudArrowTv;
-    private final TextView hudMainTv;
-    private final TextView hudSubTv;
-    private final TextView speedLimitTv;
+    private LinearLayout idleSearchPill;
+    private HanDockIcons.IconView searchIc;
+    private TextView searchTv;
 
-    private final LinearLayout zoomCol;
-    private final LinearLayout bottomBar;
-    private final TextView[] bottomPills = new TextView[4];
-    private final TextView[] zoomBtns = new TextView[3];
+    private FrameLayout retractedWrap;
+    private LinearLayout retractedBar;
+    private TextView[] retractedBtns;
 
-    private final Path clipPath = new Path();
-    private final RectF clipRect = new RectF();
     private boolean hasHud = false;
+    private boolean retractedMode = false;
 
     public HanMapCard(Context c, float scale) {
         super(c);
         this.k = scale > 0f ? scale : 1f;
-        setWillNotDraw(false);
-        if (Build.VERSION.SDK_INT < 18) {
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
-        }
+        setBackgroundColor(0x00000000);
+        setClickable(false);
+        setFocusable(false);
+        setClipChildren(false);
+        buildOverlays(null);
+    }
 
-        mapHost = new FrameLayout(c);
-        addView(mapHost, new LayoutParams(-1, -1));
+    public void setGlassStage(Cristal.Stage stage) {
+        if (this.glassStage == stage) return;
+        this.glassStage = stage;
+        removeAllViews();
+        buildOverlays(stage);
+        setRetractedControlsVisible(retractedMode, false);
+        applyPalette();
+    }
 
-        // Clean fallback placeholder when LiveMapView is disabled
-        placeholder = new LinearLayout(c);
-        placeholder.setOrientation(LinearLayout.VERTICAL);
-        placeholder.setGravity(Gravity.CENTER);
-        placeholder.setPadding(px(20), px(20), px(20), px(20));
-        TextView phTitle = tv("高德中国道路图 · 导航舞台", 18, HanSpace.textPrimary(light), true);
-        phTitle.setGravity(Gravity.CENTER);
-        TextView phSub = tv("开启「实时地图」或点击下方快捷按钮拉起高德/比亚迪导航", 12, HanSpace.textSecondary(light), false);
-        phSub.setGravity(Gravity.CENTER);
-        placeholder.addView(phTitle);
-        placeholder.addView(phSub, topMargin(8));
-        mapHost.addView(placeholder, new LayoutParams(-1, -1));
+    private void buildOverlays(Cristal.Stage stage) {
+        Context c = getContext();
 
-        // Top floating search / live HUD bar
-        topBar = new LinearLayout(c);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(px(12), px(8), px(12), px(8));
-        topBar.setOnClickListener(new OnClickListener() {
+        // ── Top-Center Floating Turn HUD / Search Card ──
+        hudCardWrap = stage != null
+            ? new Cristal.Glass(c, k, 24f, light, HanSpace.glassVeil(light), stage)
+            : new FrameLayout(c);
+        hudCardWrap.setClickable(true);
+        hudCardWrap.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 if (host != null) host.onOpenNavSearch();
             }
         });
-        hudArrowTv = tv("⌖", 20, HanSpace.CYAN, true);
-        hudArrowTv.setGravity(Gravity.CENTER);
-        topBar.addView(hudArrowTv, new LinearLayout.LayoutParams(px(34), px(34)));
 
-        LinearLayout textCol = new LinearLayout(c);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        hudMainTv = tv("搜索目的地 / 高德导航", 14, HanSpace.textPrimary(light), true);
-        hudMainTv.setSingleLine(true);
-        hudMainTv.setEllipsize(TextUtils.TruncateAt.END);
-        hudSubTv = tv("GCJ-02 实时路网 · 点击搜索或长按地图选点", 11, HanSpace.textSecondary(light), false);
-        hudSubTv.setSingleLine(true);
-        hudSubTv.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(hudMainTv);
-        textCol.addView(hudSubTv, topMargin(2));
-        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        tLp.leftMargin = px(8);
-        topBar.addView(textCol, tLp);
+        hudRow = new LinearLayout(c);
+        hudRow.setOrientation(LinearLayout.HORIZONTAL);
+        hudRow.setGravity(Gravity.CENTER_VERTICAL);
+        hudRow.setPadding(px(16), px(12), px(16), px(12));
+
+        hudArrowIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.ARROW_STRAIGHT, 0xFFFFFFFF);
+        hudArrowIc.setStrokeDp(2.4f);
+        hudRow.addView(hudArrowIc, new LinearLayout.LayoutParams(px(34), px(34)));
+
+        hudTextCol = new LinearLayout(c);
+        hudTextCol.setOrientation(LinearLayout.VERTICAL);
+        hudDistTv = tv("", 24, 0xFFFFFFFF, true);
+        hudDistTv.setSingleLine(true);
+        hudStreetTv = tv("", 13, 0xEEFFFFFF, true);
+        hudStreetTv.setSingleLine(true);
+        hudStreetTv.setEllipsize(TextUtils.TruncateAt.END);
+        hudEtaTv = tv("", 11, 0xCCBFD4F2, false);
+        hudEtaTv.setSingleLine(true);
+        hudEtaTv.setEllipsize(TextUtils.TruncateAt.END);
+        hudTextCol.addView(hudDistTv);
+        hudTextCol.addView(hudStreetTv, topMargin(2));
+        hudTextCol.addView(hudEtaTv, topMargin(2));
+        LinearLayout.LayoutParams txLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        txLp.leftMargin = px(12);
+        hudRow.addView(hudTextCol, txLp);
 
         speedLimitTv = tv("", 13, 0xFF1A1A1A, true);
         speedLimitTv.setGravity(Gravity.CENTER);
@@ -114,57 +125,66 @@ public class HanMapCard extends FrameLayout {
         limBg.setColor(0xFFFFFFFF);
         limBg.setStroke(Math.max(2, px(2.5f)), 0xFFE53935);
         speedLimitTv.setBackground(limBg);
-        LinearLayout.LayoutParams limLp = new LinearLayout.LayoutParams(px(34), px(34));
-        limLp.leftMargin = px(8);
-        topBar.addView(speedLimitTv, limLp);
+        LinearLayout.LayoutParams limLp = new LinearLayout.LayoutParams(px(36), px(36));
+        limLp.leftMargin = px(10);
+        hudRow.addView(speedLimitTv, limLp);
+        hudRow.setVisibility(GONE);
+        hudCardWrap.addView(hudRow, new LayoutParams(-1, -2));
 
-        LayoutParams topLp = new LayoutParams(-1, -2, Gravity.TOP);
-        topLp.setMargins(px(10), px(10), px(10), 0);
-        addView(topBar, topLp);
+        idleSearchPill = new LinearLayout(c);
+        idleSearchPill.setOrientation(LinearLayout.HORIZONTAL);
+        idleSearchPill.setGravity(Gravity.CENTER);
+        idleSearchPill.setPadding(px(18), px(10), px(18), px(10));
+        searchIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.SEARCH, HanSpace.textPrimary(light));
+        searchIc.setStrokeDp(1.8f);
+        idleSearchPill.addView(searchIc, new LinearLayout.LayoutParams(px(17), px(17)));
+        searchTv = tv("搜索目的地 · 高德导航", 13, HanSpace.textPrimary(light), true);
+        searchTv.setSingleLine(true);
+        searchTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(-2, -2);
+        sLp.leftMargin = px(8);
+        idleSearchPill.addView(searchTv, sLp);
+        hudCardWrap.addView(idleSearchPill, new LayoutParams(-2, -2, Gravity.CENTER));
 
-        // Right-side compact map zoom/center controls
-        zoomCol = new LinearLayout(c);
-        zoomCol.setOrientation(LinearLayout.VERTICAL);
-        String[] zLabels = {"+", "−", "⌖"};
-        for (int i = 0; i < zLabels.length; i++) {
-            final int idx = i;
-            TextView zb = tv(zLabels[i], i == 1 ? 18 : 16, HanSpace.textPrimary(light), true);
-            zb.setGravity(Gravity.CENTER);
-            zb.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) { handleZoomAction(idx); }
-            });
-            zoomBtns[i] = zb;
-            LinearLayout.LayoutParams zLp = new LinearLayout.LayoutParams(px(36), px(36));
-            if (i > 0) zLp.topMargin = px(6);
-            zoomCol.addView(zb, zLp);
-        }
-        LayoutParams zColLp = new LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
-        zColLp.rightMargin = px(10);
-        addView(zoomCol, zColLp);
+        LayoutParams topLp = new LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        topLp.topMargin = px(8);
+        addView(hudCardWrap, topLp);
 
-        // Bottom floating quick nav pills
-        bottomBar = new LinearLayout(c);
-        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
-        String[] labels = {"回家", "去公司", "充电站", "高德车机"};
+        // ── Retracted-Mode Floating Controls Capsule (hidden until side cards retract) ──
+        retractedWrap = stage != null
+            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage)
+            : new FrameLayout(c);
+        retractedWrap.setClickable(true);
+        retractedWrap.setVisibility(GONE);
+        retractedWrap.setAlpha(0f);
+
+        retractedBar = new LinearLayout(c);
+        retractedBar.setOrientation(LinearLayout.HORIZONTAL);
+        retractedBar.setGravity(Gravity.CENTER_VERTICAL);
+        retractedBar.setPadding(px(10), px(6), px(10), px(6));
+
+        String[] labels = {"回家", "去公司", "充电站", "搜索", "高德", "+", "−", "⌖", "展开卡片"};
+        retractedBtns = new TextView[labels.length];
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
-            TextView bp = tv(labels[i], 12, HanSpace.textPrimary(light), true);
-            bp.setSingleLine(true);
-            bp.setEllipsize(TextUtils.TruncateAt.END);
-            bp.setGravity(Gravity.CENTER);
-            bp.setPadding(px(8), px(8), px(8), px(8));
-            bp.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) { handleQuickNav(idx); }
+            TextView b = tv(labels[i], i == 8 ? 11 : 11.5f, i == 8 ? 0xFFFFFFFF : HanSpace.textPrimary(light), true);
+            b.setGravity(Gravity.CENTER);
+            b.setSingleLine(true);
+            int padH = (i >= 5 && i <= 7) ? px(9) : px(10);
+            b.setPadding(padH, px(7), padH, px(7));
+            b.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) { handleRetractedAction(idx); }
             });
-            bottomPills[i] = bp;
-            LinearLayout.LayoutParams bpLp = new LinearLayout.LayoutParams(0, px(36), 1f);
-            if (i > 0) bpLp.leftMargin = px(6);
-            bottomBar.addView(bp, bpLp);
+            retractedBtns[i] = b;
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, px(32));
+            if (i > 0) blp.leftMargin = px(5);
+            retractedBar.addView(b, blp);
         }
-        LayoutParams botLp = new LayoutParams(-1, -2, Gravity.BOTTOM);
-        botLp.setMargins(px(10), 0, px(10), px(10));
-        addView(bottomBar, botLp);
+        retractedWrap.addView(retractedBar, new LayoutParams(-2, -2));
+
+        LayoutParams botLp = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        botLp.bottomMargin = px(12);
+        addView(retractedWrap, botLp);
 
         applyPalette();
     }
@@ -173,22 +193,31 @@ public class HanMapCard extends FrameLayout {
         this.host = host;
     }
 
-    public void attachMapView(View view) {
-        if (mapView == view) return;
-        if (mapView != null) {
-            mapHost.removeView(mapView);
-            mapView = null;
+    /** Kept for compatibility; Concept A mounts LiveMapView full-bleed on HanSpaceView's Cristal.Stage. */
+    public void attachMapView(View view) { }
+
+    public void setRetractedControlsVisible(final boolean visible, boolean animate) {
+        this.retractedMode = visible;
+        if (retractedWrap == null) return;
+        retractedWrap.animate().cancel();
+        if (!animate) {
+            retractedWrap.setAlpha(visible ? 1f : 0f);
+            retractedWrap.setVisibility(visible ? VISIBLE : GONE);
+            return;
         }
-        if (view != null) {
-            ViewGroup parent = view.getParent() instanceof ViewGroup ? (ViewGroup) view.getParent() : null;
-            if (parent != null) parent.removeView(view);
-            mapView = view;
-            mapHost.addView(view, 0, new LayoutParams(-1, -1));
-            placeholder.setVisibility(GONE);
+        if (visible) {
+            retractedWrap.setVisibility(VISIBLE);
+            retractedWrap.setTranslationY(px(14));
+            retractedWrap.animate().alpha(1f).translationY(0f).setDuration(260L)
+                .setInterpolator(new Cristal.Spring()).start();
         } else {
-            placeholder.setVisibility(VISIBLE);
+            retractedWrap.animate().alpha(0f).translationY(px(14)).setDuration(200L)
+                .withEndAction(new Runnable() {
+                    public void run() {
+                        if (!retractedMode && retractedWrap != null) retractedWrap.setVisibility(GONE);
+                    }
+                }).start();
         }
-        zoomCol.setVisibility(view != null ? VISIBLE : GONE);
     }
 
     public void updateHud(String arrow, String dist, String street, String eta, int speedLimit) {
@@ -197,15 +226,21 @@ public class HanMapCard extends FrameLayout {
             || (eta != null && eta.trim().length() > 0);
         hasHud = active;
         if (active) {
-            hudArrowTv.setText(arrow != null && arrow.length() > 0 ? arrow : "↑");
-            String main = (dist != null && dist.length() > 0 ? dist + "  " : "")
-                + (street != null && street.length() > 0 ? street : "正在导航");
-            hudMainTv.setText(main.trim());
-            hudSubTv.setText(eta != null && eta.length() > 0 ? eta : "点击切换目的地");
+            hudArrowIc.setIcon(mapArrowKind(arrow));
+            hudDistTv.setText(dist != null ? dist : "");
+            hudStreetTv.setText(street != null && street.length() > 0 ? street : "正在导航");
+            hudEtaTv.setText(eta != null ? eta : "");
+            hudRow.setVisibility(VISIBLE);
+            idleSearchPill.setVisibility(GONE);
+            LayoutParams lp = (LayoutParams) hudCardWrap.getLayoutParams();
+            lp.width = Math.min(px(330), Math.max(px(230), getWidth() > 0 ? getWidth() - px(24) : px(280)));
+            hudCardWrap.setLayoutParams(lp);
         } else {
-            hudArrowTv.setText("⌖");
-            hudMainTv.setText("搜索目的地 / 高德导航");
-            hudSubTv.setText("GCJ-02 实时路网 · 点击搜索或长按地图选点");
+            hudRow.setVisibility(GONE);
+            idleSearchPill.setVisibility(VISIBLE);
+            LayoutParams lp = (LayoutParams) hudCardWrap.getLayoutParams();
+            lp.width = -2;
+            hudCardWrap.setLayoutParams(lp);
         }
         if (speedLimit > 0 && speedLimit <= 200) {
             speedLimitTv.setText(String.valueOf(speedLimit));
@@ -213,12 +248,18 @@ public class HanMapCard extends FrameLayout {
         } else {
             speedLimitTv.setVisibility(GONE);
         }
-        applyTopBarStyle();
+        applyTopStyle();
     }
 
     public void setLightMode(boolean light) {
         if (this.light == light) return;
         this.light = light;
+        if (hudCardWrap instanceof Cristal.Glass) {
+            ((Cristal.Glass) hudCardWrap).setVeil(HanSpace.glassVeil(light));
+        }
+        if (retractedWrap instanceof Cristal.Glass) {
+            ((Cristal.Glass) retractedWrap).setVeil(HanSpace.glassVeil(light));
+        }
         applyPalette();
     }
 
@@ -227,87 +268,79 @@ public class HanMapCard extends FrameLayout {
         applyPalette();
     }
 
-    private void handleZoomAction(int idx) {
-        if (!(mapView instanceof LiveMapView)) return;
-        LiveMapView lm = (LiveMapView) mapView;
-        if (idx == 0) lm.zoomBy(1);
-        else if (idx == 1) lm.zoomBy(-1);
-        else lm.follow();
-    }
-
-    private void handleQuickNav(int idx) {
+    private void handleRetractedAction(int idx) {
         Context c = getContext();
-        boolean ok = false;
-        if (idx == 0) ok = ChinaCarNav.navigateHome(c);
-        else if (idx == 1) ok = ChinaCarNav.navigateCompany(c);
-        else if (idx == 2) ok = ChinaCarNav.navigateChargingStation(c);
-        else {
-            if (host != null) { host.onOpenAmapApp(); return; }
-            ok = false;
-        }
-        if (!ok) {
-            if (idx == 2 && host != null) host.onOpenNavSearch();
-            else Toast.makeText(c, "未找到可用的高德或比亚迪导航应用", Toast.LENGTH_SHORT).show();
+        if (idx == 0) {
+            if (!ChinaCarNav.navigateHome(c) && host != null) host.onOpenNavSearch();
+        } else if (idx == 1) {
+            if (!ChinaCarNav.navigateCompany(c) && host != null) host.onOpenNavSearch();
+        } else if (idx == 2) {
+            if (!ChinaCarNav.navigateChargingStation(c) && host != null) host.onOpenNavSearch();
+        } else if (idx == 3) {
+            if (host != null) host.onOpenNavSearch();
+        } else if (idx == 4) {
+            if (host != null) host.onOpenAmapApp();
+        } else if (idx == 5) {
+            if (host != null) host.onZoomMap(1);
+        } else if (idx == 6) {
+            if (host != null) host.onZoomMap(-1);
+        } else if (idx == 7) {
+            if (host != null) host.onRecenterMap();
+        } else if (idx == 8) {
+            if (host != null) host.onRequestRetractToggle(false);
         }
     }
 
     private void applyPalette() {
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(HanSpace.glass(light));
-        cardBg.setCornerRadius(px(22));
-        cardBg.setStroke(Math.max(1, px(1)), HanSpace.glassEdge(light));
-        setBackground(cardBg);
-
-        placeholder.setBackgroundColor(light ? 0xFFE3EDF9 : 0xFF0A1428);
-        applyTopBarStyle();
-        for (int i = 0; i < zoomBtns.length; i++) {
-            zoomBtns[i].setBackground(round(HanSpace.pill(light), 18, HanSpace.pillEdge(light)));
-            zoomBtns[i].setTextColor(HanSpace.textPrimary(light));
+        applyTopStyle();
+        if (retractedWrap != null && !(retractedWrap instanceof Cristal.Glass)) {
+            retractedWrap.setBackground(round(HanSpace.glassVeil(light), 22, HanSpace.glassRim(light)));
         }
-        for (int i = 0; i < bottomPills.length; i++) {
-            boolean charge = i == 2;
-            bottomPills[i].setBackground(round(
-                charge ? HanSpace.blendAlpha(accent, light ? 0.18f : 0.28f) : HanSpace.pill(light),
-                14,
-                charge ? HanSpace.blendAlpha(accent, 0.72f) : HanSpace.pillEdge(light)));
-            bottomPills[i].setTextColor(HanSpace.textPrimary(light));
-        }
-        invalidate();
-    }
-
-    private void applyTopBarStyle() {
-        topBar.setBackground(round(
-            hasHud ? (light ? 0xEC0D6E52 : 0xE60B4F3E) : HanSpace.pill(light),
-            16,
-            hasHud ? 0x8860F2C2 : HanSpace.pillEdge(light)));
-        hudArrowTv.setTextColor(hasHud ? 0xFFFFFFFF : accent);
-        hudMainTv.setTextColor(hasHud ? 0xFFFFFFFF : HanSpace.textPrimary(light));
-        hudSubTv.setTextColor(hasHud ? 0xDDF0FFF9 : HanSpace.textSecondary(light));
-    }
-
-    @Override
-    protected void dispatchDraw(Canvas canvas) {
-        int w = getWidth(), h = getHeight();
-        if (w > 0 && h > 0) {
-            float r = px(22);
-            clipPath.reset();
-            clipRect.set(0, 0, w, h);
-            clipPath.addRoundRect(clipRect, r, r, Path.Direction.CW);
-            int save = canvas.save();
-            try {
-                canvas.clipPath(clipPath);
-                super.dispatchDraw(canvas);
-            } finally {
-                canvas.restoreToCount(save);
+        if (retractedBtns != null) {
+            for (int i = 0; i < retractedBtns.length; i++) {
+                boolean isExpand = i == 8;
+                boolean isCharge = i == 2;
+                int bg = isExpand ? accent
+                    : isCharge ? HanSpace.blendAlpha(accent, light ? 0.18f : 0.28f)
+                    : HanSpace.blendAlpha(light ? 0xFF0F235E : 0xFFFFFFFF, light ? 0.08f : 0.10f);
+                int stroke = isExpand ? 0x00000000 : HanSpace.glassRim(light);
+                retractedBtns[i].setBackground(round(bg, 14, stroke));
+                retractedBtns[i].setTextColor(isExpand ? 0xFFFFFFFF : HanSpace.textPrimary(light));
             }
-            return;
         }
-        super.dispatchDraw(canvas);
+    }
+
+    private void applyTopStyle() {
+        if (hudCardWrap != null && !(hudCardWrap instanceof Cristal.Glass)) {
+            hudCardWrap.setBackground(round(HanSpace.glassVeil(light), 24, HanSpace.glassRim(light)));
+        }
+        int primary = HanSpace.textPrimary(light);
+        int secondary = HanSpace.textSecondary(light);
+        hudArrowIc.setColor(hasHud ? (light ? 0xFF0D6E52 : 0xFFFFFFFF) : primary);
+        hudDistTv.setTextColor(primary);
+        hudStreetTv.setTextColor(primary);
+        hudEtaTv.setTextColor(secondary);
+        searchIc.setColor(primary);
+        searchTv.setTextColor(primary);
+    }
+
+    private static HanDockIcons.IconKind mapArrowKind(String arrow) {
+        if (arrow == null) return HanDockIcons.IconKind.ARROW_STRAIGHT;
+        if (arrow.contains("↙") || arrow.contains("←") || arrow.contains("↖") || arrow.contains("左")) {
+            return HanDockIcons.IconKind.ARROW_LEFT;
+        }
+        if (arrow.contains("↘") || arrow.contains("→") || arrow.contains("↗") || arrow.contains("右")) {
+            return HanDockIcons.IconKind.ARROW_RIGHT;
+        }
+        if (arrow.contains("↺") || arrow.contains("↻") || arrow.contains("掉头")) {
+            return HanDockIcons.IconKind.ARROW_UTURN;
+        }
+        return HanDockIcons.IconKind.ARROW_STRAIGHT;
     }
 
     private TextView tv(String text, float sp, int color, boolean bold) {
         TextView t = new TextView(getContext());
-        t.setText(text);
+        t.setText(text != null ? text : "");
         t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * Main.FONT);
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
@@ -319,7 +352,7 @@ public class HanMapCard extends FrameLayout {
         GradientDrawable d = new GradientDrawable();
         d.setColor(bg);
         d.setCornerRadius(px(radDp));
-        d.setStroke(Math.max(1, px(1)), stroke);
+        if ((stroke >>> 24) > 0) d.setStroke(Math.max(1, px(1)), stroke);
         return d;
     }
 

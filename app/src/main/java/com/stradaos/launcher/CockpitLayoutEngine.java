@@ -53,6 +53,10 @@ public class CockpitLayoutEngine extends FrameLayout {
     private final HanMusicLyricsView musicCard;
 
     private CockpitLayoutSpec currentSpec;
+    private Cristal.Stage glassStage;
+    private final java.util.List<View> leftSideCols = new java.util.ArrayList<View>();
+    private final java.util.List<View> rightSideCols = new java.util.ArrayList<View>();
+    private boolean sideRetracted = false;
     private BydHal.Snapshot lastSnap;
     private JSONObject lastLedger;
     private Weather.Now lastWeather;
@@ -78,9 +82,63 @@ public class CockpitLayoutEngine extends FrameLayout {
         this.mapCard = mapCard;
         this.musicCard = musicCard;
         this.currentSpec = CockpitLayoutSpec.defaultThreeColumn();
+        setClipChildren(false);
+        setClipToPadding(false);
+        setBackgroundColor(0x00000000);
+        setClickable(false);
     }
 
     public void setHost(Host host) { this.host = host; }
+
+    public void setGlassStage(Cristal.Stage stage) {
+        this.glassStage = stage;
+    }
+
+    public boolean isSideCardsRetracted() {
+        return sideRetracted;
+    }
+
+    public int getSideColumnWidthPx(boolean left) {
+        java.util.List<View> list = left ? leftSideCols : rightSideCols;
+        int maxW = 0;
+        for (int i = 0; i < list.size(); i++) {
+            int w = list.get(i).getWidth();
+            if (w > maxW) maxW = w;
+        }
+        return maxW;
+    }
+
+    public void setSideCardsRetracted(final boolean retracted, boolean animate) {
+        this.sideRetracted = retracted;
+        applySideRetractList(leftSideCols, -1f, retracted, animate);
+        applySideRetractList(rightSideCols, 1f, retracted, animate);
+    }
+
+    private void applySideRetractList(java.util.List<View> cols, float dir, final boolean retracted, boolean animate) {
+        Cristal.Spring spring = new Cristal.Spring();
+        for (int i = 0; i < cols.size(); i++) {
+            final View v = cols.get(i);
+            v.animate().cancel();
+            int w = v.getWidth() > 0 ? v.getWidth() : px(300);
+            float tx = retracted ? dir * (w + px(40)) : 0f;
+            float alpha = retracted ? 0f : 1f;
+            if (!animate) {
+                v.setTranslationX(tx);
+                v.setAlpha(alpha);
+                v.setVisibility(retracted ? INVISIBLE : VISIBLE);
+            } else {
+                if (!retracted) v.setVisibility(VISIBLE);
+                v.animate().translationX(tx).alpha(alpha)
+                    .setDuration(retracted ? 340L : 400L)
+                    .setInterpolator(spring)
+                    .withEndAction(new Runnable() {
+                        public void run() {
+                            if (retracted && sideRetracted) v.setVisibility(INVISIBLE);
+                        }
+                    }).start();
+            }
+        }
+    }
 
     public void setLightMode(boolean light) {
         this.light = light;
@@ -112,6 +170,8 @@ public class CockpitLayoutEngine extends FrameLayout {
         CockpitLayoutSpec spec = requested != null ? requested : CockpitLayoutSpec.defaultThreeColumn();
         currentSpec = spec;
         clearDynamicRefs();
+        leftSideCols.clear();
+        rightSideCols.clear();
         detachPersistent(aiCard);
         detachPersistent(mapCard);
         detachPersistent(musicCard);
@@ -120,32 +180,33 @@ public class CockpitLayoutEngine extends FrameLayout {
         try {
             int effAccent = parseHexColor(spec.theme != null ? spec.theme.accentHex : null, accent);
             float gAlpha = spec.theme != null ? clamp(spec.theme.glassAlpha, 0.35f, 0.95f) : 0.78f;
-            int radiusDp = spec.theme != null ? Math.round(clamp(spec.theme.cornerRadiusDp, 8f, 32f)) : 20;
+            int radiusDp = spec.theme != null ? Math.round(clamp(spec.theme.cornerRadiusDp, 16f, 32f)) : 28;
             boolean floating = spec.theme == null || spec.theme.floatingCards;
-            if (floating) {
-                if (aiCard != null) aiCard.setBackground(HanSpace.floatingCardDrawable(light, gAlpha, px(radiusDp), effAccent));
-                if (mapCard != null) mapCard.setBackground(HanSpace.floatingCardDrawable(light, gAlpha, px(radiusDp), effAccent));
-                if (musicCard != null) musicCard.setBackground(HanSpace.floatingCardDrawable(light, gAlpha, px(radiusDp), effAccent));
-            }
+            if (aiCard != null) aiCard.setBackground(null);
+            if (mapCard != null) mapCard.setBackground(null);
+            if (musicCard != null) musicCard.setBackground(null);
 
             if (portrait) {
                 ScrollView sv = new ScrollView(getContext());
                 sv.setVerticalScrollBarEnabled(false);
+                sv.setClipChildren(false);
                 LinearLayout vCol = new LinearLayout(getContext());
                 vCol.setOrientation(LinearLayout.VERTICAL);
+                vCol.setClipChildren(false);
                 for (int ci = 0; ci < spec.columns.size(); ci++) {
                     CockpitLayoutSpec.ColumnSpec col = spec.columns.get(ci);
                     for (int wi = 0; wi < col.widgets.size(); wi++) {
                         CockpitLayoutSpec.WidgetSpec ws = col.widgets.get(wi);
-                        View wv = createWidgetView(ws, effAccent, gAlpha, radiusDp, floating);
+                        View raw = createWidgetView(ws, effAccent, gAlpha, radiusDp, floating);
+                        View wv = wrapInGlassIfNeeded(ws.type, raw, radiusDp, gAlpha, effAccent, floating);
                         int hDp = "ai_pilot".equals(ws.type) ? 430
-                            : "amap_nav".equals(ws.type) ? 380
-                            : "music_lyrics".equals(ws.type) ? 320
+                            : "amap_nav".equals(ws.type) ? 300
+                            : "music_lyrics".equals(ws.type) ? 330
                             : "spacer".equals(ws.type) ? 140
                             : "weather_lunar".equals(ws.type) ? 200
                             : 170;
                         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, px(hDp));
-                        if (vCol.getChildCount() > 0) lp.topMargin = px(10);
+                        if (vCol.getChildCount() > 0) lp.topMargin = px(12);
                         vCol.addView(wv, lp);
                     }
                 }
@@ -154,33 +215,47 @@ public class CockpitLayoutEngine extends FrameLayout {
             } else {
                 LinearLayout hRow = new LinearLayout(getContext());
                 hRow.setOrientation(LinearLayout.HORIZONTAL);
+                hRow.setClipChildren(false);
+                hRow.setClipToPadding(false);
+                int mapColIdx = findMapOrSpacerColumn(spec);
+                boolean isConceptADefault = CockpitLayoutSpec.PRESET_DEFAULT.equals(spec.presetId) && spec.columns.size() == 3;
+                float[] defaultWeights = {0.26f, 0.48f, 0.26f};
                 for (int ci = 0; ci < spec.columns.size(); ci++) {
                     CockpitLayoutSpec.ColumnSpec col = spec.columns.get(ci);
                     LinearLayout colView = new LinearLayout(getContext());
                     colView.setOrientation(LinearLayout.VERTICAL);
+                    colView.setClipChildren(false);
+                    colView.setClipToPadding(false);
+                    colView.setBackgroundColor(0x00000000);
+                    colView.setClickable(false);
                     for (int wi = 0; wi < col.widgets.size(); wi++) {
                         CockpitLayoutSpec.WidgetSpec ws = col.widgets.get(wi);
-                        View wv = createWidgetView(ws, effAccent, gAlpha, radiusDp, floating);
+                        View raw = createWidgetView(ws, effAccent, gAlpha, radiusDp, floating);
+                        View wv = wrapInGlassIfNeeded(ws.type, raw, radiusDp, gAlpha, effAccent, floating);
                         float hw = ws.heightWeight > 0.05f ? ws.heightWeight : 1f;
                         LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(-1, 0, hw);
-                        if (wi > 0) wLp.topMargin = px(10);
+                        if (wi > 0) wLp.topMargin = px(12);
                         colView.addView(wv, wLp);
                     }
-                    float cw = col.weight > 0.05f ? col.weight : 1f;
+                    float cw = isConceptADefault ? defaultWeights[ci] : (col.weight > 0.05f ? col.weight : 1f);
                     LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, -1, cw);
-                    if (ci > 0) cLp.leftMargin = px(10);
+                    if (ci > 0) cLp.leftMargin = px(14);
                     hRow.addView(colView, cLp);
+                    if (ci < mapColIdx) leftSideCols.add(colView);
+                    else if (ci > mapColIdx) rightSideCols.add(colView);
                 }
                 addView(hRow, new LayoutParams(-1, -1));
+                if (sideRetracted) setSideCardsRetracted(true, false);
             }
             if (lastSnap != null || lastWeather != null || lastLunar != null) {
                 refreshTelemetryWidgets(lastSnap, lastLedger, lastWeather, lastLunar);
             }
             updateClockText(lastClockHm, lastDateLunar);
         } catch (Throwable t) {
-            // Guaranteed Base 3-Column Fallback — cockpit is never blank
             removeAllViews();
             clearDynamicRefs();
+            leftSideCols.clear();
+            rightSideCols.clear();
             detachPersistent(aiCard);
             detachPersistent(mapCard);
             detachPersistent(musicCard);
@@ -189,20 +264,51 @@ public class CockpitLayoutEngine extends FrameLayout {
         }
     }
 
+    private int findMapOrSpacerColumn(CockpitLayoutSpec spec) {
+        for (int ci = 0; ci < spec.columns.size(); ci++) {
+            List<CockpitLayoutSpec.WidgetSpec> ws = spec.columns.get(ci).widgets;
+            for (int wi = 0; wi < ws.size(); wi++) {
+                if ("amap_nav".equals(ws.get(wi).type) || "spacer".equals(ws.get(wi).type)) return ci;
+            }
+        }
+        return spec.columns.size() / 2;
+    }
+
+    private View wrapInGlassIfNeeded(String type, View raw, int radiusDp, float gAlpha, int effAccent, boolean floating) {
+        if ("amap_nav".equals(type) || "spacer".equals(type)) {
+            return raw;
+        }
+        if (glassStage != null) {
+            Cristal.Glass g = new Cristal.Glass(getContext(), k, 28f, light, HanSpace.glassVeil(light), glassStage);
+            g.setClickable(true);
+            g.addView(raw, new FrameLayout.LayoutParams(-1, -1));
+            return g;
+        }
+        FrameLayout f = new FrameLayout(getContext());
+        f.setClickable(true);
+        f.setBackground(floating ? HanSpace.floatingCardDrawable(light, gAlpha, px(radiusDp), effAccent)
+            : round(HanSpace.glassVeil(light), radiusDp, HanSpace.glassRim(light)));
+        f.addView(raw, new FrameLayout.LayoutParams(-1, -1));
+        return f;
+    }
+
     private void buildGuaranteedFallback() {
         currentSpec = CockpitLayoutSpec.defaultThreeColumn();
         LinearLayout hRow = new LinearLayout(getContext());
         hRow.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        hRow.setClipChildren(false);
         View[] views = {aiCard, mapCard, musicCard};
-        float[] weights = {0.28f, 0.44f, 0.28f};
+        String[] types = {"ai_pilot", "amap_nav", "music_lyrics"};
+        float[] weights = {0.26f, 0.48f, 0.26f};
         for (int i = 0; i < views.length; i++) {
-            View v = views[i] != null ? views[i] : new View(getContext());
+            View raw = views[i] != null ? views[i] : new View(getContext());
+            View v = wrapInGlassIfNeeded(types[i], raw, 28, 0.78f, accent, true);
             LinearLayout.LayoutParams lp = portrait
                 ? new LinearLayout.LayoutParams(-1, 0, weights[i])
                 : new LinearLayout.LayoutParams(0, -1, weights[i]);
             if (i > 0) {
-                if (portrait) lp.topMargin = px(10);
-                else lp.leftMargin = px(10);
+                if (portrait) lp.topMargin = px(12);
+                else lp.leftMargin = px(14);
             }
             hRow.addView(v, lp);
         }
@@ -563,8 +669,10 @@ public class CockpitLayoutEngine extends FrameLayout {
     private LinearLayout glassCard(String title, int effAccent, float glassAlpha, int radiusDp, boolean floating) {
         LinearLayout card = new LinearLayout(getContext());
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(px(12), px(10), px(12), px(10));
-        if (floating) {
+        card.setPadding(px(14), px(12), px(14), px(12));
+        if (glassStage != null) {
+            card.setBackgroundColor(0x00000000);
+        } else if (floating) {
             card.setBackground(HanSpace.floatingCardDrawable(light, glassAlpha, px(radiusDp), effAccent));
         } else {
             int baseColor = light ? 0xFFFFFF : 0x0D172C;

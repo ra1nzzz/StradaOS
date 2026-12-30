@@ -30,6 +30,7 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         void onAutoDriveLayoutChanged(boolean enabled);
         void onWakeConfigChanged();
         void onScreenControlRequested(String action, int value, String orientation);
+        void onNavigationStarted();
     }
 
     private static DshGoCarBinder instance;
@@ -367,6 +368,10 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             String dest = args.optString("destination", args.optString("keyword", ""));
             ok = dest.trim().length() > 0 && ChinaCarNav.navigateKeyword(app, dest);
             msg = ok ? "已发起导航至：" + dest + "。" : "目的地无效或未安装高德/BYD 地图。";
+        }
+        if (ok && !"exit".equals(action)) {
+            UiBridge bridge = uiBridge;
+            if (bridge != null) bridge.onNavigationStarted();
         }
         JSONObject o = new JSONObject();
         put(o, "ok", ok);

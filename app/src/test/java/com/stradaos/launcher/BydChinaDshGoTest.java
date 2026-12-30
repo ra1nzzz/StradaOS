@@ -1424,6 +1424,121 @@ public class BydChinaDshGoTest {
         return new String(data, "UTF-8");
     }
 
+    // ───────────────────────── 25. HanSpace 3.0: Concept A Assets, Mesh & Map Focus ─────────────────────────
+
+    @Test
+    public void testWhaleDualModeAssetsManifestMeshAndConceptAMapFocus() throws Exception {
+        // Resolve app/src/main/assets whether test runs from repo root or app/ module dir
+        java.io.File assetsDir = new java.io.File("src/main/assets");
+        if (!assetsDir.exists()) assetsDir = new java.io.File("app/src/main/assets");
+        assertTrue("assets dir must exist: " + assetsDir.getAbsolutePath(), assetsDir.exists());
+
+        java.io.File spriteDir = new java.io.File(assetsDir, "whale_sprites");
+        java.io.File manifestFile = new java.io.File(spriteDir, "manifest.json");
+        java.io.File noticeFile = new java.io.File(spriteDir, "NOTICE.txt");
+        assertTrue("manifest.json must exist", manifestFile.exists());
+        assertTrue("NOTICE.txt (MIT attribution) must exist", noticeFile.exists());
+
+        String json = readFileUtf8(manifestFile);
+        WhaleSpriteManifest manifest = WhaleSpriteManifest.parseJson(json);
+        assertEquals(15, manifest.size());
+
+        WhaleSpriteManifest.StateSpec idleSpec = manifest.getState("idle");
+        assertNotNull(idleSpec);
+        assertEquals("blink", idleSpec.playback);
+        assertEquals(0, WhaleSpriteManifest.computeFrameIndex(idleSpec, 0L, 0.0f));
+        assertTrue(WhaleSpriteManifest.computeFrameIndex(idleSpec, 0L, 0.8f) >= 1);
+
+        WhaleSpriteManifest.StateSpec walkSpec = manifest.getState("walk");
+        assertNotNull(walkSpec);
+        assertEquals("pingpong", walkSpec.playback);
+
+        WhaleSpriteManifest.StateSpec wakeSpec = manifest.getState("wake");
+        assertNotNull(wakeSpec);
+        assertEquals(2, wakeSpec.frameMs.length);
+        assertEquals(1000, wakeSpec.frameMs[0]);
+        assertEquals(200, wakeSpec.frameMs[1]);
+        assertEquals(0, WhaleSpriteManifest.computeFrameIndex(wakeSpec, 500L, 0f));
+        assertEquals(1, WhaleSpriteManifest.computeFrameIndex(wakeSpec, 1050L, 0f));
+
+        WhaleSpriteManifest.StateSpec errSpec = manifest.getState("error");
+        assertNotNull(errSpec);
+        assertEquals("shake", errSpec.motion);
+
+        // Verify all 15 sprite sheets exist with valid PNG magic bytes
+        for (WhaleSpriteManifest.StateSpec sp : manifest.getStates().values()) {
+            java.io.File f = new java.io.File(spriteDir, sp.sheet);
+            assertTrue("missing sprite png: " + f.getPath(), f.exists() && f.length() > 1000);
+            assertPngMagic(f);
+        }
+
+        // Verify all 5 aligned portrait RGBA PNGs exist with valid PNG magic bytes
+        java.io.File portraitDir = new java.io.File(assetsDir, "whale_portrait");
+        String[] portraits = {"neutral.png", "blink.png", "talk.png", "happy.png", "shy.png"};
+        for (int i = 0; i < portraits.length; i++) {
+            java.io.File pf = new java.io.File(portraitDir, portraits[i]);
+            assertTrue("missing portrait png: " + pf.getPath(), pf.exists() && pf.length() > 10000);
+            assertPngMagic(pf);
+        }
+
+        // Engine state -> sprite state mapping
+        assertEquals("sleep", WhaleSpriteManifest.mapEngineToSpriteState(
+                WhaleAvatarEngine.AvatarState.IDLE, WhaleAvatarEngine.ExpressionKind.NEUTRAL, null, 70000L));
+        assertEquals("eat", WhaleSpriteManifest.mapEngineToSpriteState(
+                WhaleAvatarEngine.AvatarState.IDLE, WhaleAvatarEngine.ExpressionKind.HAPPY, "eat", 0L));
+        assertEquals("working", WhaleSpriteManifest.mapEngineToSpriteState(
+                WhaleAvatarEngine.AvatarState.WORKING, WhaleAvatarEngine.ExpressionKind.NEUTRAL, null, 0L));
+        assertEquals("think", WhaleSpriteManifest.mapEngineToSpriteState(
+                WhaleAvatarEngine.AvatarState.THINKING, WhaleAvatarEngine.ExpressionKind.THINKING_UP, null, 0L));
+
+        // WhaleMeshDeformer invariants: finite, bounded, pinned bottom row, non-zero head/hair sway
+        WhaleAvatarEngine eng = new WhaleAvatarEngine(new java.util.Random(99L));
+        eng.onUserTap(0.2f, 0.3f, 1000L);
+        eng.setIntentExpression(WhaleAvatarEngine.ExpressionKind.HAPPY, 1.0f);
+        WhaleAvatarEngine.FrameState fs = eng.update(0.05f, 1050L);
+        float[] verts = new float[WhaleMeshDeformer.FLOAT_COUNT];
+        WhaleMeshDeformer.buildDeformedVerts(verts, 0f, 0f, 300f, 400f, fs, 0.6f);
+        for (int i = 0; i < verts.length; i++) {
+            assertFalse("NaN at vert " + i, Float.isNaN(verts[i]));
+            assertFalse("Inf at vert " + i, Float.isInfinite(verts[i]));
+        }
+        int lastRowStart = WhaleMeshDeformer.MESH_ROWS * (WhaleMeshDeformer.MESH_COLS + 1) * 2;
+        for (int c = 0; c <= WhaleMeshDeformer.MESH_COLS; c++) {
+            float y = verts[lastRowStart + c * 2 + 1];
+            assertEquals("bottom row v==1.0 must remain pinned", 400f, y, 0.001f);
+        }
+        // Top-center or outer hair must show non-zero motion under tap+sway
+        boolean moved = false;
+        for (int c = 0; c <= WhaleMeshDeformer.MESH_COLS; c++) {
+            float baseX = 300f * c / WhaleMeshDeformer.MESH_COLS;
+            if (Math.abs(verts[c * 2] - baseX) > 0.01f || Math.abs(verts[c * 2 + 1]) > 0.01f) {
+                moved = true;
+                break;
+            }
+        }
+        assertTrue("expected non-zero head/ahoge deformation", moved);
+
+        // Concept A auto-expand strictly on false -> true navigation transition
+        assertTrue(HanSpaceView.shouldExpandOnNavTransition(false, true));
+        assertFalse(HanSpaceView.shouldExpandOnNavTransition(true, true));
+        assertFalse(HanSpaceView.shouldExpandOnNavTransition(false, false));
+        assertFalse(HanSpaceView.shouldExpandOnNavTransition(true, false));
+    }
+
+    private static void assertPngMagic(java.io.File f) throws Exception {
+        java.io.FileInputStream fis = new java.io.FileInputStream(f);
+        try {
+            byte[] m = new byte[8];
+            assertEquals(8, fis.read(m));
+            assertEquals((byte) 0x89, m[0]);
+            assertEquals((byte) 0x50, m[1]);
+            assertEquals((byte) 0x4E, m[2]);
+            assertEquals((byte) 0x47, m[3]);
+        } finally {
+            fis.close();
+        }
+    }
+
     private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,
                                           float speed, String gear, String mode, float v12, float kw,
                                           boolean charging, boolean allLocked, int tyreFl, int pmIn,

@@ -2651,3 +2651,12 @@ VAD 能量阈值 (0–5000)	VAD Energy Threshold (0–5000)
 空闲自动挂断 (秒，防计费)	Idle Auto-Hangup (s, cost guard)
 无对话超此时长自动退出实时语音（0 为不挂断，默认 60 秒）	Disconnect realtime WS when idle (0 = never, default 60 s)
 不自动挂断	Never
+虚拟形象形态	Avatar Style
+默认二次元半身立绘（支持网格微动）/ Q版 15 套动态精灵 / 自定义图片	Anime portrait (mesh-animated) / Chibi 15 sprites / Custom image
+二次元立绘	Portrait
+Q版大肥鱼	Chibi
+自定义图	Custom
+导入自定义形象图片	Import Custom Avatar Image
+支持 PNG/JPG，建议透明背景竖图（自动缩放至 1024px 内）	PNG/JPG, transparent portrait recommended (auto-scaled <=1024px)
+已导入（点击更换）	Imported (tap to replace)
+未导入	Not imported

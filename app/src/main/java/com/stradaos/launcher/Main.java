@@ -5230,10 +5230,16 @@ public class Main extends Activity {
         carTv = tv(prefs.getString("car_name", "比亚迪汉 DM-i 2022"), 13, MUTED, true);
 
         if (prefs.getBoolean("map_live", true)) {
+            if (!prefs.contains("map_tilt")) LiveMapView.tilt3d = true;
             liveMap = new LiveMapView(this, s, 0);
             liveMap.soft = false;
             liveMap.setOwnButtons(true);
             liveMap.setDragExplores(true);
+            liveMap.exploreListener = new LiveMapView.Listener() {
+                public void onExplore(boolean on) {
+                    if (hanSpaceView != null) hanSpaceView.onMapExploreChanged(on);
+                }
+            };
             liveMap.setOnLongClickListener(new View.OnLongClickListener() {
                 public boolean onLongClick(View v) {
                     double[] p = "internal".equals(prefs.getString("nav_app", null)) && liveMap != null ? liveMap.pressedLatLon() : null;
@@ -5295,6 +5301,9 @@ public class Main extends Activity {
                     toast("无法打开视频选择器");
                 }
             }
+            public void onPickCustomAvatarImage() {
+                pickCustomAvatarImage();
+            }
             public void onScreenControl(String action, int value, String orientation) {
                 handleHanScreenControl(action, value, orientation);
             }
@@ -5308,6 +5317,48 @@ public class Main extends Activity {
         if (weatherNow != null) hanSpaceView.updateWeather(weatherNow);
         renderTrack();
         updateNavHud();
+    }
+
+    private static final int REQ_AVATAR_IMAGE = 94;
+
+    private void pickCustomAvatarImage() {
+        try {
+            Intent i = new Intent(SDK >= 19 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            startActivityForResult(Intent.createChooser(i, "选择大肥鱼自定义形象图片"), REQ_AVATAR_IMAGE);
+        } catch (Throwable e) {
+            toast("无法打开图片选择器");
+        }
+    }
+
+    private void hanSaveCustomAvatar(final CarPhoto.Opener o) {
+        new Thread(new Runnable() { public void run() {
+            boolean ok = false;
+            try {
+                Bitmap src = CarPhoto.decode(o);
+                if (src != null) {
+                    float scale = Math.min(1f, 1024f / Math.max(src.getWidth(), src.getHeight()));
+                    Bitmap b = scale < 1f
+                        ? Bitmap.createScaledBitmap(src, Math.max(1, Math.round(src.getWidth() * scale)),
+                            Math.max(1, Math.round(src.getHeight() * scale)), true)
+                        : src;
+                    java.io.File outF = WhaleGirlAvatarView.customAvatarFile(Main.this);
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(outF);
+                    ok = b.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    out.close();
+                    if (b != src) b.recycle();
+                    src.recycle();
+                }
+            } catch (Throwable e) { Guard.log("HanSpace avatar: " + e); }
+            final boolean fok = ok;
+            runOnUiThread(new Runnable() { public void run() {
+                if (!fok) { toast("无法读取所选形象图片"); return; }
+                prefs.edit().putString(WhaleGirlAvatarView.PREF_AVATAR_STYLE, WhaleGirlAvatarView.MODE_CUSTOM).apply();
+                if (hanSpaceView != null) hanSpaceView.reloadAvatarStyle();
+                toast("已导入自定义虚拟形象（支持透明 PNG 呼吸微动）");
+            }});
+        }}, "HanOwnAvatar").start();
     }
 
     private View hanScreenOffOverlay;
@@ -15971,6 +16022,15 @@ public class Main extends Activity {
             }
             return;
         }
+        if (req == REQ_AVATAR_IMAGE) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                final Uri aUri = data.getData();
+                hanSaveCustomAvatar(new CarPhoto.Opener() {
+                    public InputStream open() throws Exception { return getContentResolver().openInputStream(aUri); }
+                });
+            }
+            return;
+        }
         if (req == REQ_HOME) { homeResult(); return; }
         if (Canal.PLAY && (req == REQ_MAP_DOC || req == REQ_VIDEO_TREE)) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
@@ -17963,6 +18023,19 @@ public class Main extends Activity {
                 if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
                 showSettings(settingsCat);
             }});
+        final String[] avStyles = {WhaleGirlAvatarView.MODE_PORTRAIT, WhaleGirlAvatarView.MODE_CHIBI, WhaleGirlAvatarView.MODE_CUSTOM};
+        String curAv = prefs.getString(WhaleGirlAvatarView.PREF_AVATAR_STYLE, WhaleGirlAvatarView.MODE_PORTRAIT);
+        int avIdx = WhaleGirlAvatarView.MODE_CHIBI.equals(curAv) ? 1 : WhaleGirlAvatarView.MODE_CUSTOM.equals(curAv) ? 2 : 0;
+        segmented(dshSec, "虚拟形象形态", "默认二次元半身立绘（支持网格微动）/ Q版 15 套动态精灵 / 自定义图片",
+            new String[]{"二次元立绘", "Q版大肥鱼", "自定义图"},
+            avIdx, new IntCb() { public void on(int i) {
+                prefs.edit().putString(WhaleGirlAvatarView.PREF_AVATAR_STYLE, avStyles[i]).apply();
+                if (hanSpaceView != null) hanSpaceView.reloadAvatarStyle();
+                showSettings(settingsCat);
+            }});
+        row(dshSec, "导入自定义形象图片", "支持 PNG/JPG，建议透明背景竖图（自动缩放至 1024px 内）",
+            WhaleGirlAvatarView.customAvatarFile(Main.this).exists() ? I18n.t("已导入（点击更换）") : I18n.t("未导入"),
+            new Runnable() { public void run() { pickCustomAvatarImage(); }});
         final String[] vModes = {DshGoVoiceEngine.MODE_AUTO, DshGoVoiceEngine.MODE_REALTIME_WS, DshGoVoiceEngine.MODE_HYBRID};
         String normVm = DshGoVoiceEngine.normalizeVoiceMode(dCfg.voiceMode);
         int vmIdx = DshGoVoiceEngine.MODE_REALTIME_WS.equals(normVm) ? 1 : DshGoVoiceEngine.MODE_HYBRID.equals(normVm) ? 2 : 0;

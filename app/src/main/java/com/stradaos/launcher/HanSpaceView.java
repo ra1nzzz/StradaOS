@@ -5,15 +5,17 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.RadialGradient;
-import android.graphics.Shader;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -26,15 +28,17 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * HanSpace 2.0 full-screen flagship cockpit shell for the 2022 BYD Han DM-i (China Edition).
+ * HanSpace 3.0 — Pure Concept A ("Fluid Glass") flagship cockpit shell.
  *
- * Structure:
- * - Slim top frosted status bar (clock, date + Lunar badge, weather/AQI, BYD telemetry capsule,
- *   layout preset menu, demo toggle, settings gear)
- * - Middle dynamic stage rendered by {@link CockpitLayoutEngine} subscribed to
- *   {@link CockpitLayoutSpec.LayoutStore} (hot-reloading live on DSHGO voice/text/MCP actions!)
- * - Slim bottom floating dock (dual-zone AC quick stepper + seat vent + 360°/cockpit/大肥鱼/互联/应用/实时语音)
- * - Subtle ocean ambient glow overlay smoothly tinted by current album art.
+ * Layers:
+ * 0) Full-bleed Cristal.Stage (live RenderNode blur on API 31+, 1/8 box blur on API 16-30)
+ *    hosting HanWallpaperView (index 0) and full-screen LiveMapView (index 1).
+ * 1) Minimal 38dp floating top typography (left: "21:38"; right: "24° 晴", "P · 88% EV", MORE menu).
+ * 2) Dynamic CockpitLayoutEngine stage (left & right frosted Cristal.Glass cards floating over
+ *    the live map, wide unobstructed center corridor, automatic retract during map exploration
+ *    and instant auto-expand on navigation start or 15s idle).
+ * 3) Centered floating 56dp Cristal.Glass capsule bottom dock:
+ *    < 22° > · Home · Nav · Car · [44dp VoiceOrbView] · Apps · Music · Settings · < 23° >
  */
 public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.LayoutStore.Listener, BydHal.Listener {
 
@@ -51,179 +55,150 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         void onDemoModeToggled(boolean on);
         void onPickCustomWallpaperImage();
         void onPickCustomWallpaperVideo();
+        void onPickCustomAvatarImage();
         void onScreenControl(String action, int value, String orientation);
         void onOpenSetupWizard();
     }
 
     private static final long MANUAL_OVERRIDE_GRACE_MS = 90_000L;
+    private static final long MAP_EXPLORE_IDLE_EXPAND_MS = 15_000L;
+    private static final String PREF_MAP_BACKDROP = "hanspace_map_backdrop";
 
     private static final String[] PRESET_LABELS = {
-        "驻车休憩（壁纸+大肥鱼）", "基础三栏（兜底）", "导航优先", "大肥鱼伴驾", "音乐剧场", "极客三电", "撤销上一步"
+        "基础三栏（方案 A · 默认）", "驻车休憩（壁纸+大肥鱼）", "导航优先", "大肥鱼伴驾", "音乐剧场", "极客三电", "撤销上一步"
     };
 
     private final float k;
+    private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean light = false;
     private boolean portrait = false;
-    private int accent = HanSpace.COBALT;
-    private int ambientColor = HanSpace.CYAN;
-    private boolean autoDriveLayout = true;
+    private int accent = HanSpace.SAPPHIRE;
+    private int ambientColor = HanSpace.SAPPHIRE;
+    private boolean autoDriveLayout = false;
+    private boolean mapBackdrop = true;
+    private boolean prevNavActive = false;
+    private boolean exploringMap = false;
     private long manualOverrideUntilMs = 0L;
-    private int lastDriveState = -1; // -1=init, 0=parked, 1=driving
+    private int lastDriveState = -1;
     private int demoCycle = 0; // 0=off, 1=parked P, 2=driving D 48km/h
     private Host host;
 
+    private final Cristal.Stage glassStage;
     private final HanWallpaperView wallpaperView;
-    private final View ambientOverlay;
+    private View liveMapRef;
+
     private final LinearLayout topBar;
     private final TextView clockTv;
-    private final TextView dateLunarTv;
-    private final TextView wxAqiTv;
+    private final TextView wxTv;
     private final TextView bydCapTv;
-    private final TextView autoPill;
-    private final TextView wallPill;
-    private final TextView wizardPill;
-    private final TextView layoutPill;
-    private final TextView demoPill;
-    private final TextView gearPill;
+    private final FrameLayout moreBtn;
+    private final HanDockIcons.IconView moreIc;
 
     private final HanAiPilotCard aiCard;
     private final HanMapCard mapCard;
     private final HanMusicLyricsView musicCard;
     private final CockpitLayoutEngine stage;
 
-    private final LinearLayout bottomDock;
-    private final TextView acPowBtn, acMinusBtn, acTempTv, acPlusBtn, seatVentBtn;
-    private final TextView[] dockBtns = new TextView[6];
+    private final FrameLayout dockWrap;
+    private final LinearLayout dockRow;
+    private final TextView acLeftValTv;
+    private final TextView acRightValTv;
+    private final HanDockIcons.VoiceOrbView voiceOrb;
+    private final HanDockIcons.IconView[] dockIcons = new HanDockIcons.IconView[6];
+    private final HanDockIcons.IconView[] acChevrons = new HanDockIcons.IconView[4];
 
     private BydHal.Snapshot lastSnap;
     private Weather.Now lastWx;
     private final CockpitLayoutSpec.LayoutStore store;
     private boolean released = false;
 
+    private final Runnable idleExpandTask = new Runnable() {
+        public void run() {
+            if (released || !exploringMap) return;
+            exploringMap = false;
+            applyMapExploreRetract(false);
+        }
+    };
+
+    /** Pure helper: returns true strictly on false -> true navigation transition. */
+    public static boolean shouldExpandOnNavTransition(boolean prevNavigating, boolean nowNavigating) {
+        return !prevNavigating && nowNavigating;
+    }
+
     public HanSpaceView(Context c, float scale, boolean portrait, boolean light, int accent) {
         super(c);
         this.k = scale > 0f ? scale : 1f;
         this.portrait = portrait;
         this.light = light;
-        this.accent = (accent & 0x00FFFFFF) != 0 ? (accent | 0xFF000000) : HanSpace.COBALT;
+        this.accent = (accent & 0x00FFFFFF) != 0 ? (accent | 0xFF000000) : HanSpace.SAPPHIRE;
         this.store = CockpitLayoutSpec.LayoutStore.getInstance();
-        setBackgroundColor(0x00000000);
+        setBackgroundColor(HanSpace.base(light));
+        setClipChildren(false);
 
         final SharedPreferences sp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
-        autoDriveLayout = sp.getBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, true);
-        demoCycle = BydHal.isDemoMode() ? 1 : 0;
+        this.autoDriveLayout = sp.getBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, false);
+        this.mapBackdrop = sp.getBoolean(PREF_MAP_BACKDROP, true);
+        this.demoCycle = BydHal.isDemoMode() ? 1 : 0;
         store.attachPersist(new CockpitLayoutSpec.LayoutStore.Persist() {
             public String load(String key) { return sp.getString(key, null); }
             public void save(String key, String value) { sp.edit().putString(key, value).apply(); }
         });
         store.loadFromPersist();
 
-        // ── 0) Full-bleed Unified Wallpaper Engine ──
+        // ── Layer 0: Full-bleed Live Blurred Glass Stage (Wallpaper + Map) ──
+        boolean liveBlur = Build.VERSION.SDK_INT >= 31 && sp.getBoolean("cr_live", true);
+        glassStage = new Cristal.Stage(c, k, liveBlur, HanSpace.base(light));
+        addView(glassStage, new LayoutParams(-1, -1));
+
         wallpaperView = new HanWallpaperView(c);
         wallpaperView.setLightMode(light);
         wallpaperView.setAmbientColor(ambientColor);
-        addView(wallpaperView, new LayoutParams(-1, -1));
+        glassStage.addView(wallpaperView, new LayoutParams(-1, -1));
 
-        // Ambient glow tint overlay driven by album art extraction
-        ambientOverlay = new View(c) {
-            @Override
-            protected void onDraw(Canvas canvas) {
-                int w = getWidth(), h = getHeight();
-                if (w <= 0 || h <= 0) return;
-                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                p.setShader(new RadialGradient(w * 0.85f, h * 0.48f, Math.max(w, h) * 0.46f,
-                    new int[]{HanSpace.blendAlpha(ambientColor, light ? 0.08f : 0.14f), 0},
-                    new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-                canvas.drawRect(0, 0, w, h, p);
-            }
-        };
-        addView(ambientOverlay, new LayoutParams(-1, -1));
-
-        LinearLayout rootCol = new LinearLayout(c);
-        rootCol.setOrientation(LinearLayout.VERTICAL);
-        rootCol.setPadding(px(12), px(10), px(12), px(10));
-        addView(rootCol, new LayoutParams(-1, -1));
-
-        // ── 1) Slim Top Frosted Status Bar (46dp) ──
+        // ── Layer 1: Ultra-Clean Floating Minimal Top Bar (38dp, NO opaque box) ──
         topBar = new LinearLayout(c);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(px(12), 0, px(8), 0);
+        topBar.setPadding(px(20), 0, px(20), 0);
+        topBar.setBackgroundColor(0x00000000);
+        topBar.setClickable(false);
 
-        clockTv = tv("12:00", 19, HanSpace.textPrimary(light), true);
+        clockTv = tv("21:38", 20, HanSpace.textPrimary(light), true);
+        clockTv.setShadowLayer(px(4), 0f, px(1), light ? 0x55FFFFFF : 0xAA000000);
         topBar.addView(clockTv);
-
-        dateLunarTv = tv("", 11, HanSpace.textSecondary(light), false);
-        dateLunarTv.setSingleLine(true);
-        dateLunarTv.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(-2, -2);
-        dlLp.leftMargin = px(8);
-        topBar.addView(dateLunarTv, dlLp);
-
-        wxAqiTv = pill("24° 晴 · 优", 11);
-        LinearLayout.LayoutParams wxLp = new LinearLayout.LayoutParams(-2, px(30));
-        wxLp.leftMargin = px(8);
-        topBar.addView(wxAqiTv, wxLp);
 
         topBar.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        bydCapTv = pill("P · 0 km/h · —%", 11);
+        wxTv = tv("24° 晴", 12, HanSpace.textPrimary(light), true);
+        wxTv.setShadowLayer(px(4), 0f, px(1), light ? 0x55FFFFFF : 0xAA000000);
+        wxTv.setPadding(px(6), 0, px(10), 0);
+        topBar.addView(wxTv);
+
+        bydCapTv = tv("P · 88% EV", 11, HanSpace.textPrimary(light), true);
+        bydCapTv.setSingleLine(true);
+        bydCapTv.setGravity(Gravity.CENTER);
+        bydCapTv.setPadding(px(12), 0, px(12), 0);
         bydCapTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { if (host != null) host.onOpenBydCockpit(); }
         });
-        topBar.addView(bydCapTv, new LinearLayout.LayoutParams(-2, px(30)));
+        topBar.addView(bydCapTv, new LinearLayout.LayoutParams(-2, px(26)));
 
-        autoPill = pill(autoDriveLayout ? "智适应" : "手动", 10);
-        autoPill.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) { toggleAutoDriveLayout(); }
+        moreBtn = new FrameLayout(c);
+        moreIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.MORE, HanSpace.textPrimary(light));
+        moreIc.setStrokeDp(2.0f);
+        moreBtn.addView(moreIc, new LayoutParams(px(18), px(18), Gravity.CENTER));
+        moreBtn.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { openControlCenter(); }
         });
-        LinearLayout.LayoutParams auLp = new LinearLayout.LayoutParams(-2, px(30));
-        auLp.leftMargin = px(4);
-        topBar.addView(autoPill, auLp);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(px(30), px(28));
+        mLp.leftMargin = px(8);
+        topBar.addView(moreBtn, mLp);
 
-        wallPill = pill("壁纸", 10);
-        wallPill.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) { openWallpaperPicker(); }
-        });
-        LinearLayout.LayoutParams wlLp = new LinearLayout.LayoutParams(-2, px(30));
-        wlLp.leftMargin = px(4);
-        topBar.addView(wallPill, wlLp);
+        LayoutParams tbLp = new LayoutParams(-1, px(38), Gravity.TOP);
+        tbLp.topMargin = px(6);
+        addView(topBar, tbLp);
 
-        wizardPill = pill("向导", 10);
-        wizardPill.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) { if (host != null) host.onOpenSetupWizard(); }
-        });
-        LinearLayout.LayoutParams wzLp = new LinearLayout.LayoutParams(-2, px(30));
-        wzLp.leftMargin = px(4);
-        topBar.addView(wizardPill, wzLp);
-
-        layoutPill = pill("三栏 ▾", 10);
-        layoutPill.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) { showPresetMenu(); }
-        });
-        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(-2, px(30));
-        lLp.leftMargin = px(4);
-        topBar.addView(layoutPill, lLp);
-
-        demoPill = pill("仿真", 10);
-        demoPill.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) { cycleDemoMode(); }
-        });
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-2, px(30));
-        dLp.leftMargin = px(4);
-        topBar.addView(demoPill, dLp);
-
-        gearPill = pill("⚙", 14);
-        gearPill.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) { if (host != null) host.onOpenSettings(); }
-        });
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(px(30), px(30));
-        gLp.leftMargin = px(4);
-        topBar.addView(gearPill, gLp);
-
-        rootCol.addView(topBar, new LinearLayout.LayoutParams(-1, px(46)));
-
-        // ── 2) Persistent Core Cards + Dynamic Layout Stage ──
+        // ── Layer 2: Persistent Core Cards + Dynamic Cristal.Glass Stage ──
         aiCard = new HanAiPilotCard(c, k);
         aiCard.setLightMode(light);
         aiCard.setAmbientAccent(this.accent);
@@ -231,15 +206,32 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onExpandFullPanel() { if (host != null) host.onOpenDshGoPanel(); }
             public void onPersonaChanged(boolean whalePersona) { refreshAll(); }
             public void onLayoutOrTelemetryChanged() { refreshAll(); }
+            public void onPickCustomAvatarImage() { if (host != null) host.onPickCustomAvatarImage(); }
+            public void onVoiceOrbUpdate(float rms, String state) {
+                if (voiceOrb != null) {
+                    voiceOrb.setEnergy(rms);
+                    voiceOrb.setState(state);
+                }
+            }
         });
 
         mapCard = new HanMapCard(c, k);
+        mapCard.setGlassStage(glassStage);
         mapCard.setLightMode(light);
         mapCard.setAccentColor(ambientColor);
         mapCard.setHost(new HanMapCard.Host() {
             public void onOpenNavSearch() { if (host != null) host.onOpenNavSearch(); }
             public void onOpenAmapApp() { if (host != null) host.onOpenAmapApp(); }
             public void onShowMapDiag() { if (host != null) host.onShowMapDiag(); }
+            public void onRequestRetractToggle(boolean retract) { onMapExploreChanged(retract); }
+            public void onRecenterMap() {
+                if (liveMapRef instanceof LiveMapView) ((LiveMapView) liveMapRef).follow();
+                onMapExploreChanged(false);
+            }
+            public void onZoomMap(int delta) {
+                if (liveMapRef instanceof LiveMapView) ((LiveMapView) liveMapRef).zoomBy(delta);
+                scheduleIdleExpand();
+            }
         });
 
         musicCard = new HanMusicLyricsView(c);
@@ -252,6 +244,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         });
 
         stage = new CockpitLayoutEngine(c, k, portrait, aiCard, mapCard, musicCard);
+        stage.setGlassStage(glassStage);
         stage.setLightMode(light);
         stage.setAccentColor(this.accent);
         stage.setHost(new CockpitLayoutEngine.Host() {
@@ -271,78 +264,99 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             }
             public void onActuation() { refreshAll(); }
         });
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        stLp.topMargin = px(10);
-        stLp.bottomMargin = px(10);
-        rootCol.addView(stage, stLp);
+        LayoutParams stLp = new LayoutParams(-1, -1);
+        stLp.setMargins(px(18), px(48), px(18), px(76));
+        addView(stage, stLp);
 
-        // ── 3) Slim Bottom Floating Dock (52dp) ──
-        bottomDock = new LinearLayout(c);
-        bottomDock.setOrientation(LinearLayout.HORIZONTAL);
-        bottomDock.setGravity(Gravity.CENTER_VERTICAL);
-        bottomDock.setPadding(px(10), 0, px(10), 0);
+        // ── Layer 3: Centered Floating Capsule Bottom Dock (56dp, 28dp radius Cristal.Glass) ──
+        dockWrap = new Cristal.Glass(c, k, 28f, light, HanSpace.glassVeil(light), glassStage);
+        dockWrap.setClickable(true);
+        dockRow = new LinearLayout(c);
+        dockRow.setOrientation(LinearLayout.HORIZONTAL);
+        dockRow.setGravity(Gravity.CENTER_VERTICAL);
+        dockRow.setPadding(px(16), 0, px(16), 0);
 
-        acPowBtn = pill("AC", 12);
-        acPowBtn.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) {
-                boolean on = lastSnap != null && Boolean.TRUE.equals(lastSnap.acOn);
-                BydHal.setAcPower(getContext(), !on);
-                refreshAll();
-            }
+        // Left AC zone stepper (< 22° >)
+        acChevrons[0] = addDockIcon(dockRow, HanDockIcons.IconKind.CHEVRON_L, px(26), px(15), 0, new OnClickListener() {
+            public void onClick(View v) { stepAcTemp(1, -1); }
+        }, null);
+        acLeftValTv = tv("22°", 15, HanSpace.textPrimary(light), true);
+        acLeftValTv.setGravity(Gravity.CENTER);
+        acLeftValTv.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { openAcQuickSheet(); }
         });
-        bottomDock.addView(acPowBtn, new LinearLayout.LayoutParams(px(44), px(36)));
+        dockRow.addView(acLeftValTv, new LinearLayout.LayoutParams(px(36), px(38)));
+        acChevrons[1] = addDockIcon(dockRow, HanDockIcons.IconKind.CHEVRON_R, px(26), px(15), 0, new OnClickListener() {
+            public void onClick(View v) { stepAcTemp(1, 1); }
+        }, null);
 
-        acMinusBtn = pill("−", 16);
-        acMinusBtn.setOnClickListener(new OnClickListener() {
+        addDivider(dockRow);
+
+        // Left 3 minimalist vector icons
+        dockIcons[0] = addDockIcon(dockRow, HanDockIcons.IconKind.HOME, px(40), px(20), 6, new OnClickListener() {
+            public void onClick(View v) { onMapExploreChanged(false); }
+        }, null);
+        dockIcons[1] = addDockIcon(dockRow, HanDockIcons.IconKind.NAV, px(40), px(20), 6, new OnClickListener() {
             public void onClick(View v) {
-                int cur = curTemp();
-                BydHal.setAcTemp(getContext(), 1, cur - 1);
-                BydHal.setAcTemp(getContext(), 2, cur - 1);
-                refreshAll();
+                if (exploringMap) { if (host != null) host.onOpenNavSearch(); }
+                else onMapExploreChanged(true);
             }
+        }, null);
+        dockIcons[2] = addDockIcon(dockRow, HanDockIcons.IconKind.CAR, px(40), px(20), 6, new OnClickListener() {
+            public void onClick(View v) { if (host != null) host.onOpenBydCockpit(); }
+        }, new OnLongClickListener() {
+            public boolean onLongClick(View v) { BydCarActions.open360Panorama(getContext()); return true; }
         });
-        bottomDock.addView(acMinusBtn, dockLp(px(36), 6));
 
-        acTempTv = tv("22°C", 15, HanSpace.textPrimary(light), true);
-        acTempTv.setGravity(Gravity.CENTER);
-        bottomDock.addView(acTempTv, dockLp(px(48), 4));
-
-        acPlusBtn = pill("+", 16);
-        acPlusBtn.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) {
-                int cur = curTemp();
-                BydHal.setAcTemp(getContext(), 1, cur + 1);
-                BydHal.setAcTemp(getContext(), 2, cur + 1);
-                refreshAll();
-            }
+        // Center Hero: 44dp animated sapphire-cyan VoiceOrbView
+        voiceOrb = new HanDockIcons.VoiceOrbView(c);
+        voiceOrb.setAccentColor(this.accent);
+        voiceOrb.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { aiCard.toggleVoice(); }
         });
-        bottomDock.addView(acPlusBtn, dockLp(px(36), 4));
-
-        seatVentBtn = pill("座椅通风", 11);
-        seatVentBtn.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) {
-                int lv = lastSnap != null && lastSnap.driverVent != null ? lastSnap.driverVent.intValue() : 0;
-                BydHal.setSeatComfort(getContext(), 1, false, (lv + 1) % 3);
-                refreshAll();
-            }
+        voiceOrb.setOnLongClickListener(new OnLongClickListener() {
+            public boolean onLongClick(View v) { aiCard.openWakeCustomizerDialog(); return true; }
         });
-        bottomDock.addView(seatVentBtn, dockLp(-2, 8));
+        LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(px(44), px(44));
+        orbLp.leftMargin = px(14);
+        orbLp.rightMargin = px(14);
+        dockRow.addView(voiceOrb, orbLp);
 
-        bottomDock.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
+        // Right 3 minimalist vector icons
+        dockIcons[3] = addDockIcon(dockRow, HanDockIcons.IconKind.APPS, px(40), px(20), 0, new OnClickListener() {
+            public void onClick(View v) { if (host != null) host.onOpenApps(); }
+        }, null);
+        dockIcons[4] = addDockIcon(dockRow, HanDockIcons.IconKind.MUSIC, px(40), px(20), 6, new OnClickListener() {
+            public void onClick(View v) { if (host != null) host.onOpenMusicApp(); }
+        }, null);
+        dockIcons[5] = addDockIcon(dockRow, HanDockIcons.IconKind.SETTINGS, px(40), px(20), 6, new OnClickListener() {
+            public void onClick(View v) { if (host != null) host.onOpenSettings(); }
+        }, new OnLongClickListener() {
+            public boolean onLongClick(View v) { if (host != null) host.onOpenSetupWizard(); return true; }
+        });
 
-        String[] dLabels = {"360°", "车控舱", "大肥鱼", "互联", "应用", "实时语音"};
-        for (int i = 0; i < dLabels.length; i++) {
-            final int idx = i;
-            TextView b = pill(dLabels[i], 12);
-            b.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) { handleDockClick(idx); }
-            });
-            dockBtns[i] = b;
-            bottomDock.addView(b, dockLp(idx == 5 ? px(84) : -2, idx == 0 ? 0 : 6));
-        }
-        rootCol.addView(bottomDock, new LinearLayout.LayoutParams(-1, px(52)));
+        addDivider(dockRow);
 
-        // Register UiBridge for DSHGO v1.2.0 whale_persona_voice live control
+        // Right AC zone stepper (< 23° >)
+        acChevrons[2] = addDockIcon(dockRow, HanDockIcons.IconKind.CHEVRON_L, px(26), px(15), 0, new OnClickListener() {
+            public void onClick(View v) { stepAcTemp(2, -1); }
+        }, null);
+        acRightValTv = tv("23°", 15, HanSpace.textPrimary(light), true);
+        acRightValTv.setGravity(Gravity.CENTER);
+        acRightValTv.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { openAcQuickSheet(); }
+        });
+        dockRow.addView(acRightValTv, new LinearLayout.LayoutParams(px(36), px(38)));
+        acChevrons[3] = addDockIcon(dockRow, HanDockIcons.IconKind.CHEVRON_R, px(26), px(15), 0, new OnClickListener() {
+            public void onClick(View v) { stepAcTemp(2, 1); }
+        }, null);
+
+        dockWrap.addView(dockRow, new LayoutParams(-2, -1, Gravity.CENTER));
+        LayoutParams dkLp = new LayoutParams(-2, px(56), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        dkLp.bottomMargin = px(10);
+        addView(dockWrap, dkLp);
+
+        // Register UiBridge for DSHGO v1.3.0 + StepAudio 3 + Navigation auto-expand
         DshGoCarBinder.setUiBridge(new DshGoCarBinder.UiBridge() {
             public void onPersonaChanged(final boolean whalePersona) {
                 post(new Runnable() { public void run() { if (!released) aiCard.setPersona(whalePersona); } });
@@ -352,8 +366,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                     public void run() {
                         if (released) return;
                         try {
-                            WhaleAvatarEngine.ExpressionKind ek = WhaleAvatarEngine.ExpressionKind.valueOf(emotion);
-                            aiCard.triggerEmotion(ek, intensity);
+                            aiCard.triggerEmotion(WhaleAvatarEngine.ExpressionKind.valueOf(emotion), intensity);
                         } catch (Throwable ignored) {
                             aiCard.triggerEmotion(WhaleAvatarEngine.ExpressionKind.HAPPY, intensity);
                         }
@@ -376,7 +389,6 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                         autoDriveLayout = enabled;
                         manualOverrideUntilMs = 0L;
                         lastDriveState = -1;
-                        styleAutoPill();
                         refreshAll();
                     }
                 });
@@ -386,31 +398,96 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             }
             public void onScreenControlRequested(final String action, final int value, final String orientation) {
                 post(new Runnable() {
-                    public void run() {
-                        if (!released && host != null) host.onScreenControl(action, value, orientation);
-                    }
+                    public void run() { if (!released && host != null) host.onScreenControl(action, value, orientation); }
                 });
+            }
+            public void onNavigationStarted() {
+                post(new Runnable() { public void run() { if (!released) onNavigationStartedInternal(); } });
             }
         });
 
         store.addListener(this);
         BydHal.addListener(this);
-        // Initial adaptive load: showcase parked_lounge wallpaper + floating whale-girl + clock when parked & enabled
-        BydHal.Snapshot bootSnap = BydHal.readSnapshot(c);
-        if (autoDriveLayout) {
-            CockpitLayoutSpec adaptive = resolveAdaptive(bootSnap);
-            if (adaptive != null) store.applyPreset(adaptive.presetId);
+        // Ensure Concept A 3-column default if user had no custom preset locked
+        if (!sp.contains(CockpitLayoutSpec.PREF_LAYOUT_JSON)) {
+            store.applyPreset(CockpitLayoutSpec.PRESET_DEFAULT);
         }
         stage.render(store.getCurrent());
+        syncBackdropVisibility();
         applyPalette();
         updateClock(new Date());
         refreshAll();
+        post(new Runnable() { public void run() { updateMapPads(); } });
     }
 
     public void setHost(Host host) { this.host = host; }
 
     public void attachMapView(View mapView) {
-        mapCard.attachMapView(mapView);
+        if (this.liveMapRef == mapView) return;
+        if (this.liveMapRef != null && this.liveMapRef.getParent() == glassStage) {
+            glassStage.removeView(this.liveMapRef);
+        }
+        this.liveMapRef = mapView;
+        if (mapView != null) {
+            if (mapView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) mapView.getParent()).removeView(mapView);
+            }
+            glassStage.addView(mapView, 1, new LayoutParams(-1, -1));
+        }
+        syncBackdropVisibility();
+        post(new Runnable() { public void run() { updateMapPads(); } });
+    }
+
+    public void onMapExploreChanged(boolean exploring) {
+        if (released) return;
+        ui.removeCallbacks(idleExpandTask);
+        this.exploringMap = exploring;
+        applyMapExploreRetract(exploring);
+        if (exploring) {
+            scheduleIdleExpand();
+        }
+    }
+
+    private void onNavigationStartedInternal() {
+        ui.removeCallbacks(idleExpandTask);
+        exploringMap = false;
+        if (liveMapRef instanceof LiveMapView) ((LiveMapView) liveMapRef).follow();
+        applyMapExploreRetract(false);
+    }
+
+    private void scheduleIdleExpand() {
+        ui.removeCallbacks(idleExpandTask);
+        ui.postDelayed(idleExpandTask, MAP_EXPLORE_IDLE_EXPAND_MS);
+    }
+
+    private void applyMapExploreRetract(boolean retracted) {
+        stage.setSideCardsRetracted(retracted, true);
+        mapCard.setRetractedControlsVisible(retracted, true);
+        updateMapPads();
+    }
+
+    private void updateMapPads() {
+        if (!(liveMapRef instanceof LiveMapView)) return;
+        LiveMapView lm = (LiveMapView) liveMapRef;
+        float dockPad = px(74);
+        if (exploringMap || portrait) {
+            lm.setPads(0f, 0f, dockPad);
+        } else {
+            float lw = stage.getSideColumnWidthPx(true);
+            float rw = stage.getSideColumnWidthPx(false);
+            if (lw <= 0f) lw = getWidth() * 0.26f;
+            if (rw <= 0f) rw = getWidth() * 0.26f;
+            lm.setPads(lw + px(18), rw + px(18), dockPad);
+        }
+    }
+
+    private void syncBackdropVisibility() {
+        boolean isLounge = CockpitLayoutSpec.PRESET_PARKED_LOUNGE.equals(store.getCurrent().presetId);
+        boolean showMap = mapBackdrop && liveMapRef != null && !isLounge;
+        if (liveMapRef != null) {
+            liveMapRef.setVisibility(showMap ? VISIBLE : GONE);
+        }
+        wallpaperView.setVisibility(showMap ? GONE : VISIBLE);
     }
 
     public void wakeFromHardwareButton() {
@@ -425,6 +502,10 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         if (!released) aiCard.reloadVoiceSettings();
     }
 
+    public void reloadAvatarStyle() {
+        if (!released) aiCard.reloadAvatarStyle();
+    }
+
     public void openWakeTestFromWizard() {
         if (!released) aiCard.openWakeTestDialog();
     }
@@ -433,12 +514,20 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         if (released) return;
         wallpaperView.setMode(HanWallpaperView.loadMode(getContext()));
         wallpaperView.refreshCustomImageIfActive();
+        mapBackdrop = false;
+        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_MAP_BACKDROP, false).apply();
+        syncBackdropVisibility();
     }
 
     public void applyWallpaperMode(String mode) {
         if (released) return;
         HanWallpaperView.saveMode(getContext(), mode);
         wallpaperView.setMode(mode);
+        mapBackdrop = false;
+        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_MAP_BACKDROP, false).apply();
+        syncBackdropVisibility();
         Toast.makeText(getContext(), "已切换壁纸：" + HanWallpaperView.modeLabel(mode), Toast.LENGTH_SHORT).show();
     }
 
@@ -449,18 +538,16 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         String hmStr = hm.format(now);
         String dlStr = md.format(now) + " · " + ChinaLunar.formatTodayBadge();
         clockTv.setText(hmStr);
-        dateLunarTv.setText(dlStr);
         stage.updateClockText(hmStr, dlStr);
     }
 
     public void updateWeather(Weather.Now wx) {
         this.lastWx = wx;
         if (wx == null) {
-            wxAqiTv.setText("24° 晴 · 优");
+            wxTv.setText("24° 晴");
         } else {
             String unit = wx.unit != null ? wx.unit : "C";
-            String aqiPart = wx.aqi >= 0 ? (" · " + (wx.aqiLabel != null ? wx.aqiLabel : "AQI") + " " + wx.aqi) : "";
-            wxAqiTv.setText(Math.round(wx.temp) + "°" + unit + " " + Weather.describe(wx.code) + aqiPart);
+            wxTv.setText(Math.round(wx.temp) + "°" + unit + " " + Weather.describe(wx.code));
         }
         stage.refreshTelemetryWidgets(lastSnap, safeLedger(), lastWx, null);
     }
@@ -478,6 +565,13 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     }
 
     public void updateNavHud(String arrow, String dist, String street, String eta, int speedLimit) {
+        boolean nowNav = (street != null && street.trim().length() > 0)
+            || (dist != null && dist.trim().length() > 0)
+            || (eta != null && eta.trim().length() > 0);
+        if (shouldExpandOnNavTransition(prevNavActive, nowNav)) {
+            onNavigationStartedInternal();
+        }
+        prevNavActive = nowNav;
         mapCard.updateHud(arrow, dist, street, eta, speedLimit);
     }
 
@@ -487,26 +581,17 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         lastSnap = s;
         if (s != null) {
             String gear = s.gear != null ? s.gear : "P";
-            int spd = s.speedKmh != null ? Math.round(s.speedKmh.floatValue()) : 0;
             String soc = s.socPct != null ? s.socPct + "%" : "—%";
-            String ev = s.evRangeKm != null ? s.evRangeKm + "km" : "—";
-            bydCapTv.setText(gear + " · " + spd + " km/h · " + soc + " · " + ev);
-            acTempTv.setText(curTemp() + "°C");
-            boolean acOn = Boolean.TRUE.equals(s.acOn);
-            acPowBtn.setBackground(round(acOn ? HanSpace.blendAlpha(accent, 0.45f) : HanSpace.pill(light), 12,
-                acOn ? HanSpace.CYAN : HanSpace.pillEdge(light)));
-            int vLv = s.driverVent != null ? s.driverVent.intValue() : 0;
-            seatVentBtn.setText(vLv == 0 ? "座椅通风" : ("通风 " + vLv + "档"));
+            String mode = s.driveMode != null && s.driveMode.length() > 0 ? s.driveMode : "EV";
+            bydCapTv.setText(gear + " · " + soc + " " + mode);
+            int lTemp = s.acTempLeftC != null ? s.acTempLeftC.intValue() : 22;
+            int rTemp = s.acTempRightC != null ? s.acTempRightC.intValue() : lTemp;
+            acLeftValTv.setText(lTemp + "°");
+            acRightValTv.setText(rTemp + "°");
             aiCard.setVehicleSpeedKmh(s.speedKmh != null ? s.speedKmh.floatValue() : 0f);
             updateAdaptiveLayout(s);
         }
-        boolean demo = BydHal.isDemoMode();
-        if (!demo) demoCycle = 0;
-        demoPill.setText(demoCycle == 2 ? "行车仿真" : demoCycle == 1 ? "驻车仿真" : (demo ? "仿真 ON" : "仿真"));
-        demoPill.setBackground(round(demo ? HanSpace.blendAlpha(HanSpace.CYAN, light ? 0.30f : 0.36f) : HanSpace.pill(light),
-            12, demo ? HanSpace.CYAN : HanSpace.pillEdge(light)));
-        styleAutoPill();
-        layoutPill.setText(shortPresetName(stage.getCurrentSpec().presetId) + " ▾");
+        if (!BydHal.isDemoMode()) demoCycle = 0;
         stage.refreshTelemetryWidgets(lastSnap, safeLedger(), lastWx, null);
     }
 
@@ -517,25 +602,16 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         String gear = s.gear != null ? s.gear.trim().toUpperCase(Locale.US) : "P";
         float spd = s.speedKmh != null ? s.speedKmh.floatValue() : 0f;
         int nextState = lastDriveState;
-        if ("D".equals(gear) || "R".equals(gear) || spd >= 5.0f) {
-            nextState = 1; // driving
-        } else if ("P".equals(gear) || (spd < 2.0f && !"D".equals(gear) && !"R".equals(gear))) {
-            nextState = 0; // parked
-        }
+        if ("D".equals(gear) || "R".equals(gear) || spd >= 5.0f) nextState = 1;
+        else if ("P".equals(gear) || (spd < 2.0f && !"D".equals(gear) && !"R".equals(gear))) nextState = 0;
         if (nextState == -1 || nextState == lastDriveState) return;
         lastDriveState = nextState;
-        CockpitLayoutSpec target = resolveAdaptive(s);
+        CockpitLayoutSpec target = CockpitLayoutSpec.resolveAdaptiveLayout(gear, spd,
+            getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+                .getString(CockpitLayoutSpec.PREF_DRIVING_PRESET, CockpitLayoutSpec.PRESET_DEFAULT));
         if (target != null && !target.presetId.equals(store.getCurrent().presetId)) {
             store.applyPreset(target.presetId);
         }
-    }
-
-    private CockpitLayoutSpec resolveAdaptive(BydHal.Snapshot s) {
-        SharedPreferences sp = getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE);
-        String prefDrive = sp.getString(CockpitLayoutSpec.PREF_DRIVING_PRESET, CockpitLayoutSpec.PRESET_DEFAULT);
-        String gear = (s != null && s.gear != null) ? s.gear : "P";
-        float spd = (s != null && s.speedKmh != null) ? s.speedKmh.floatValue() : 0f;
-        return CockpitLayoutSpec.resolveAdaptiveLayout(gear, spd, prefDrive);
     }
 
     public void onSnapshot(BydHal.Snapshot s) {
@@ -547,17 +623,19 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void run() {
                 if (released) return;
                 stage.render(spec);
-                layoutPill.setText(shortPresetName(spec.presetId) + " ▾");
                 if (spec.theme != null && spec.theme.wallpaperMode != null && spec.theme.wallpaperMode.length() > 0) {
                     wallpaperView.setMode(spec.theme.wallpaperMode);
                 }
+                syncBackdropVisibility();
                 refreshAll();
+                post(new Runnable() { public void run() { updateMapPads(); } });
             }
         });
     }
 
     public void release() {
         released = true;
+        ui.removeCallbacksAndMessages(null);
         store.removeListener(this);
         BydHal.removeListener(this);
         DshGoCarBinder.setUiBridge(null);
@@ -565,17 +643,46 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         aiCard.release();
     }
 
-    private void handleDockClick(int idx) {
-        if (idx == 0) BydCarActions.open360Panorama(getContext());
-        else if (idx == 1) { if (host != null) host.onOpenBydCockpit(); }
-        else if (idx == 2) { if (host != null) host.onOpenDshGoPanel(); }
-        else if (idx == 3) {
-            if (!BydCarActions.launchInterconnect(getContext(), "diplay")) {
-                Toast.makeText(getContext(), "未检测到 DiPlay，已打开车控舱互联页", Toast.LENGTH_SHORT).show();
-                if (host != null) host.onOpenBydCockpit();
-            }
-        } else if (idx == 4) { if (host != null) host.onOpenApps(); }
-        else aiCard.toggleVoice();
+    private void openControlCenter() {
+        String bgLabel = mapBackdrop ? "切换背景：当前【全屏高德地图】→ 动态壁纸" : "切换背景：当前【动态壁纸】→ 全屏高德地图";
+        String autoLabel = autoDriveLayout ? "驾驶态智适应：已开启（点击关闭）" : "驾驶态智适应：已关闭（点击开启）";
+        String demoLabel = demoCycle == 0 ? "仿真演示：关 → 驻车 P 挡"
+            : demoCycle == 1 ? "仿真演示：驻车 P → 行车 D 48km/h"
+            : "仿真演示：行车 D → 关闭";
+        String[] items = {
+            bgLabel,
+            "布局预设（三栏 / 休憩 / 导航 / 伴驾 / 剧场 / 极客）",
+            autoLabel,
+            "大肥鱼形象（立绘 / Q版15动画 / 自定义 / 投喂）",
+            "壁纸选择器（4 动态 + 9 高清 + 视频）",
+            "使用向导与一键 ADB 授权",
+            demoLabel,
+            "展开完整 DSHGO 智能副驾面板"
+        };
+        new AlertDialog.Builder(getContext())
+            .setTitle("HanSpace 控制中心")
+            .setItems(items, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    if (w == 0) toggleMapBackdrop();
+                    else if (w == 1) showPresetMenu();
+                    else if (w == 2) toggleAutoDriveLayout();
+                    else if (w == 3) aiCard.openStyleMenu();
+                    else if (w == 4) openWallpaperPicker();
+                    else if (w == 5) { if (host != null) host.onOpenSetupWizard(); }
+                    else if (w == 6) cycleDemoMode();
+                    else if (host != null) host.onOpenDshGoPanel();
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void toggleMapBackdrop() {
+        mapBackdrop = !mapBackdrop;
+        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_MAP_BACKDROP, mapBackdrop).apply();
+        syncBackdropVisibility();
+        Toast.makeText(getContext(), mapBackdrop ? "已切换为全屏高德地图背景" : "已切换为动态壁纸背景", Toast.LENGTH_SHORT).show();
     }
 
     private void toggleAutoDriveLayout() {
@@ -584,8 +691,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         lastDriveState = -1;
         getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
             .edit().putBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, autoDriveLayout).apply();
-        styleAutoPill();
-        Toast.makeText(getContext(), autoDriveLayout ? "已开启驾驶态自适应布局（驻车休憩 / 行车三栏）" : "已切为手动固定布局", Toast.LENGTH_SHORT).show();
+        Toast.makeText(getContext(), autoDriveLayout ? "已开启驾驶态自适应布局" : "已切换为手动固定布局", Toast.LENGTH_SHORT).show();
         refreshAll();
     }
 
@@ -601,40 +707,82 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             BydTripLedger.getInstance(getContext()).seedDemoHistoryIfEmpty(BydHanDmiProfile.getSavedTrim(getContext()), System.currentTimeMillis());
             if (!musicCard.isDemoActive()) musicCard.startDemoPreview();
             manualOverrideUntilMs = 0L;
-            Toast.makeText(getContext(), "驻车仿真（P 挡 0 km/h · 休憩壁纸）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(getContext(), "驻车仿真（P 挡 0 km/h）", Toast.LENGTH_SHORT).show();
             if (host != null) host.onDemoModeToggled(true);
         } else {
             BydHal.setDemoMode(getContext(), true);
             BydHal.setDemoGearForTest(getContext(), "D");
             manualOverrideUntilMs = 0L;
-            Toast.makeText(getContext(), "行车仿真（D 挡 48 km/h · 基础三栏）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(getContext(), "行车仿真（D 挡 48 km/h）", Toast.LENGTH_SHORT).show();
             if (host != null) host.onDemoModeToggled(true);
         }
+        refreshAll();
+    }
+
+    private void openAcQuickSheet() {
+        final boolean acOn = lastSnap != null && Boolean.TRUE.equals(lastSnap.acOn);
+        final int ventLv = lastSnap != null && lastSnap.driverVent != null ? lastSnap.driverVent.intValue() : 0;
+        final int heatLv = lastSnap != null && lastSnap.driverHeat != null ? lastSnap.driverHeat.intValue() : 0;
+        String[] items = {
+            acOn ? "关闭空调（AC）" : "开启空调（AC）",
+            "主驾座椅通风（当前 " + ventLv + " 档）",
+            "主驾座椅加热（当前 " + heatLv + " 档）",
+            "切换绿净 PM2.5 净化",
+            "打开 BYD 完整车控舱"
+        };
+        new AlertDialog.Builder(getContext())
+            .setTitle("快捷空调与座椅")
+            .setItems(items, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    if (w == 0) BydHal.setAcPower(getContext(), !acOn);
+                    else if (w == 1) BydHal.setSeatComfort(getContext(), 1, false, (ventLv + 1) % 3);
+                    else if (w == 2) BydHal.setSeatComfort(getContext(), 1, true, (heatLv + 1) % 3);
+                    else if (w == 3) BydHal.setAirPurifier(getContext(), !(lastSnap != null && Boolean.TRUE.equals(lastSnap.pm25PowerOn)));
+                    else if (host != null) host.onOpenBydCockpit();
+                    refreshAll();
+                }
+            })
+            .setNegativeButton("关闭", null)
+            .show();
+    }
+
+    private void stepAcTemp(int zone, int delta) {
+        int cur = zone == 2
+            ? (lastSnap != null && lastSnap.acTempRightC != null ? lastSnap.acTempRightC.intValue() : 23)
+            : (lastSnap != null && lastSnap.acTempLeftC != null ? lastSnap.acTempLeftC.intValue() : 22);
+        int next = Math.max(16, Math.min(32, cur + delta));
+        BydHal.setAcTemp(getContext(), zone, next);
         refreshAll();
     }
 
     public void openWallpaperPicker() {
         final int liveCount = 4;
         final int mirageCount = Mirage.WALLS.length;
-        final String[] labels = new String[liveCount + mirageCount + 2];
-        final String[] modes = new String[liveCount + mirageCount + 2];
-        labels[0] = "🌊 深海鲸光极光（动态 60fps）"; modes[0] = HanWallpaperView.MODE_LIVE_OCEAN;
-        labels[1] = "✨ 星海流光粒子（动态 60fps）"; modes[1] = HanWallpaperView.MODE_LIVE_STARLIGHT;
-        labels[2] = "🌃 雨夜霓虹倒影（动态 60fps）"; modes[2] = HanWallpaperView.MODE_LIVE_RAIN_NEON;
-        labels[3] = "🌅 晨曦流云（动态 60fps）"; modes[3] = HanWallpaperView.MODE_LIVE_DAWN;
+        final String[] labels = new String[liveCount + mirageCount + 3];
+        final String[] modes = new String[liveCount + mirageCount + 3];
+        labels[0] = "🗺 全屏高德实时地图（方案 A 默认）"; modes[0] = "__MAP__";
+        labels[1] = "🌊 深海鲸光极光（动态 60fps）"; modes[1] = HanWallpaperView.MODE_LIVE_OCEAN;
+        labels[2] = "✨ 星海流光粒子（动态 60fps）"; modes[2] = HanWallpaperView.MODE_LIVE_STARLIGHT;
+        labels[3] = "🌃 雨夜霓虹倒影（动态 60fps）"; modes[3] = HanWallpaperView.MODE_LIVE_RAIN_NEON;
+        labels[4] = "🌅 晨曦流云（动态 60fps）"; modes[4] = HanWallpaperView.MODE_LIVE_DAWN;
         for (int i = 0; i < mirageCount; i++) {
-            labels[liveCount + i] = "🖼 高清壁纸 · " + Mirage.WALL_NAMES[i];
-            modes[liveCount + i] = "mirage:" + Mirage.WALLS[i];
+            labels[5 + i] = "🖼 高清壁纸 · " + Mirage.WALL_NAMES[i];
+            modes[5 + i] = "mirage:" + Mirage.WALLS[i];
         }
-        labels[liveCount + mirageCount] = "📷 选本地图片（自定义壁纸）"; modes[liveCount + mirageCount] = "__PICK_IMAGE__";
-        labels[liveCount + mirageCount + 1] = "🎬 选本地视频壁纸（静音循环）"; modes[liveCount + mirageCount + 1] = "__PICK_VIDEO__";
+        labels[5 + mirageCount] = "📷 选本地图片（自定义壁纸）"; modes[5 + mirageCount] = "__PICK_IMAGE__";
+        labels[6 + mirageCount] = "🎬 选本地视频壁纸（静音循环）"; modes[6 + mirageCount] = "__PICK_VIDEO__";
 
         new AlertDialog.Builder(getContext())
-            .setTitle("选择 HanSpace 动态 / 高清壁纸")
+            .setTitle("选择背景与动态壁纸")
             .setItems(labels, new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface d, int which) {
                     String m = modes[which];
-                    if ("__PICK_IMAGE__".equals(m)) {
+                    if ("__MAP__".equals(m)) {
+                        mapBackdrop = true;
+                        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+                            .edit().putBoolean(PREF_MAP_BACKDROP, true).apply();
+                        syncBackdropVisibility();
+                    } else if ("__PICK_IMAGE__".equals(m)) {
                         if (host != null) host.onPickCustomWallpaperImage();
                     } else if ("__PICK_VIDEO__".equals(m)) {
                         if (host != null) host.onPickCustomWallpaperVideo();
@@ -661,8 +809,12 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                         return;
                     }
                     manualOverrideUntilMs = System.currentTimeMillis() + MANUAL_OVERRIDE_GRACE_MS;
-                    if (which == 0) store.applyPreset(CockpitLayoutSpec.PRESET_PARKED_LOUNGE);
-                    else if (which == 1) store.applyPreset(CockpitLayoutSpec.PRESET_DEFAULT);
+                    if (which == 0) {
+                        mapBackdrop = true;
+                        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+                            .edit().putBoolean(PREF_MAP_BACKDROP, true).apply();
+                        store.applyPreset(CockpitLayoutSpec.PRESET_DEFAULT);
+                    } else if (which == 1) store.applyPreset(CockpitLayoutSpec.PRESET_PARKED_LOUNGE);
                     else if (which == 2) store.applyPreset(CockpitLayoutSpec.PRESET_NAV_FOCUS);
                     else if (which == 3) store.applyPreset(CockpitLayoutSpec.PRESET_PILOT_COMPANION);
                     else if (which == 4) store.applyPreset(CockpitLayoutSpec.PRESET_MUSIC_THEATER);
@@ -675,44 +827,53 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
 
     private void applyAmbientColor(int color) {
         this.ambientColor = color | 0xFF000000;
-        ambientOverlay.invalidate();
         wallpaperView.setAmbientColor(this.ambientColor);
         aiCard.setAmbientAccent(this.ambientColor);
         mapCard.setAccentColor(this.ambientColor);
         musicCard.setAccentColor(this.ambientColor);
-    }
-
-    private void styleAutoPill() {
-        autoPill.setText(autoDriveLayout ? "智适应" : "手动");
-        autoPill.setBackground(round(
-            autoDriveLayout ? HanSpace.blendAlpha(0xFF2CE6B3, light ? 0.22f : 0.28f) : HanSpace.pill(light),
-            12,
-            autoDriveLayout ? 0xFF2CE6B3 : HanSpace.pillEdge(light)));
-        autoPill.setTextColor(HanSpace.textPrimary(light));
+        voiceOrb.setAccentColor(this.ambientColor);
     }
 
     private void applyPalette() {
-        topBar.setBackground(round(HanSpace.pill(light), 18, HanSpace.pillEdge(light)));
-        bottomDock.setBackground(round(HanSpace.pill(light), 20, HanSpace.pillEdge(light)));
-        clockTv.setTextColor(HanSpace.textPrimary(light));
-        dateLunarTv.setTextColor(HanSpace.textSecondary(light));
-        acTempTv.setTextColor(HanSpace.textPrimary(light));
-        TextView[] pills = {wxAqiTv, bydCapTv, wallPill, wizardPill, layoutPill, gearPill, acMinusBtn, acPlusBtn, seatVentBtn};
-        for (int i = 0; i < pills.length; i++) {
-            pills[i].setBackground(round(HanSpace.pill(light), 12, HanSpace.pillEdge(light)));
-            pills[i].setTextColor(HanSpace.textPrimary(light));
+        setBackgroundColor(HanSpace.base(light));
+        int primary = HanSpace.textPrimary(light);
+        clockTv.setTextColor(primary);
+        wxTv.setTextColor(primary);
+        bydCapTv.setTextColor(primary);
+        bydCapTv.setBackground(round(HanSpace.glassVeil(light), 13, HanSpace.glassRim(light)));
+        moreBtn.setBackground(round(HanSpace.glassVeil(light), 14, HanSpace.glassRim(light)));
+        moreIc.setColor(primary);
+        if (dockWrap instanceof Cristal.Glass) {
+            ((Cristal.Glass) dockWrap).setVeil(HanSpace.glassVeil(light));
         }
-        styleAutoPill();
-        for (int i = 0; i < dockBtns.length; i++) {
-            boolean voice = i == 5;
-            dockBtns[i].setBackground(round(
-                voice ? HanSpace.blendAlpha(accent, light ? 0.25f : 0.45f) : HanSpace.pill(light),
-                14,
-                voice ? HanSpace.CYAN : HanSpace.pillEdge(light)));
-            dockBtns[i].setTextColor(voice ? 0xFFFFFFFF : HanSpace.textPrimary(light));
-        }
+        acLeftValTv.setTextColor(primary);
+        acRightValTv.setTextColor(primary);
+        for (int i = 0; i < dockIcons.length; i++) if (dockIcons[i] != null) dockIcons[i].setColor(primary);
+        for (int i = 0; i < acChevrons.length; i++) if (acChevrons[i] != null) acChevrons[i].setColor(HanSpace.textSecondary(light));
         wallpaperView.setLightMode(light);
-        ambientOverlay.invalidate();
+    }
+
+    private HanDockIcons.IconView addDockIcon(LinearLayout parent, HanDockIcons.IconKind kind, int boxPx, int icPx, int leftMarginDp,
+                                              OnClickListener click, OnLongClickListener longClick) {
+        FrameLayout box = new FrameLayout(getContext());
+        HanDockIcons.IconView iv = new HanDockIcons.IconView(getContext(), kind, HanSpace.textPrimary(light));
+        iv.setStrokeDp(1.8f);
+        box.addView(iv, new LayoutParams(icPx, icPx, Gravity.CENTER));
+        box.setOnClickListener(click);
+        if (longClick != null) box.setOnLongClickListener(longClick);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(boxPx, px(40));
+        if (leftMarginDp > 0) lp.leftMargin = px(leftMarginDp);
+        parent.addView(box, lp);
+        return iv;
+    }
+
+    private void addDivider(LinearLayout parent) {
+        View d = new View(getContext());
+        d.setBackgroundColor(HanSpace.glassRim(light));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.max(1, px(1)), px(22));
+        lp.leftMargin = px(10);
+        lp.rightMargin = px(10);
+        parent.addView(d, lp);
     }
 
     private JSONObject safeLedger() {
@@ -721,30 +882,6 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         } catch (Throwable ignored) {
             return null;
         }
-    }
-
-    private int curTemp() {
-        if (lastSnap != null && lastSnap.acTempLeftC != null) return lastSnap.acTempLeftC.intValue();
-        return 22;
-    }
-
-    private static String shortPresetName(String id) {
-        if (CockpitLayoutSpec.PRESET_PARKED_LOUNGE.equals(id)) return "休憩";
-        if (CockpitLayoutSpec.PRESET_NAV_FOCUS.equals(id)) return "导航";
-        if (CockpitLayoutSpec.PRESET_PILOT_COMPANION.equals(id)) return "伴驾";
-        if (CockpitLayoutSpec.PRESET_MUSIC_THEATER.equals(id)) return "剧场";
-        if (CockpitLayoutSpec.PRESET_EV_GEEK.equals(id)) return "极客";
-        return "三栏";
-    }
-
-    private TextView pill(String text, float sp) {
-        TextView t = tv(text, sp, HanSpace.textPrimary(light), true);
-        t.setSingleLine(true);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(px(10), 0, px(10), 0);
-        t.setBackground(round(HanSpace.pill(light), 12, HanSpace.pillEdge(light)));
-        return t;
     }
 
     private TextView tv(String text, float sp, int color, boolean bold) {
@@ -763,12 +900,6 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         d.setCornerRadius(px(radDp));
         if ((stroke >>> 24) > 0) d.setStroke(Math.max(1, px(1)), stroke);
         return d;
-    }
-
-    private LinearLayout.LayoutParams dockLp(int w, float leftDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, px(36));
-        lp.leftMargin = px(leftDp);
-        return lp;
     }
 
     private int px(float dp) { return Math.round(dp * k); }

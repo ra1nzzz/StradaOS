@@ -12,7 +12,6 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -29,10 +28,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Flagship HanSpace 2.0 right-column frosted-glass music player card featuring
- * ambient album-cover glow, ocean-whale vinyl placeholder, slim gradient progress bar,
- * 5-line smoothly interpolated synced lyrics canvas, 14-bar fluid ocean spectrum fallback,
- * and built-in looping demo preview mode. Compatible with API 16+ / Java 8.
+ * Concept A (HanSpace 3.0 · Fluid Glass) right frosted-glass music & synced-lyrics card.
+ * Uses a transparent outer backdrop so the parent Cristal.Glass live blurred map shines behind,
+ * accented only by a subtle radial album-art ambient glow.
+ * Strict Java 8 / API 16+ compatible (zero lambdas, zero forbidden APIs).
  */
 public class HanMusicLyricsView extends LinearLayout {
     private static final int DEFAULT_ACCENT = 0xFF3366FF;
@@ -58,10 +57,18 @@ public class HanMusicLyricsView extends LinearLayout {
     private int accentColor = DEFAULT_ACCENT;
     private int extractedAmbient = DEFAULT_ACCENT;
 
-    // Real track snapshot (retained while demo mode temporarily overrides display).
+    // Subtle radial ambient glow painted directly on the transparent outer card.
+    private final Paint ambientPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int cachedGlowW;
+    private int cachedGlowH;
+    private int cachedGlowColor;
+    private boolean cachedGlowLight;
+
+    // Real track snapshot (preserved while demo preview temporarily overrides display).
     private String realTitle = "";
     private String realArtist = "";
     private String realSource = "";
+    private String realLyricSource = "";
     private Bitmap realArt;
     private boolean realPlaying;
     private long realPosMs;
@@ -77,21 +84,26 @@ public class HanMusicLyricsView extends LinearLayout {
     private long demoAnchorElapsed;
     private List<ChinaCarMedia.LrcLine> demoLyrics = Collections.emptyList();
 
+    // Toggle states for Shuffle / Heart vector icons.
+    private boolean shuffleOn;
+    private boolean heartOn;
+
     // UI views.
-    private LinearLayout sourcePill;
-    private View sourceDot;
-    private TextView sourceTv;
-    private TextView demoChipTv;
-    private TextView openAppTv;
     private CoverGlowView coverView;
     private TextView titleTv;
     private TextView artistTv;
-    private GlassControlButton prevBtn;
-    private GlassControlButton playBtn;
-    private GlassControlButton nextBtn;
-    private GradientProgressView progressView;
+    private SlimProgressView progressView;
     private TextView posTimeTv;
     private TextView durTimeTv;
+    private VectorTransportButton prevBtn;
+    private VectorTransportButton playBtn;
+    private VectorTransportButton nextBtn;
+    private VectorTransportButton shuffleBtn;
+    private VectorTransportButton heartBtn;
+    private View dividerView;
+    private LinearLayout lyricsHeaderRow;
+    private TextView lyricsTitleTv;
+    private TextView lyricsMetaTv;
     private SyncedLyricsCanvas lyricsCanvas;
 
     private long lastTimeLabelSec = -1L;
@@ -181,11 +193,13 @@ public class HanMusicLyricsView extends LinearLayout {
 
     public void setLightMode(boolean light) {
         this.lightMode = light;
+        cachedGlowColor = 0; // force ambient shader rebuild
         applyTheme();
     }
 
     public void setAccentColor(int accent) {
         this.accentColor = accent == 0 ? DEFAULT_ACCENT : (accent | 0xFF000000);
+        cachedGlowColor = 0;
         applyTheme();
     }
 
@@ -210,6 +224,7 @@ public class HanMusicLyricsView extends LinearLayout {
             extractedAmbient = extractAmbientColor(art);
             if (!demoActive) {
                 accentColor = extractedAmbient;
+                cachedGlowColor = 0;
                 notifyAmbient(extractedAmbient);
             }
         }
@@ -217,6 +232,7 @@ public class HanMusicLyricsView extends LinearLayout {
         if (trackChanged) {
             activeFetchKey = newKey;
             realLyrics = Collections.emptyList();
+            realLyricSource = "";
             if (newTitle.length() > 0) {
                 final String expectedKey = newKey;
                 ChinaLyricsFetcher.fetchAsync(getContext(), newTitle, newArtist,
@@ -225,8 +241,10 @@ public class HanMusicLyricsView extends LinearLayout {
                             public void onLyrics(String trackKey, List<ChinaCarMedia.LrcLine> lines, String src) {
                                 if (!expectedKey.equals(activeFetchKey)) return;
                                 realLyrics = lines != null ? lines : Collections.<ChinaCarMedia.LrcLine>emptyList();
+                                realLyricSource = safeTrim(src);
                                 if (!demoActive) {
                                     lyricsCanvas.setLyrics(realLyrics);
+                                    updateLyricsMetaLabel();
                                 }
                             }
                         });
@@ -248,7 +266,7 @@ public class HanMusicLyricsView extends LinearLayout {
             playBtn.setPlaying(playing);
             coverView.setPlaying(playing);
             updateTimeLabels(realPosMs, realDurMs);
-            progressView.setProgress(realDurMs > 0L ? (float) realPosMs / (float) realDurMs : 0f, realPlaying);
+            progressView.setProgress(realDurMs > 0L ? (float) realPosMs / (float) realDurMs : 0f, realDurMs > 0L);
             lyricsCanvas.setPlaying(playing);
         }
     }
@@ -262,6 +280,7 @@ public class HanMusicLyricsView extends LinearLayout {
         demoPosAnchorMs = 0L;
         demoAnchorElapsed = SystemClock.elapsedRealtime();
         accentColor = 0xFF288CFF;
+        cachedGlowColor = 0;
         notifyAmbient(accentColor);
         refreshDisplayFromState();
         applyTheme();
@@ -272,101 +291,111 @@ public class HanMusicLyricsView extends LinearLayout {
         return demoActive;
     }
 
-    // ── Initialization & layout ──
+    // ── Ambient outer backdrop (transparent for Cristal.Glass live blur) ──
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w > 0 && h > 0) {
+            int glowAlpha = lightMode ? 0x1E : 0x2A;
+            if (cachedGlowW != w || cachedGlowH != h || cachedGlowColor != accentColor || cachedGlowLight != lightMode) {
+                cachedGlowW = w;
+                cachedGlowH = h;
+                cachedGlowColor = accentColor;
+                cachedGlowLight = lightMode;
+                float cx = w * 0.5f;
+                float cy = Math.min(h * 0.20f, dp(96));
+                float radius = Math.max(w, h) * 0.62f;
+                ambientPaint.setShader(new RadialGradient(cx, cy, radius,
+                        new int[]{blendAlpha(accentColor, glowAlpha), blendAlpha(accentColor, glowAlpha / 3), 0x00000000},
+                        new float[]{0.0f, 0.45f, 1.0f},
+                        Shader.TileMode.CLAMP));
+            }
+            canvas.drawRect(0f, 0f, w, h, ambientPaint);
+        }
+        super.onDraw(canvas);
+    }
+
+    // ── Initialization & Concept A Fluid Glass layout ──
 
     private void init(Context ctx) {
         setOrientation(VERTICAL);
-        int pad = dp(14);
-        setPadding(pad, dp(12), pad, dp(12));
+        setGravity(Gravity.CENTER_HORIZONTAL);
+        setWillNotDraw(false);
+        setPadding(dp(18), dp(20), dp(18), dp(20));
 
-        // 1. Top row: source pill + spacer + demo lyrics chip + open app pill
-        LinearLayout topRow = new LinearLayout(ctx);
-        topRow.setOrientation(HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        sourcePill = new LinearLayout(ctx);
-        sourcePill.setOrientation(HORIZONTAL);
-        sourcePill.setGravity(Gravity.CENTER_VERTICAL);
-        sourcePill.setPadding(dp(9), dp(4), dp(10), dp(4));
-
-        sourceDot = new View(ctx);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
-        dotLp.rightMargin = dp(6);
-        sourcePill.addView(sourceDot, dotLp);
-
-        sourceTv = new TextView(ctx);
-        sourceTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        sourceTv.setTypeface(Typeface.DEFAULT_BOLD);
-        sourceTv.setSingleLine(true);
-        sourcePill.addView(sourceTv);
-        topRow.addView(sourcePill);
-
-        View spacer = new View(ctx);
-        topRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1.0f));
-
-        demoChipTv = makePillTextView(ctx, "演示歌词");
-        demoChipTv.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (demoActive) stopDemoPreview();
-                else startDemoPreview();
-            }
-        });
-        LinearLayout.LayoutParams demoLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        demoLp.rightMargin = dp(6);
-        topRow.addView(demoChipTv, demoLp);
-
-        openAppTv = makePillTextView(ctx, "打开");
-        openAppTv.setOnClickListener(new OnClickListener() {
+        // 1. Centered rounded-square album cover (92dp x 92dp, 16dp radius, subtle shadow)
+        int coverBox = dp(104); // includes breathing room for soft drop shadow
+        coverView = new CoverGlowView(ctx);
+        coverView.setClickable(true);
+        coverView.setContentDescription("打开音乐应用");
+        coverView.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (host != null) host.onOpenMusicApp();
             }
         });
-        topRow.addView(openAppTv);
+        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(coverBox, coverBox);
+        coverLp.gravity = Gravity.CENTER_HORIZONTAL;
+        coverLp.bottomMargin = dp(6);
+        addView(coverView, coverLp);
 
-        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        topLp.bottomMargin = dp(12);
-        addView(topRow, topLp);
-
-        // 2. Hero row: cover glow + track info + circular glass controls
-        LinearLayout heroRow = new LinearLayout(ctx);
-        heroRow.setOrientation(HORIZONTAL);
-        heroRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        int coverSize = dp(76);
-        coverView = new CoverGlowView(ctx);
-        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(coverSize, coverSize);
-        coverLp.rightMargin = dp(12);
-        heroRow.addView(coverView, coverLp);
-
-        LinearLayout infoCol = new LinearLayout(ctx);
-        infoCol.setOrientation(VERTICAL);
-
+        // 2. Centered bold song title (18sp) + muted artist (12sp)
         titleTv = new TextView(ctx);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
-        infoCol.addView(titleTv);
+        titleTv.setGravity(Gravity.CENTER);
+        titleTv.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (host != null) host.onOpenMusicApp();
+            }
+        });
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(3);
+        addView(titleTv, titleLp);
 
         artistTv = new TextView(ctx);
-        artistTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        artistTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         artistTv.setSingleLine(true);
         artistTv.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(
+        artistTv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams artistLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        artLp.topMargin = dp(2);
-        artLp.bottomMargin = dp(8);
-        infoCol.addView(artistTv, artLp);
+        artistLp.bottomMargin = dp(14);
+        addView(artistTv, artistLp);
 
+        // 3. Slim crisp progress bar (3dp track, white fill + 10dp white thumb dot) + tabular timestamps
+        progressView = new SlimProgressView(ctx);
+        LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(14));
+        addView(progressView, progLp);
+
+        LinearLayout timeRow = new LinearLayout(ctx);
+        timeRow.setOrientation(HORIZONTAL);
+        posTimeTv = makeTimeTextView(ctx);
+        posTimeTv.setText("00:00");
+        timeRow.addView(posTimeTv);
+        timeRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1.0f));
+        durTimeTv = makeTimeTextView(ctx);
+        durTimeTv.setText("00:00");
+        timeRow.addView(durTimeTv);
+        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        timeLp.topMargin = dp(1);
+        timeLp.bottomMargin = dp(12);
+        addView(timeRow, timeLp);
+
+        // 4. Centered sleek vector playback control row: Prev, 44dp white Play/Pause, Next, Shuffle, Heart
         LinearLayout ctrlRow = new LinearLayout(ctx);
         ctrlRow.setOrientation(HORIZONTAL);
-        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+        ctrlRow.setGravity(Gravity.CENTER);
 
-        prevBtn = new GlassControlButton(ctx, GlassControlButton.KIND_PREV);
+        prevBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_PREV);
         prevBtn.setContentDescription("上一首");
         prevBtn.setOnClickListener(new OnClickListener() {
             @Override
@@ -374,11 +403,9 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
             }
         });
-        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-        prevLp.rightMargin = dp(10);
-        ctrlRow.addView(prevBtn, prevLp);
+        ctrlRow.addView(prevBtn, makeCtrlLp(34, 10));
 
-        playBtn = new GlassControlButton(ctx, GlassControlButton.KIND_PLAY_PAUSE);
+        playBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_PLAY_PAUSE);
         playBtn.setContentDescription("播放/暂停");
         playBtn.setOnClickListener(new OnClickListener() {
             @Override
@@ -386,11 +413,9 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
             }
         });
-        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        playLp.rightMargin = dp(10);
-        ctrlRow.addView(playBtn, playLp);
+        ctrlRow.addView(playBtn, makeCtrlLp(44, 10));
 
-        nextBtn = new GlassControlButton(ctx, GlassControlButton.KIND_NEXT);
+        nextBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_NEXT);
         nextBtn.setContentDescription("下一首");
         nextBtn.setOnClickListener(new OnClickListener() {
             @Override
@@ -398,43 +423,90 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_NEXT);
             }
         });
-        ctrlRow.addView(nextBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        ctrlRow.addView(nextBtn, makeCtrlLp(34, 10));
 
-        infoCol.addView(ctrlRow);
-        heroRow.addView(infoCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        shuffleBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_SHUFFLE);
+        shuffleBtn.setContentDescription("随机/循环");
+        shuffleBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shuffleOn = !shuffleOn;
+                shuffleBtn.setToggled(shuffleOn);
+                try {
+                    ChinaCarMedia.controlSodaPattern(getContext(), shuffleOn ? "RANDOM" : "CYCLE");
+                } catch (Throwable ignored) { }
+            }
+        });
+        ctrlRow.addView(shuffleBtn, makeCtrlLp(32, 8));
 
-        LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(
+        heartBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_HEART);
+        heartBtn.setContentDescription("喜欢");
+        heartBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                heartOn = !heartOn;
+                heartBtn.setToggled(heartOn);
+                try {
+                    ChinaCarMedia.collectSodaCurrent(getContext(), heartOn);
+                } catch (Throwable ignored) { }
+            }
+        });
+        ctrlRow.addView(heartBtn, makeCtrlLp(32, 0));
+
+        LinearLayout.LayoutParams ctrlRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        heroLp.bottomMargin = dp(10);
-        addView(heroRow, heroLp);
+        ctrlRowLp.bottomMargin = dp(14);
+        addView(ctrlRow, ctrlRowLp);
 
-        // 3. Slim gradient progress bar + mm:ss row
-        progressView = new GradientProgressView(ctx);
-        LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(12));
-        addView(progressView, progLp);
+        // 5. Thin hairline divider + clean "歌词" header (tap toggles demo preview cleanly)
+        dividerView = new View(ctx);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.8f)));
+        divLp.bottomMargin = dp(8);
+        addView(dividerView, divLp);
 
-        LinearLayout timeRow = new LinearLayout(ctx);
-        timeRow.setOrientation(HORIZONTAL);
-        posTimeTv = new TextView(ctx);
-        posTimeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        posTimeTv.setText("00:00");
-        timeRow.addView(posTimeTv);
-        View tSpacer = new View(ctx);
-        timeRow.addView(tSpacer, new LinearLayout.LayoutParams(0, 1, 1.0f));
-        durTimeTv = new TextView(ctx);
-        durTimeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        durTimeTv.setText("00:00");
-        timeRow.addView(durTimeTv);
+        lyricsHeaderRow = new LinearLayout(ctx);
+        lyricsHeaderRow.setOrientation(HORIZONTAL);
+        lyricsHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
+        lyricsHeaderRow.setPadding(0, dp(2), 0, dp(6));
+        lyricsHeaderRow.setClickable(true);
+        lyricsHeaderRow.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleDemoPreview();
+            }
+        });
 
-        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        timeLp.bottomMargin = dp(8);
-        addView(timeRow, timeLp);
+        lyricsTitleTv = new TextView(ctx);
+        lyricsTitleTv.setText("歌词");
+        lyricsTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lyricsTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        lyricsHeaderRow.addView(lyricsTitleTv);
 
-        // 4. Multi-line live synced lyrics / 14-bar ocean spectrum canvas
+        lyricsHeaderRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1.0f));
+
+        lyricsMetaTv = new TextView(ctx);
+        lyricsMetaTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        lyricsMetaTv.setSingleLine(true);
+        lyricsMetaTv.setEllipsize(TextUtils.TruncateAt.END);
+        lyricsMetaTv.setGravity(Gravity.END);
+        lyricsHeaderRow.addView(lyricsMetaTv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        addView(lyricsHeaderRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 6. Spacious 5-line centered synced lyrics canvas (long-press toggles demo preview too)
         lyricsCanvas = new SyncedLyricsCanvas(ctx);
-        lyricsCanvas.setMinimumHeight(dp(120));
+        lyricsCanvas.setMinimumHeight(dp(130));
+        lyricsCanvas.setLongClickable(true);
+        lyricsCanvas.setOnLongClickListener(new OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                toggleDemoPreview();
+                return true;
+            }
+        });
         addView(lyricsCanvas, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
@@ -442,10 +514,16 @@ public class HanMusicLyricsView extends LinearLayout {
         applyTheme();
     }
 
+    private void toggleDemoPreview() {
+        if (demoActive) stopDemoPreview();
+        else startDemoPreview();
+    }
+
     private void stopDemoPreview() {
         demoActive = false;
         demoPlaying = false;
         accentColor = extractedAmbient;
+        cachedGlowColor = 0;
         notifyAmbient(accentColor);
         refreshDisplayFromState();
         applyTheme();
@@ -496,7 +574,6 @@ public class HanMusicLyricsView extends LinearLayout {
 
     private void refreshDisplayFromState() {
         if (demoActive) {
-            sourceTv.setText(DEMO_SOURCE);
             titleTv.setText(DEMO_TITLE);
             artistTv.setText(DEMO_ARTIST);
             coverView.setArtwork(null, true);
@@ -506,12 +583,12 @@ public class HanMusicLyricsView extends LinearLayout {
             lyricsCanvas.setPlaying(demoPlaying);
             long pos = currentPositionMs();
             updateTimeLabels(pos, DEMO_DURATION_MS);
-            progressView.setProgress((float) pos / (float) DEMO_DURATION_MS, demoPlaying);
+            progressView.setProgress((float) pos / (float) DEMO_DURATION_MS, true);
+            updateLyricsMetaLabel();
             return;
         }
-        sourceTv.setText(formatSourceLabel(realSource));
-        titleTv.setText(realTitle.length() > 0 ? realTitle : "暂无播放");
-        artistTv.setText(realArtist.length() > 0 ? realArtist : "点击「演示歌词」预览深蓝歌词");
+        titleTv.setText(realTitle.length() > 0 ? realTitle : "海风与鲸歌 · 就绪");
+        artistTv.setText(realArtist.length() > 0 ? realArtist : "轻点「歌词」试听滚动歌词");
         coverView.setArtwork(realArt, false);
         coverView.setPlaying(realPlaying);
         playBtn.setPlaying(realPlaying);
@@ -519,7 +596,26 @@ public class HanMusicLyricsView extends LinearLayout {
         lyricsCanvas.setPlaying(realPlaying);
         long pos = currentPositionMs();
         updateTimeLabels(pos, realDurMs);
-        progressView.setProgress(realDurMs > 0L ? (float) pos / (float) realDurMs : 0f, realPlaying);
+        progressView.setProgress(realDurMs > 0L ? (float) pos / (float) realDurMs : 0f, realDurMs > 0L);
+        updateLyricsMetaLabel();
+    }
+
+    private void updateLyricsMetaLabel() {
+        if (demoActive) {
+            lyricsMetaTv.setText(DEMO_SOURCE + " · 轻点关闭");
+            return;
+        }
+        if ("netease".equalsIgnoreCase(realLyricSource)) {
+            lyricsMetaTv.setText("网易云 · " + (realArtist.length() > 0 ? realArtist : "同步歌词"));
+        } else if ("lrclib".equalsIgnoreCase(realLyricSource)) {
+            lyricsMetaTv.setText("LRCLIB · " + (realArtist.length() > 0 ? realArtist : "同步歌词"));
+        } else if ("cache".equalsIgnoreCase(realLyricSource)) {
+            lyricsMetaTv.setText(formatSourceLabel(realSource) + " · 已缓存");
+        } else if (realTitle.length() > 0) {
+            lyricsMetaTv.setText(formatSourceLabel(realSource) + " · 轻点演示");
+        } else {
+            lyricsMetaTv.setText("轻点演示");
+        }
     }
 
     private void updateTimeLabels(long posMs, long durMs) {
@@ -536,74 +632,55 @@ public class HanMusicLyricsView extends LinearLayout {
     }
 
     private void applyTheme() {
-        int bgTop = lightMode ? 0xE6F4F8FF : 0xD80A162B;
-        int bgBot = lightMode ? 0xDCF0F6FF : 0xDE071022;
-        int border = lightMode ? 0x33163B70 : blendAlpha(mixColors(accentColor, 0xFF72C9FF, 0.45f), 0x44);
+        // Transparent outer background: parent Cristal.Glass owns frosted blur & border.
+        clearBackground();
 
-        GradientDrawable cardBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{bgTop, bgBot});
-        cardBg.setCornerRadius(dp(18));
-        cardBg.setStroke(dp(1), border);
-        setBackgroundDrawableCompat(this, cardBg);
-
-        int primaryText = lightMode ? 0xFF0E2040 : 0xFFF2F8FF;
-        int mutedText = lightMode ? 0xFF4F678A : 0xFFA4C6E6;
-        int timeText = lightMode ? 0xFF6B81A3 : 0xFF7B9FC2;
-        int chipBg = lightMode ? 0x1A1E3A6E : 0x24FFFFFF;
-        int chipStroke = lightMode ? 0x2E1E3A6E : 0x38FFFFFF;
+        int primaryText = lightMode ? 0xFF0E2040 : 0xFFFFFFFF;
+        int mutedText = lightMode ? 0xFF536C8F : 0xB8DDEEFF;
+        int timeText = lightMode ? 0xFF6A81A2 : 0x99CFE6FA;
+        int dividerColor = lightMode ? 0x1F0E2040 : 0x26FFFFFF;
 
         titleTv.setTextColor(primaryText);
         artistTv.setTextColor(mutedText);
         posTimeTv.setTextColor(timeText);
         durTimeTv.setTextColor(timeText);
-
-        GradientDrawable srcBg = new GradientDrawable();
-        srcBg.setCornerRadius(dp(12));
-        srcBg.setColor(blendAlpha(accentColor, lightMode ? 0x22 : 0x30));
-        srcBg.setStroke(dp(1), blendAlpha(accentColor, lightMode ? 0x44 : 0x66));
-        setBackgroundDrawableCompat(sourcePill, srcBg);
-        sourceTv.setTextColor(lightMode ? darken(accentColor, 0.72f) : mixColors(accentColor, 0xFFFFFFFF, 0.45f));
-
-        GradientDrawable dotBg = new GradientDrawable();
-        dotBg.setShape(GradientDrawable.OVAL);
-        dotBg.setColor(accentColor);
-        setBackgroundDrawableCompat(sourceDot, dotBg);
-
-        GradientDrawable demoBg = new GradientDrawable();
-        demoBg.setCornerRadius(dp(12));
-        if (demoActive) {
-            demoBg.setColor(blendAlpha(accentColor, lightMode ? 0x33 : 0x55));
-            demoBg.setStroke(dp(1), blendAlpha(accentColor, 0xAA));
-            demoChipTv.setTextColor(lightMode ? 0xFF0B2552 : 0xFFFFFFFF);
-        } else {
-            demoBg.setColor(chipBg);
-            demoBg.setStroke(dp(1), chipStroke);
-            demoChipTv.setTextColor(mutedText);
-        }
-        setBackgroundDrawableCompat(demoChipTv, demoBg);
-
-        GradientDrawable openBg = new GradientDrawable();
-        openBg.setCornerRadius(dp(12));
-        openBg.setColor(chipBg);
-        openBg.setStroke(dp(1), chipStroke);
-        setBackgroundDrawableCompat(openAppTv, openBg);
-        openAppTv.setTextColor(primaryText);
+        dividerView.setBackgroundColor(dividerColor);
+        lyricsTitleTv.setTextColor(demoActive ? mixColors(accentColor, 0xFF7CE0FF, 0.5f) : (lightMode ? 0xFF28426A : 0xCCFFFFFF));
+        lyricsMetaTv.setTextColor(timeText);
 
         coverView.setColors(accentColor, lightMode);
+        progressView.setColors(accentColor, lightMode);
         prevBtn.setColors(accentColor, lightMode);
         playBtn.setColors(accentColor, lightMode);
         nextBtn.setColors(accentColor, lightMode);
-        progressView.setColors(accentColor, lightMode);
+        shuffleBtn.setColors(accentColor, lightMode);
+        heartBtn.setColors(accentColor, lightMode);
         lyricsCanvas.setColors(accentColor, lightMode);
+        invalidate();
     }
 
-    private TextView makePillTextView(Context ctx, String label) {
+    private static final class Api21 {
+        static void setTabular(TextView tv) {
+            try {
+                tv.setFontFeatureSettings("tnum");
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private TextView makeTimeTextView(Context ctx) {
         TextView tv = new TextView(ctx);
-        tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setSingleLine(true);
-        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        tv.setTypeface(Typeface.MONOSPACE);
+        if (Build.VERSION.SDK_INT >= 21) {
+            Api21.setTabular(tv);
+        }
         return tv;
+    }
+
+    private LinearLayout.LayoutParams makeCtrlLp(int sizeDp, int rightMarginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.rightMargin = dp(rightMarginDp);
+        return lp;
     }
 
     private void notifyAmbient(int color) {
@@ -616,14 +693,14 @@ public class HanMusicLyricsView extends LinearLayout {
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 
-    private static void setBackgroundDrawableCompat(View v, GradientDrawable d) {
-        if (Build.VERSION.SDK_INT >= 16) v.setBackground(d);
-        else setBgLegacy(v, d);
+    private void clearBackground() {
+        if (Build.VERSION.SDK_INT >= 16) setBackground(null);
+        else clearBgLegacy();
     }
 
     @SuppressWarnings("deprecation")
-    private static void setBgLegacy(View v, GradientDrawable d) {
-        v.setBackgroundDrawable(d);
+    private void clearBgLegacy() {
+        setBackgroundDrawable(null);
     }
 
     private static String formatSourceLabel(String src) {
@@ -657,13 +734,6 @@ public class HanMusicLyricsView extends LinearLayout {
         return Color.argb(0xFF, r, g, b);
     }
 
-    private static int darken(int color, float factor) {
-        return Color.argb(0xFF,
-                clampByte(Math.round(Color.red(color) * factor)),
-                clampByte(Math.round(Color.green(color) * factor)),
-                clampByte(Math.round(Color.blue(color) * factor)));
-    }
-
     private static int clampByte(int v) {
         return v < 0 ? 0 : (v > 255 ? 255 : v);
     }
@@ -672,11 +742,13 @@ public class HanMusicLyricsView extends LinearLayout {
         return s == null ? "" : s.trim();
     }
 
-    // ── Inner custom view: rounded cover + ambient halo / ocean-whale vinyl placeholder ──
+    // ── Centered 92dp rounded-square cover with soft shadow & ocean-vinyl fallback ──
 
     private final class CoverGlowView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
+        private final RectF shadowRect = new RectF();
+        private final RectF arcRect = new RectF();
         private final Rect srcRect = new Rect();
         private final Path clipPath = new Path();
         private final Path whaleTailPath = new Path();
@@ -710,7 +782,7 @@ public class HanMusicLyricsView extends LinearLayout {
 
         void tickSpin(float dtSec) {
             if (art == null && playing) {
-                spinDeg = (spinDeg + dtSec * 18.0f) % 360.0f;
+                spinDeg = (spinDeg + dtSec * 16.0f) % 360.0f;
                 invalidate();
             }
         }
@@ -720,20 +792,28 @@ public class HanMusicLyricsView extends LinearLayout {
             float w = getWidth();
             float h = getHeight();
             if (w <= 0 || h <= 0) return;
-            float cx = w * 0.5f;
-            float cy = h * 0.5f;
-            float inset = dp(4);
 
-            // Soft ambient halo glow behind album square.
+            float side = Math.min(dp(92), Math.min(w, h) - dp(12));
+            float left = (w - side) * 0.5f;
+            float top = (h - side) * 0.5f - dp(1);
+            float radius = dp(16);
+            rect.set(left, top, left + side, top + side);
+
+            // Soft layered drop shadow + subtle ambient color lift underneath cover.
             paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new RadialGradient(cx, cy, Math.max(w, h) * 0.56f,
-                    new int[]{blendAlpha(accent, light ? 0x55 : 0x77), 0x00000000},
+            paint.setShader(null);
+            shadowRect.set(rect.left + dp(2), rect.top + dp(5), rect.right - dp(2), rect.bottom + dp(6));
+            paint.setColor(light ? 0x220A1E3D : 0x55000814);
+            canvas.drawRoundRect(shadowRect, radius, radius, paint);
+
+            float cx = rect.centerX();
+            float cy = rect.centerY();
+            paint.setShader(new RadialGradient(cx, cy + dp(3), side * 0.66f,
+                    new int[]{blendAlpha(accent, light ? 0x33 : 0x4A), 0x00000000},
                     null, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, Math.max(w, h) * 0.56f, paint);
+            canvas.drawCircle(cx, cy + dp(3), side * 0.66f, paint);
             paint.setShader(null);
 
-            rect.set(inset, inset, w - inset, h - inset);
-            float radius = dp(14);
             clipPath.reset();
             clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
 
@@ -742,187 +822,87 @@ public class HanMusicLyricsView extends LinearLayout {
                 canvas.clipPath(clipPath);
                 int bw = art.getWidth();
                 int bh = art.getHeight();
-                int side = Math.min(bw, bh);
-                int sx = (bw - side) / 2;
-                int sy = (bh - side) / 2;
-                srcRect.set(sx, sy, sx + side, sy + side);
+                int crop = Math.min(bw, bh);
+                int sx = (bw - crop) / 2;
+                int sy = (bh - crop) / 2;
+                srcRect.set(sx, sy, sx + crop, sy + crop);
                 canvas.drawBitmap(art, srcRect, rect, paint);
                 canvas.restore();
             } else {
-                // Ocean-whale vinyl placeholder.
                 canvas.save();
                 canvas.clipPath(clipPath);
                 paint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-                        demoVinyl ? 0xFF10306C : 0xFF0E234E, 0xFF071329, Shader.TileMode.CLAMP));
+                        demoVinyl ? 0xFF13367A : 0xFF0F2654, 0xFF071226, Shader.TileMode.CLAMP));
                 canvas.drawRect(rect, paint);
                 paint.setShader(null);
 
-                float discR = rect.width() * 0.42f;
+                float discR = side * 0.40f;
                 canvas.save();
                 canvas.rotate(spinDeg, cx, cy);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(0xFF091428);
+                paint.setColor(0xD8081224);
                 canvas.drawCircle(cx, cy, discR, paint);
 
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(dp(1));
-                paint.setColor(0x2872C9FF);
+                paint.setStrokeWidth(dp(0.8f));
+                paint.setColor(0x2E8ED8FF);
                 canvas.drawCircle(cx, cy, discR * 0.84f, paint);
                 canvas.drawCircle(cx, cy, discR * 0.66f, paint);
                 canvas.drawCircle(cx, cy, discR * 0.48f, paint);
 
-                // Tiny shimmering cyan arc highlight
-                paint.setColor(0x4572D6FF);
-                RectF arc = new RectF(cx - discR * 0.76f, cy - discR * 0.76f, cx + discR * 0.76f, cy + discR * 0.76f);
-                canvas.drawArc(arc, -48, 36, false, paint);
+                paint.setColor(0x4D9CE0FF);
+                arcRect.set(cx - discR * 0.76f, cy - discR * 0.76f, cx + discR * 0.76f, cy + discR * 0.76f);
+                canvas.drawArc(arcRect, -50, 38, false, paint);
                 canvas.restore();
 
-                // Center ocean medallion + whale tail silhouette
                 float centerR = discR * 0.34f;
                 paint.setStyle(Paint.Style.FILL);
                 paint.setShader(new LinearGradient(cx - centerR, cy - centerR, cx + centerR, cy + centerR,
-                        mixColors(accent, 0xFF72D6FF, 0.55f), accent, Shader.TileMode.CLAMP));
+                        mixColors(accent, 0xFF7CE0FF, 0.55f), accent, Shader.TileMode.CLAMP));
                 canvas.drawCircle(cx, cy, centerR, paint);
                 paint.setShader(null);
-
-                drawWhaleTail(canvas, cx, cy, centerR * 0.65f);
+                drawWhaleTail(canvas, cx, cy, centerR * 0.62f);
                 canvas.restore();
             }
 
-            // Crisp translucent glass rim
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1));
-            paint.setColor(light ? 0x33163B70 : 0x44FFFFFF);
+            paint.setStrokeWidth(dp(0.8f));
+            paint.setColor(light ? 0x260E2040 : 0x38FFFFFF);
             canvas.drawRoundRect(rect, radius, radius, paint);
         }
 
         private void drawWhaleTail(Canvas canvas, float cx, float cy, float s) {
             whaleTailPath.reset();
             whaleTailPath.moveTo(cx, cy + s * 0.72f);
-            whaleTailPath.quadTo(cx - s * 0.08f, cy + s * 0.1f, cx - s * 0.92f, cy - s * 0.25f);
+            whaleTailPath.quadTo(cx - s * 0.08f, cy + s * 0.10f, cx - s * 0.92f, cy - s * 0.25f);
             whaleTailPath.quadTo(cx - s * 0.42f, cy - s * 0.56f, cx, cy - s * 0.08f);
             whaleTailPath.quadTo(cx + s * 0.42f, cy - s * 0.56f, cx + s * 0.92f, cy - s * 0.25f);
-            whaleTailPath.quadTo(cx + s * 0.08f, cy + s * 0.1f, cx, cy + s * 0.72f);
+            whaleTailPath.quadTo(cx + s * 0.08f, cy + s * 0.10f, cx, cy + s * 0.72f);
             whaleTailPath.close();
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xF0FFFFFF);
+            paint.setColor(0xF2FFFFFF);
             canvas.drawPath(whaleTailPath, paint);
         }
     }
 
-    // ── Inner custom view: circular frosted glass prev / play-pause / next button ──
+    // ── Slim 3dp crisp white progress bar with 10dp thumb dot ──
 
-    private final class GlassControlButton extends View {
-        static final int KIND_PREV = 0;
-        static final int KIND_PLAY_PAUSE = 1;
-        static final int KIND_NEXT = 2;
-
-        private final int kind;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path tri = new Path();
-        private boolean playing;
-        private int accent = DEFAULT_ACCENT;
-        private boolean light;
-
-        GlassControlButton(Context ctx, int kind) {
-            super(ctx);
-            this.kind = kind;
-            setClickable(true);
-        }
-
-        void setPlaying(boolean p) {
-            playing = p;
-            invalidate();
-        }
-
-        void setColors(int acc, boolean isLight) {
-            accent = acc;
-            light = isLight;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float w = getWidth();
-            float h = getHeight();
-            float cx = w * 0.5f;
-            float cy = h * 0.5f;
-            float r = Math.min(w, h) * 0.5f - dp(1.5f);
-
-            paint.setStyle(Paint.Style.FILL);
-            if (kind == KIND_PLAY_PAUSE) {
-                paint.setShader(new RadialGradient(cx, cy, r * 1.15f,
-                        new int[]{mixColors(accent, 0xFF72D6FF, 0.35f), accent},
-                        null, Shader.TileMode.CLAMP));
-                canvas.drawCircle(cx, cy, r, paint);
-                paint.setShader(null);
-            } else {
-                paint.setColor(light ? 0x1A1E3A6E : 0x26FFFFFF);
-                canvas.drawCircle(cx, cy, r, paint);
-            }
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1));
-            paint.setColor(kind == KIND_PLAY_PAUSE ? 0x66FFFFFF : (light ? 0x331E3A6E : 0x44FFFFFF));
-            canvas.drawCircle(cx, cy, r, paint);
-
-            int iconColor = (kind == KIND_PLAY_PAUSE) ? 0xFFFFFFFF : (light ? 0xFF0E2040 : 0xFFF2F8FF);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(iconColor);
-
-            float s = r * 0.42f;
-            if (kind == KIND_PLAY_PAUSE) {
-                if (playing) {
-                    float barW = s * 0.56f;
-                    float gap = s * 0.32f;
-                    canvas.drawRoundRect(new RectF(cx - gap - barW, cy - s, cx - gap, cy + s), dp(2), dp(2), paint);
-                    canvas.drawRoundRect(new RectF(cx + gap, cy - s, cx + gap + barW, cy + s), dp(2), dp(2), paint);
-                } else {
-                    tri.reset();
-                    tri.moveTo(cx - s * 0.55f, cy - s * 0.95f);
-                    tri.lineTo(cx + s * 1.05f, cy);
-                    tri.lineTo(cx - s * 0.55f, cy + s * 0.95f);
-                    tri.close();
-                    canvas.drawPath(tri, paint);
-                }
-            } else if (kind == KIND_PREV) {
-                canvas.drawRect(cx - s * 0.95f, cy - s * 0.85f, cx - s * 0.62f, cy + s * 0.85f, paint);
-                tri.reset();
-                tri.moveTo(cx + s * 0.85f, cy - s * 0.85f);
-                tri.lineTo(cx - s * 0.48f, cy);
-                tri.lineTo(cx + s * 0.85f, cy + s * 0.85f);
-                tri.close();
-                canvas.drawPath(tri, paint);
-            } else {
-                canvas.drawRect(cx + s * 0.62f, cy - s * 0.85f, cx + s * 0.95f, cy + s * 0.85f, paint);
-                tri.reset();
-                tri.moveTo(cx - s * 0.85f, cy - s * 0.85f);
-                tri.lineTo(cx + s * 0.48f, cy);
-                tri.lineTo(cx - s * 0.85f, cy + s * 0.85f);
-                tri.close();
-                canvas.drawPath(tri, paint);
-            }
-        }
-    }
-
-    // ── Inner custom view: slim gradient progress bar ──
-
-    private final class GradientProgressView extends View {
+    private final class SlimProgressView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF track = new RectF();
         private final RectF fill = new RectF();
         private float progress;
-        private boolean playing;
+        private boolean showThumb;
         private int accent = DEFAULT_ACCENT;
         private boolean light;
 
-        GradientProgressView(Context ctx) {
+        SlimProgressView(Context ctx) {
             super(ctx);
         }
 
-        void setProgress(float p, boolean isPlaying) {
+        void setProgress(float p, boolean hasDuration) {
             progress = p < 0f ? 0f : (p > 1f ? 1f : p);
-            playing = isPlaying;
+            showThumb = hasDuration;
             invalidate();
         }
 
@@ -937,38 +917,195 @@ public class HanMusicLyricsView extends LinearLayout {
             float w = getWidth();
             float h = getHeight();
             if (w <= 0) return;
-            float barH = dp(4);
-            float cy = h * 0.5f;
-            float top = cy - barH * 0.5f;
-            float bot = cy + barH * 0.5f;
-            float pad = dp(4);
 
-            track.set(pad, top, w - pad, bot);
+            float barH = dp(3);
+            float cy = h * 0.5f;
+            float thumbR = dp(5);
+            track.set(thumbR, cy - barH * 0.5f, w - thumbR, cy + barH * 0.5f);
+
             paint.setStyle(Paint.Style.FILL);
-            paint.setShader(null);
-            paint.setColor(light ? 0x261E3A6E : 0x28FFFFFF);
+            paint.setColor(light ? 0x260E2040 : 0x36FFFFFF);
             canvas.drawRoundRect(track, barH * 0.5f, barH * 0.5f, paint);
 
             float fillW = track.width() * progress;
-            if (fillW > 1f) {
-                fill.set(track.left, top, track.left + fillW, bot);
-                paint.setShader(new LinearGradient(track.left, cy, track.right, cy,
-                        accent, 0xFF72D6FF, Shader.TileMode.CLAMP));
+            int fillCol = light ? 0xFF0E2040 : 0xFFFFFFFF;
+            if (fillW > 0.5f) {
+                fill.set(track.left, track.top, track.left + fillW, track.bottom);
+                paint.setColor(fillCol);
                 canvas.drawRoundRect(fill, barH * 0.5f, barH * 0.5f, paint);
-                paint.setShader(null);
+            }
 
+            if (showThumb) {
+                float px = track.left + fillW;
+                paint.setColor(light ? 0x280E2040 : blendAlpha(mixColors(accent, 0xFFFFFFFF, 0.7f), 0x4D));
+                canvas.drawCircle(px, cy, thumbR + dp(2), paint);
+                paint.setColor(fillCol);
+                canvas.drawCircle(px, cy, thumbR, paint);
+            }
+        }
+    }
+
+    // ── Vector Canvas transport buttons (no emoji) ──
+
+    private final class VectorTransportButton extends View {
+        static final int KIND_PREV = 0;
+        static final int KIND_PLAY_PAUSE = 1;
+        static final int KIND_NEXT = 2;
+        static final int KIND_SHUFFLE = 3;
+        static final int KIND_HEART = 4;
+
+        private final int kind;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF oval = new RectF();
+        private boolean playing;
+        private boolean toggled;
+        private int accent = DEFAULT_ACCENT;
+        private boolean light;
+
+        VectorTransportButton(Context ctx, int kind) {
+            super(ctx);
+            this.kind = kind;
+            setClickable(true);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void setPlaying(boolean p) {
+            playing = p;
+            invalidate();
+        }
+
+        void setToggled(boolean t) {
+            toggled = t;
+            invalidate();
+        }
+
+        void setColors(int acc, boolean isLight) {
+            accent = acc;
+            light = isLight;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.5f;
+
+            if (kind == KIND_PLAY_PAUSE) {
+                // Solid crisp white 44dp circle with dark icon (inverted on light mode).
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(light ? 0x220E2040 : 0x40000814);
+                canvas.drawCircle(cx, cy + dp(1.5f), r - dp(0.5f), paint);
+
+                paint.setColor(light ? 0xFF0E2040 : 0xFFFFFFFF);
+                canvas.drawCircle(cx, cy, r - dp(1), paint);
+
+                paint.setColor(light ? 0xFFFFFFFF : 0xFF0B1528);
+                float s = r * 0.34f;
                 if (playing) {
-                    float px = fill.right;
-                    paint.setColor(blendAlpha(0xFF7CE0FF, 0x77));
-                    canvas.drawCircle(px, cy, dp(5.5f), paint);
-                    paint.setColor(0xFFFFFFFF);
-                    canvas.drawCircle(px, cy, dp(2.8f), paint);
+                    float barW = s * 0.52f;
+                    float gap = s * 0.34f;
+                    oval.set(cx - gap - barW, cy - s, cx - gap, cy + s);
+                    canvas.drawRoundRect(oval, dp(1.8f), dp(1.8f), paint);
+                    oval.set(cx + gap, cy - s, cx + gap + barW, cy + s);
+                    canvas.drawRoundRect(oval, dp(1.8f), dp(1.8f), paint);
+                } else {
+                    path.reset();
+                    path.moveTo(cx - s * 0.50f, cy - s * 0.96f);
+                    path.lineTo(cx + s * 1.05f, cy);
+                    path.lineTo(cx - s * 0.50f, cy + s * 0.96f);
+                    path.close();
+                    canvas.drawPath(path, paint);
+                }
+                return;
+            }
+
+            int baseIcon = light ? 0xCC0E2040 : 0xE6FFFFFF;
+            int mutedIcon = light ? 0x8028426A : 0x99DDEEFF;
+            float strokeW = dp(1.7f);
+
+            if (kind == KIND_PREV) {
+                float s = r * 0.42f;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(baseIcon);
+                oval.set(cx - s * 0.95f, cy - s * 0.85f, cx - s * 0.62f, cy + s * 0.85f);
+                canvas.drawRoundRect(oval, dp(1), dp(1), paint);
+                path.reset();
+                path.moveTo(cx + s * 0.82f, cy - s * 0.85f);
+                path.lineTo(cx - s * 0.45f, cy);
+                path.lineTo(cx + s * 0.82f, cy + s * 0.85f);
+                path.close();
+                canvas.drawPath(path, paint);
+            } else if (kind == KIND_NEXT) {
+                float s = r * 0.42f;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(baseIcon);
+                oval.set(cx + s * 0.62f, cy - s * 0.85f, cx + s * 0.95f, cy + s * 0.85f);
+                canvas.drawRoundRect(oval, dp(1), dp(1), paint);
+                path.reset();
+                path.moveTo(cx - s * 0.82f, cy - s * 0.85f);
+                path.lineTo(cx + s * 0.45f, cy);
+                path.lineTo(cx - s * 0.82f, cy + s * 0.85f);
+                path.close();
+                canvas.drawPath(path, paint);
+            } else if (kind == KIND_SHUFFLE) {
+                float s = r * 0.46f;
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(strokeW);
+                paint.setColor(toggled ? mixColors(accent, 0xFF7CE0FF, 0.5f) : mutedIcon);
+                // Two crossing curves + small arrowheads
+                path.reset();
+                path.moveTo(cx - s, cy - s * 0.48f);
+                path.lineTo(cx - s * 0.42f, cy - s * 0.48f);
+                path.cubicTo(cx - s * 0.08f, cy - s * 0.48f, cx + s * 0.08f, cy + s * 0.48f, cx + s * 0.45f, cy + s * 0.48f);
+                path.lineTo(cx + s * 0.92f, cy + s * 0.48f);
+                canvas.drawPath(path, paint);
+
+                path.reset();
+                path.moveTo(cx - s, cy + s * 0.48f);
+                path.lineTo(cx - s * 0.42f, cy + s * 0.48f);
+                path.cubicTo(cx - s * 0.08f, cy + s * 0.48f, cx + s * 0.08f, cy - s * 0.48f, cx + s * 0.45f, cy - s * 0.48f);
+                path.lineTo(cx + s * 0.92f, cy - s * 0.48f);
+                canvas.drawPath(path, paint);
+
+                // Arrow tips
+                path.reset();
+                path.moveTo(cx + s * 0.62f, cy - s * 0.78f);
+                path.lineTo(cx + s * 0.96f, cy - s * 0.48f);
+                path.lineTo(cx + s * 0.62f, cy - s * 0.18f);
+                canvas.drawPath(path, paint);
+
+                path.reset();
+                path.moveTo(cx + s * 0.62f, cy + s * 0.18f);
+                path.lineTo(cx + s * 0.96f, cy + s * 0.48f);
+                path.lineTo(cx + s * 0.62f, cy + s * 0.78f);
+                canvas.drawPath(path, paint);
+            } else if (kind == KIND_HEART) {
+                float s = r * 0.44f;
+                path.reset();
+                path.moveTo(cx, cy + s * 0.85f);
+                path.cubicTo(cx - s * 1.15f, cy + s * 0.18f, cx - s * 1.10f, cy - s * 0.92f, cx, cy - s * 0.30f);
+                path.cubicTo(cx + s * 1.10f, cy - s * 0.92f, cx + s * 1.15f, cy + s * 0.18f, cx, cy + s * 0.85f);
+                path.close();
+                if (toggled) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0xFFFF5E8A);
+                    canvas.drawPath(path, paint);
+                } else {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(strokeW);
+                    paint.setColor(mutedIcon);
+                    canvas.drawPath(path, paint);
                 }
             }
         }
     }
 
-    // ── Inner custom view: 5-line synced lyrics canvas + 14-bar ocean spectrum fallback ──
+    // ── Spacious 5-line synced lyrics canvas + thin cyan/white spectrum fallback ──
 
     private final class SyncedLyricsCanvas extends View {
         private static final int SPEC_BARS = 14;
@@ -984,6 +1121,9 @@ public class HanMusicLyricsView extends LinearLayout {
         private float smoothIdx;
         private long lastFrameElapsed;
         private float phaseSec;
+        private int specGradH;
+        private int specGradColor;
+        private boolean specGradLight;
 
         SyncedLyricsCanvas(Context ctx) {
             super(ctx);
@@ -1005,6 +1145,7 @@ public class HanMusicLyricsView extends LinearLayout {
         void setColors(int acc, boolean isLight) {
             accent = acc;
             light = isLight;
+            specGradColor = 0;
             invalidate();
         }
 
@@ -1072,7 +1213,7 @@ public class HanMusicLyricsView extends LinearLayout {
             long dur = currentDurationMs();
             if (isCurrentlyPlaying()) {
                 updateTimeLabels(pos, dur);
-                progressView.setProgress(dur > 0L ? (float) pos / (float) dur : 0f, true);
+                progressView.setProgress(dur > 0L ? (float) pos / (float) dur : 0f, dur > 0L);
                 coverView.tickSpin(dt);
             }
 
@@ -1090,34 +1231,32 @@ public class HanMusicLyricsView extends LinearLayout {
 
         private boolean drawSyncedLyrics(Canvas canvas, int w, int h, long posMs, float dt) {
             int targetIdx = findActiveIndex(posMs);
-            float alphaLerp = 1.0f - (float) Math.exp(-9.0 * dt);
+            float alphaLerp = 1.0f - (float) Math.exp(-8.5 * dt);
             smoothIdx += (targetIdx - smoothIdx) * alphaLerp;
             boolean settling = Math.abs(targetIdx - smoothIdx) >= 0.002f;
             if (!settling) smoothIdx = targetIdx;
 
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            float lineStep = Math.max(dp(24), Math.min(dp(34), h / 5.0f));
-            float maxTextW = w - dp(16);
+            float lineStep = Math.max(dp(26), Math.min(dp(38), h / 5.0f));
+            float maxTextW = w - dp(8);
 
             int baseIdx = Math.round(smoothIdx);
-            int start = Math.max(0, baseIdx - 3);
-            int end = Math.min(lines.size() - 1, baseIdx + 3);
+            int start = Math.max(0, baseIdx - 2);
+            int end = Math.min(lines.size() - 1, baseIdx + 2);
 
-            int activeCol = light ? 0xFF0A214A : 0xFFF3FAFF;
-            int idleCol = light ? 0xFF3E5980 : 0xFFA5C8E8;
-            int glowCol = mixColors(accent, 0xFF7CE0FF, 0.5f);
+            int activeCol = light ? 0xFF0A214A : 0xFFFFFFFF;
+            int idleCol = light ? 0xFF3E5980 : 0xFFDCEEFF;
+            int glowCol = mixColors(accent, 0xFF7CE0FF, 0.55f);
 
             for (int i = start; i <= end; i++) {
                 float delta = i - smoothIdx;
                 float dist = Math.abs(delta);
-                if (dist > 2.8f) continue;
+                if (dist > 2.6f) continue;
 
                 float y = cy + delta * lineStep;
-                float focus = 1.0f - Math.min(1.0f, dist / 2.6f);
                 boolean isCenter = dist < 0.48f;
-
-                float sp = 11.5f + focus * (isCenter ? 4.0f : 2.2f);
+                float sp = isCenter ? 15.0f : (dist < 1.4f ? 12.0f : 11.5f);
                 float pxSize = TypedValue.applyDimension(
                         TypedValue.COMPLEX_UNIT_SP, sp, getResources().getDisplayMetrics());
 
@@ -1125,9 +1264,9 @@ public class HanMusicLyricsView extends LinearLayout {
                 if (dist < 0.5f) {
                     alpha = 255;
                 } else if (dist < 1.5f) {
-                    alpha = Math.round(255f - (dist - 0.5f) * 115f); // 255 -> 140
+                    alpha = Math.round(255f - (dist - 0.5f) * 105f); // 255 -> 150
                 } else {
-                    alpha = Math.round(140f - (dist - 1.5f) * 90f);  // 140 -> 50
+                    alpha = Math.round(150f - (dist - 1.5f) * 85f);  // 150 -> 65
                 }
                 if (alpha < 0) alpha = 0;
 
@@ -1140,55 +1279,58 @@ public class HanMusicLyricsView extends LinearLayout {
                 if (isCenter) {
                     glowPaint.setTextSize(pxSize);
                     glowPaint.setTypeface(Typeface.DEFAULT_BOLD);
-                    glowPaint.setColor(blendAlpha(glowCol, light ? 0x26 : 0x4A));
+                    glowPaint.setColor(blendAlpha(glowCol, light ? 0x20 : 0x42));
                     canvas.drawText(text, cx, baseline + dp(0.6f), glowPaint);
                     canvas.drawText(text, cx - dp(0.7f), baseline, glowPaint);
                     canvas.drawText(text, cx + dp(0.7f), baseline, glowPaint);
                 }
 
-                int baseColor = isCenter ? activeCol : idleCol;
-                textPaint.setColor(blendAlpha(baseColor, alpha));
+                textPaint.setColor(blendAlpha(isCenter ? activeCol : idleCol, alpha));
                 canvas.drawText(text, cx, baseline, textPaint);
             }
             return settling;
         }
 
         private void drawSpectrum(Canvas canvas, int w, int h) {
-            float sidePad = dp(10);
+            float sidePad = dp(18);
             float availW = w - sidePad * 2;
-            float gap = dp(5);
-            float barW = Math.max(dp(4), (availW - gap * (SPEC_BARS - 1)) / SPEC_BARS);
+            float gap = dp(6);
+            float barW = Math.max(dp(2.5f), Math.min(dp(4.0f), (availW - gap * (SPEC_BARS - 1)) / SPEC_BARS));
             float startX = (w - (barW * SPEC_BARS + gap * (SPEC_BARS - 1))) * 0.5f;
-            float maxBarH = h * 0.62f;
-            float minBarH = dp(6);
-            float baselineY = h * 0.78f;
+            float maxBarH = h * 0.52f;
+            float minBarH = dp(5);
+            float midY = h * 0.44f;
+
+            if (specGradH != h || specGradColor != accent || specGradLight != light) {
+                specGradH = h;
+                specGradColor = accent;
+                specGradLight = light;
+                int topCol = light ? mixColors(accent, 0xFF0E2040, 0.3f) : 0xFFFFFFFF;
+                int botCol = blendAlpha(mixColors(accent, 0xFF7CE0FF, 0.65f), light ? 0x99 : 0xB8);
+                barPaint.setShader(new LinearGradient(0, midY - maxBarH * 0.5f, 0, midY + maxBarH * 0.5f,
+                        topCol, botCol, Shader.TileMode.CLAMP));
+            }
 
             boolean active = isCurrentlyPlaying();
-            int topCol = mixColors(accent, 0xFF7CE0FF, 0.65f);
-            int botCol = blendAlpha(accent, light ? 0xAA : 0xCC);
             barPaint.setStyle(Paint.Style.FILL);
-            barPaint.setShader(new LinearGradient(0, baselineY - maxBarH, 0, baselineY,
-                    topCol, botCol, Shader.TileMode.CLAMP));
-
             for (int i = 0; i < SPEC_BARS; i++) {
                 float normCenter = 1.0f - Math.abs((i - (SPEC_BARS - 1) * 0.5f) / (SPEC_BARS * 0.5f));
-                float wave = 0.5f + 0.5f * (float) Math.sin(phaseSec * (active ? 3.2f : 1.0f) + i * 0.65f)
-                        * (0.65f + 0.35f * (float) Math.cos(phaseSec * (active ? 2.1f : 0.7f) - i * 0.41f));
-                float amp = active ? (0.18f + 0.82f * wave * (0.45f + 0.55f * normCenter))
-                                   : (0.08f + 0.10f * wave * (0.5f + 0.5f * normCenter));
+                float wave = 0.5f + 0.5f * (float) Math.sin(phaseSec * (active ? 3.2f : 1.0f) + i * 0.68f)
+                        * (0.65f + 0.35f * (float) Math.cos(phaseSec * (active ? 2.1f : 0.7f) - i * 0.42f));
+                float amp = active ? (0.16f + 0.84f * wave * (0.45f + 0.55f * normCenter))
+                                   : (0.10f + 0.08f * wave * (0.5f + 0.5f * normCenter));
                 float bh = Math.max(minBarH, maxBarH * amp);
                 float left = startX + i * (barW + gap);
-                barRect.set(left, baselineY - bh, left + barW, baselineY);
+                barRect.set(left, midY - bh * 0.5f, left + barW, midY + bh * 0.5f);
                 canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, barPaint);
             }
-            barPaint.setShader(null);
 
             textPaint.setTextSize(TypedValue.applyDimension(
                     TypedValue.COMPLEX_UNIT_SP, 11.5f, getResources().getDisplayMetrics()));
             textPaint.setTypeface(Typeface.DEFAULT);
-            textPaint.setColor(light ? 0xFF567093 : 0xFF8FB4D8);
-            String hint = realTitle.length() > 0 ? "暂无同步歌词 · 海洋律动" : "等待音乐播放 · 点击「演示歌词」预览";
-            canvas.drawText(hint, w * 0.5f, baselineY + dp(18), textPaint);
+            textPaint.setColor(light ? 0xFF567093 : 0xA8CFE6FA);
+            String hint = realTitle.length() > 0 ? "暂无同步歌词" : "轻点「歌词」试听滚动歌词";
+            canvas.drawText(hint, w * 0.5f, midY + maxBarH * 0.5f + dp(22), textPaint);
         }
 
         private String fitText(String raw, float maxW, float pxSize, boolean bold) {
