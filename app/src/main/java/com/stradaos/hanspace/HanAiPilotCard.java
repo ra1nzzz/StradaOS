@@ -1,0 +1,1126 @@
+package com.stradaos.hanspace;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * HanSpace 3.0 (Concept A · Fluid Glass) left frosted-glass card:
+ * - Transparent outer surface (hosted inside Cristal.Glass over live blurred map)
+ * - Whisper-clean minimal centered header ("车载语音助手" / "Hi, 大肥鱼")
+ * - Subtle top-left MIC icon (wake standby / simulate / customizer) and top-right
+ *   PALETTE icon (1-tap portrait ↔ chibi toggle; long-press full avatar & pet menu)
+ * - Uninterrupted true-to-art WhaleGirlAvatarView hero stage (~60%) + curved glowing
+ *   cyan VoiceWaveView directly underneath
+ * - Airy bottom chat zone (~30%) with 2–3 translucent pill bubbles (tap to compose)
+ * - Full StepAudio 3 Realtime full-duplex, local ASR auto-fallback, 60s ApprovalHandler,
+ *   and live VoiceOrb energy callback for the bottom capsule dock.
+ */
+public class HanAiPilotCard extends LinearLayout {
+
+    public interface Host {
+        void onExpandFullPanel();
+        void onPersonaChanged(boolean whalePersona);
+        void onLayoutOrTelemetryChanged();
+        void onPickCustomAvatarImage();
+        void onVoiceOrbUpdate(float rms, String state);
+    }
+
+    private static final String[] QUICK_PROMPTS = {
+        "把空调调到22度", "导航去附近充电站", "把氛围灯调成冰蓝色",
+        "切换到驻车休憩模式", "恢复默认三栏布局", "大肥鱼你胖了"
+    };
+
+    private static final class ChatEntry {
+        final boolean isUser;
+        String text;
+        String reasoning;
+        final List<String> toolChips = new ArrayList<String>();
+        ChatEntry(boolean isUser, String text) {
+            this.isUser = isUser;
+            this.text = text != null ? text : "";
+            this.reasoning = "";
+        }
+    }
+
+    private final float k;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private boolean light = false;
+    private int accent = HanSpace.SAPPHIRE;
+    private boolean whalePersona = true;
+    private boolean busy = false;
+    private boolean micActive = false;
+    private boolean speakingActive = false;
+    private boolean realtimeActive = false;
+    private ChatEntry activeRealtimeReply;
+    private boolean wakeStandby = false;
+    private String wakeWordCsv = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
+    private boolean wakeEnabled = true;
+    private int continuousSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
+    private boolean allowNoWakeQuick = true;
+    private Host host;
+
+    private final TextView subHeaderTv;
+    private final TextView titleHeaderTv;
+    private final FrameLayout micCornerBtn;
+    private final HanDockIcons.IconView micCornerIc;
+    private final FrameLayout styleCornerBtn;
+    private final HanDockIcons.IconView styleCornerIc;
+    private final WhaleGirlAvatarView avatarView;
+    private final HanDockIcons.VoiceWaveView voiceWave;
+    private final ScrollView chatScroll;
+    private final LinearLayout chatList;
+
+    private final List<ChatEntry> entries = new ArrayList<ChatEntry>();
+    private DshGoVoiceEngine voiceEngine;
+    private DshGoRuntime localFallbackRuntime;
+
+    public HanAiPilotCard(Context c, float scale) {
+        super(c);
+        this.k = scale > 0f ? scale : 1f;
+        setOrientation(VERTICAL);
+        setBackgroundColor(0x00000000);
+        setPadding(px(14), px(14), px(14), px(14));
+
+        SharedPreferences sp = c.getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE);
+        whalePersona = sp.getBoolean(DshGoProviders.PREF_WHALE_PERSONA, true);
+        wakeWordCsv = sp.getString(DshGoProviders.PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD);
+        wakeEnabled = sp.getBoolean(DshGoProviders.PREF_WAKE_ENABLED, true);
+        continuousSec = sp.getInt(DshGoProviders.PREF_CONTINUOUS_DIALOG_SEC, DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC);
+        allowNoWakeQuick = sp.getBoolean(DshGoProviders.PREF_NOWAKE_QUICK, true);
+
+        // ── Minimal Centered Header + Whisper-Subtle Corner Icons ──
+        FrameLayout header = new FrameLayout(c);
+
+        micCornerBtn = new FrameLayout(c);
+        micCornerIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.MIC, HanSpace.textPrimary(light));
+        micCornerIc.setStrokeDp(1.7f);
+        micCornerBtn.addView(micCornerIc, new FrameLayout.LayoutParams(px(15), px(15), Gravity.CENTER));
+        micCornerBtn.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { onWakePillShortTap(); }
+        });
+        micCornerBtn.setOnLongClickListener(new OnLongClickListener() {
+            public boolean onLongClick(View v) {
+                openWakeCustomizerDialog();
+                return true;
+            }
+        });
+        header.addView(micCornerBtn, new FrameLayout.LayoutParams(px(28), px(28), Gravity.START | Gravity.CENTER_VERTICAL));
+
+        LinearLayout titleCol = new LinearLayout(c);
+        titleCol.setOrientation(VERTICAL);
+        titleCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        subHeaderTv = tv("车载语音助手", 10, HanSpace.textSecondary(light), false);
+        subHeaderTv.setSingleLine(true);
+        subHeaderTv.setEllipsize(TextUtils.TruncateAt.END);
+        titleHeaderTv = tv(whalePersona ? "Hi, 大肥鱼" : "Hi, DSHGO", 16, HanSpace.textPrimary(light), true);
+        titleHeaderTv.setSingleLine(true);
+        titleHeaderTv.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { setPersona(!whalePersona); }
+        });
+        titleCol.addView(subHeaderTv);
+        LayoutParams thLp = new LayoutParams(-2, -2);
+        thLp.topMargin = px(2);
+        titleCol.addView(titleHeaderTv, thLp);
+        header.addView(titleCol, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+        styleCornerBtn = new FrameLayout(c);
+        styleCornerIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.PALETTE, HanSpace.textPrimary(light));
+        styleCornerIc.setStrokeDp(1.7f);
+        styleCornerBtn.addView(styleCornerIc, new FrameLayout.LayoutParams(px(15), px(15), Gravity.CENTER));
+        styleCornerBtn.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { quickToggleAvatarStyle(); }
+        });
+        styleCornerBtn.setOnLongClickListener(new OnLongClickListener() {
+            public boolean onLongClick(View v) {
+                openStyleMenu();
+                return true;
+            }
+        });
+        header.addView(styleCornerBtn, new FrameLayout.LayoutParams(px(28), px(28), Gravity.END | Gravity.CENTER_VERTICAL));
+
+        addView(header, new LayoutParams(-1, -2));
+
+        // ── Large Uninterrupted Whale-Girl Hero Stage (~60%) ──
+        FrameLayout avatarStage = new FrameLayout(c);
+        avatarView = new WhaleGirlAvatarView(c);
+        avatarView.setAmbientAccent(accent);
+        String savedStyle = c.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .getString(WhaleGirlAvatarView.PREF_AVATAR_STYLE, WhaleGirlAvatarView.MODE_PORTRAIT);
+        avatarView.setAvatarStyle(savedStyle);
+        avatarView.setOnAvatarInteractionListener(new WhaleGirlAvatarView.OnAvatarInteractionListener() {
+            public void onAvatarTapped(String bubbleText) {
+                if (bubbleText != null && bubbleText.length() > 0 && entries.size() <= 1) {
+                    appendAssistantBubble(bubbleText, "");
+                }
+            }
+        });
+        avatarStage.addView(avatarView, new FrameLayout.LayoutParams(-1, -1));
+
+        // Curved glowing cyan audio-reactive voice waveform flush at bottom edge of portrait
+        voiceWave = new HanDockIcons.VoiceWaveView(c);
+        voiceWave.setAccentColor(HanSpace.SAPPHIRE);
+        avatarStage.addView(voiceWave, new FrameLayout.LayoutParams(-1, px(26), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+
+        LayoutParams avLp = new LayoutParams(-1, 0, 0.62f);
+        avLp.topMargin = px(4);
+        addView(avatarStage, avLp);
+
+        // ── Airy Translucent Pill Chat Zone (~30%, tap to compose) ──
+        chatScroll = new ScrollView(c);
+        chatScroll.setVerticalScrollBarEnabled(false);
+        chatScroll.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { openPromptDialog(); }
+        });
+        chatList = new LinearLayout(c);
+        chatList.setOrientation(VERTICAL);
+        chatList.setPadding(px(2), px(8), px(2), px(2));
+        chatList.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { openPromptDialog(); }
+        });
+        chatScroll.addView(chatList, new FrameLayout.LayoutParams(-1, -2));
+
+        LayoutParams scLp = new LayoutParams(-1, 0, 0.30f);
+        scLp.topMargin = px(4);
+        addView(chatScroll, scLp);
+
+        // Starter airy welcome bubbles (clean museum-grade resting state)
+        if (whalePersona) {
+            entries.add(new ChatEntry(false, "主人好呀～点这里或下方蓝色光球，就可以和我说话啦。"));
+        } else {
+            entries.add(new ChatEntry(false, "DSHGO 已就绪，点击消息区或语音光球开始对话。"));
+        }
+        rebuildChatViews();
+        initVoiceEngine(sp.getString(DshGoProviders.PREF_VOICE_MODE, DshGoVoiceEngine.MODE_AUTO));
+        applyPalette();
+    }
+
+    public void setHost(Host host) {
+        this.host = host;
+    }
+
+    public void setLightMode(boolean light) {
+        if (this.light == light) return;
+        this.light = light;
+        applyPalette();
+        rebuildChatViews();
+    }
+
+    public void setAmbientAccent(int accent) {
+        this.accent = accent | 0xFF000000;
+        avatarView.setAmbientAccent(this.accent);
+        voiceWave.setAccentColor(this.accent);
+        applyPalette();
+    }
+
+    public void setVehicleSpeedKmh(float kmh) {
+        avatarView.setVehicleSpeedKmh(kmh);
+    }
+
+    public void triggerEmotion(WhaleAvatarEngine.ExpressionKind kind, float intensity) {
+        avatarView.setExpression(kind, intensity);
+    }
+
+    public void reloadAvatarStyle() {
+        String st = getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .getString(WhaleGirlAvatarView.PREF_AVATAR_STYLE, WhaleGirlAvatarView.MODE_PORTRAIT);
+        avatarView.reloadCustomAvatar();
+        avatarView.setAvatarStyle(st);
+    }
+
+    public void quickToggleAvatarStyle() {
+        String cur = avatarView.getAvatarStyle();
+        String next = WhaleGirlAvatarView.MODE_CHIBI.equals(cur)
+            ? WhaleGirlAvatarView.MODE_PORTRAIT : WhaleGirlAvatarView.MODE_CHIBI;
+        saveAndApplyAvatarStyle(next);
+        Toast.makeText(getContext(), WhaleGirlAvatarView.MODE_CHIBI.equals(next)
+            ? "已切换：Q版大肥鱼（15 套动态精灵）" : "已切换：二次元半身立绘（默认）", Toast.LENGTH_SHORT).show();
+    }
+
+    public void openStyleMenu() {
+        final String[] items = {
+            "二次元半身立绘（默认）",
+            "Q版大肥鱼（DSH 15套动画）",
+            "导入自定义图片",
+            "🍗 投喂大肥鱼",
+            "🎾 陪大肥鱼玩耍",
+            "展开完整对话面板"
+        };
+        new AlertDialog.Builder(getContext())
+            .setTitle("大肥鱼形象与互动")
+            .setItems(items, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    if (w == 0) saveAndApplyAvatarStyle(WhaleGirlAvatarView.MODE_PORTRAIT);
+                    else if (w == 1) saveAndApplyAvatarStyle(WhaleGirlAvatarView.MODE_CHIBI);
+                    else if (w == 2) { if (host != null) host.onPickCustomAvatarImage(); }
+                    else if (w == 3) {
+                        avatarView.triggerPetAction("eat");
+                        avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.HAPPY, 0.95f);
+                        appendAssistantBubble("唔姆唔姆～热腾腾的白米饭最棒啦！", "");
+                    } else if (w == 4) {
+                        avatarView.triggerPetAction("play");
+                        avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.HAPPY, 1.0f);
+                        appendAssistantBubble("嘿嘿，转个圈圈给主人看～", "");
+                    } else if (host != null) {
+                        host.onExpandFullPanel();
+                    }
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void saveAndApplyAvatarStyle(String style) {
+        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .edit().putString(WhaleGirlAvatarView.PREF_AVATAR_STYLE, style).apply();
+        avatarView.setAvatarStyle(style);
+    }
+
+    public void setPersona(boolean whale) {
+        this.whalePersona = whale;
+        titleHeaderTv.setText(whale ? "Hi, 大肥鱼" : "Hi, DSHGO");
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE);
+            sp.edit().putBoolean(DshGoProviders.PREF_WHALE_PERSONA, whale).apply();
+            DshGoProviders.Config cfg = DshGoProviders.loadConfig(getContext());
+            cfg.whalePersona = whale;
+            DshGoProviders.saveConfig(getContext(), cfg);
+            DshGoRuntime rt = DshGoService.getRuntime();
+            if (rt != null) rt.setConfig(cfg);
+            if (localFallbackRuntime != null) localFallbackRuntime.setConfig(cfg);
+        } catch (Throwable ignored) { }
+        avatarView.setExpression(whale ? WhaleAvatarEngine.ExpressionKind.HAPPY : WhaleAvatarEngine.ExpressionKind.NEUTRAL, 0.8f);
+        if (host != null) host.onPersonaChanged(whale);
+    }
+
+    public void syncVoiceMode(String mode) {
+        if (voiceEngine != null) {
+            voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(mode));
+        }
+    }
+
+    public void reloadVoiceSettings() {
+        DshGoProviders.Config cfg = DshGoProviders.loadConfig(getContext());
+        if (voiceEngine != null) {
+            voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(cfg.voiceMode));
+        }
+        reloadWakeConfig();
+    }
+
+    public void openWakeTestDialog() {
+        openWakeSimulateDialog();
+    }
+
+    public void toggleVoice() {
+        if (voiceEngine == null) {
+            openPromptDialog();
+            return;
+        }
+        if (realtimeActive || voiceEngine.isRealtimeSessionActive()) {
+            voiceEngine.stopRealtimeSession("已挂断实时语音，回到待命");
+            realtimeActive = false;
+            activeRealtimeReply = null;
+            micActive = false;
+            speakingActive = false;
+            avatarView.setSyntheticSpeaking(false);
+            updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+            return;
+        }
+        if (speakingActive) {
+            interruptSpeech();
+            return;
+        }
+        if (micActive) {
+            voiceEngine.stopListening();
+            micActive = false;
+            updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+        } else {
+            voiceEngine.startListening();
+        }
+    }
+
+    public void interruptSpeech() {
+        if (voiceEngine != null) voiceEngine.interruptSpeech();
+        speakingActive = false;
+        avatarView.setSyntheticSpeaking(false);
+        updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+    }
+
+    public void submitPrompt(String rawPrompt) {
+        final String prompt = rawPrompt != null ? rawPrompt.trim() : "";
+        if (prompt.length() == 0) return;
+
+        if (voiceEngine != null) {
+            DshGoLocalReflex.Decision dec = voiceEngine.getReflex().evaluate(
+                prompt, speakingActive, busy, false, System.currentTimeMillis());
+            if (dec.kind == DshGoLocalReflex.CommandKind.STOP_SPEECH) {
+                interruptSpeech();
+                return;
+            }
+        }
+        if (busy) {
+            Toast.makeText(getContext(), "大肥鱼正在思考上一条指令，请稍等～", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (prompt.contains("你胖") || prompt.contains("肥鱼")) {
+            avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.SHY_TSUNDERE, 1.0f);
+        } else {
+            avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.THINKING_UP, 0.7f);
+        }
+        avatarView.getEngine().setAttention(WhaleAvatarEngine.AttentionTarget.THINK_UP);
+
+        appendEntry(new ChatEntry(true, prompt));
+        final ChatEntry reply = new ChatEntry(false, "思考中…");
+        appendEntry(reply);
+        busy = true;
+        updateStateUi(WhaleAvatarEngine.AvatarState.THINKING, "正在思考…");
+
+        final Context appCtx = getContext().getApplicationContext();
+        DshGoCarBinder.bind(appCtx);
+        new Thread(new Runnable() {
+            public void run() {
+                final DshGoRuntime rt = resolveRuntime(appCtx);
+                final StringBuilder textBuf = new StringBuilder();
+                final StringBuilder reasonBuf = new StringBuilder();
+                final boolean[] speechScheduled = {false};
+                DshGoRuntime.RunResult res = rt.run(prompt, new DshGoRuntime.EventListener() {
+                    public void onTextDelta(final String delta) {
+                        if (delta == null || delta.length() == 0) return;
+                        textBuf.append(delta);
+                        if (voiceEngine != null) voiceEngine.speakStreamingDelta(delta);
+                        final String curTxt = textBuf.toString();
+                        ui.post(new Runnable() {
+                            public void run() {
+                                reply.text = curTxt;
+                                if (!speechScheduled[0] && curTxt.length() >= 4) {
+                                    speechScheduled[0] = true;
+                                    avatarView.scheduleSpeechText(curTxt);
+                                }
+                                avatarView.setSyntheticSpeaking(true);
+                                updateStateUi(WhaleAvatarEngine.AvatarState.SPEAKING, "正在播报…");
+                                rebuildChatViews();
+                            }
+                        });
+                    }
+
+                    public void onReasoningDelta(String delta) {
+                        if (delta == null) return;
+                        reasonBuf.append(delta);
+                        final String curR = reasonBuf.toString();
+                        ui.post(new Runnable() {
+                            public void run() {
+                                reply.reasoning = curR;
+                                rebuildChatViews();
+                            }
+                        });
+                    }
+
+                    public void onToolStart(final String toolName, JSONObject args) {
+                        ui.post(new Runnable() {
+                            public void run() {
+                                updateStateUi(WhaleAvatarEngine.AvatarState.WORKING, "正在执行 " + shortToolLabel(toolName));
+                                avatarView.getEngine().setAttention(
+                                    "amap_nav".equals(toolName) || "china_navigate".equals(toolName)
+                                        ? WhaleAvatarEngine.AttentionTarget.MAP_CENTER
+                                        : "china_play_music".equals(toolName)
+                                            ? WhaleAvatarEngine.AttentionTarget.MUSIC_RIGHT
+                                            : WhaleAvatarEngine.AttentionTarget.USER);
+                            }
+                        });
+                    }
+
+                    public void onToolEnd(final String toolName, final JSONObject result) {
+                        final String chip = (result != null && result.optBoolean("ok", true) ? "✓ " : "! ")
+                            + shortToolLabel(toolName);
+                        ui.post(new Runnable() {
+                            public void run() {
+                                reply.toolChips.add(chip);
+                                rebuildChatViews();
+                                if (host != null) host.onLayoutOrTelemetryChanged();
+                            }
+                        });
+                    }
+
+                    public void onDone(DshGoRuntime.RunResult result) { }
+                    public void onError(String error) { }
+                });
+                if (voiceEngine != null) voiceEngine.flushSpeech();
+                final DshGoRuntime.RunResult finalRes = res;
+                ui.post(new Runnable() {
+                    public void run() {
+                        busy = false;
+                        if (finalRes != null && finalRes.ok) {
+                            if (finalRes.text != null && finalRes.text.length() > 0) reply.text = finalRes.text;
+                            if (finalRes.reasoning != null && finalRes.reasoning.length() > 0) reply.reasoning = finalRes.reasoning;
+                            if (reply.text.length() == 0) reply.text = "搞定啦～";
+                            avatarView.scheduleSpeechText(reply.text);
+                            avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.SMILE, 0.8f);
+                            updateStateUi(WhaleAvatarEngine.AvatarState.SUCCESS, "已完成");
+                            if (host != null) host.onLayoutOrTelemetryChanged();
+                        } else {
+                            String err = finalRes != null && finalRes.error.length() > 0 ? finalRes.error : "调用失败";
+                            reply.text = "呜…出错啦：" + err;
+                            avatarView.scheduleSpeechText(reply.text);
+                            avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.ALERT, 0.9f);
+                            updateStateUi(WhaleAvatarEngine.AvatarState.ERROR, "调用异常");
+                        }
+                        avatarView.setSyntheticSpeaking(false);
+                        avatarView.getEngine().setAttention(WhaleAvatarEngine.AttentionTarget.USER);
+                        rebuildChatViews();
+                        ui.postDelayed(new Runnable() {
+                            public void run() {
+                                if (!busy && !micActive && !speakingActive && !realtimeActive) {
+                                    updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+                                }
+                            }
+                        }, 1800);
+                    }
+                });
+            }
+        }, "HanAiPilotTurn").start();
+    }
+
+    public void release() {
+        ui.removeCallbacksAndMessages(null);
+        if (voiceEngine != null) {
+            try { voiceEngine.release(); } catch (Throwable ignored) { }
+            voiceEngine = null;
+        }
+        if (localFallbackRuntime != null) {
+            try { localFallbackRuntime.close(); } catch (Throwable ignored) { }
+            localFallbackRuntime = null;
+        }
+        avatarView.release();
+    }
+
+    private DshGoRuntime resolveRuntime(Context appCtx) {
+        DshGoRuntime svcRt = DshGoService.getRuntime();
+        if (svcRt != null) return svcRt;
+        if (localFallbackRuntime == null) {
+            File dir = new File(appCtx.getFilesDir(), "dshgo_sessions");
+            DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
+            if (DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) && (cfg.apiKey == null || cfg.apiKey.trim().length() == 0)) {
+                cfg.mode = DshGoProviders.MODE_OFFLINE;
+            }
+            localFallbackRuntime = new DshGoRuntime(dir, cfg);
+        } else {
+            DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
+            if (DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) && (cfg.apiKey == null || cfg.apiKey.trim().length() == 0)) {
+                cfg.mode = DshGoProviders.MODE_OFFLINE;
+            }
+            localFallbackRuntime.setConfig(cfg);
+        }
+        return localFallbackRuntime;
+    }
+
+    private void initVoiceEngine(String mode) {
+        try {
+            voiceEngine = new DshGoVoiceEngine(getContext().getApplicationContext(), new DshGoVoiceEngine.Listener() {
+                public void onStateChanged(final String state) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if ("listening".equals(state)) {
+                                micActive = true;
+                                speakingActive = false;
+                                updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, "倾听中…");
+                            } else if ("speaking".equals(state)) {
+                                speakingActive = true;
+                                updateStateUi(WhaleAvatarEngine.AvatarState.SPEAKING, "播报中…");
+                            } else {
+                                micActive = false;
+                                speakingActive = false;
+                                if (!busy && !realtimeActive) updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+                            }
+                            emitOrb(0f, state);
+                        }
+                    });
+                }
+
+                public void onMicRms(final float rms) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            avatarView.feedMicEnergy(rms);
+                            voiceWave.setEnergy(rms);
+                            voiceWave.setActive(micActive || realtimeActive || speakingActive);
+                            emitOrb(rms, realtimeActive ? "realtime" : "listening");
+                        }
+                    });
+                }
+
+                public void onTtsRms(final float rms) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            avatarView.feedMicEnergy(rms);
+                            voiceWave.setEnergy(rms);
+                            voiceWave.setActive(rms > 0.02f || speakingActive || realtimeActive);
+                            emitOrb(rms, realtimeActive ? "realtime" : "speaking");
+                        }
+                    });
+                }
+
+                public void onPartialTranscript(final String text) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (text != null && text.length() > 0) subHeaderTv.setText(text);
+                        }
+                    });
+                }
+
+                public void onFinalTranscript(final String text) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (voiceEngine != null && (realtimeActive || voiceEngine.isRealtimeSessionActive())) return;
+                            if (text != null && text.trim().length() > 0) submitPrompt(text);
+                        }
+                    });
+                }
+
+                public void onAssistantAudioDelta(byte[] pcm16, int len) {
+                    avatarView.feedPcm16(pcm16, len);
+                }
+
+                public void onAssistantTranscriptDelta(final String delta) {
+                    if (delta == null || delta.length() == 0) return;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (activeRealtimeReply == null) {
+                                activeRealtimeReply = new ChatEntry(false, "");
+                                appendEntry(activeRealtimeReply);
+                            }
+                            activeRealtimeReply.text = activeRealtimeReply.text + delta;
+                            avatarView.scheduleSpeechText(delta);
+                            avatarView.setState(WhaleAvatarEngine.AvatarState.SPEAKING);
+                            rebuildChatViews();
+                        }
+                    });
+                }
+
+                public void onBargeIn() {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            speakingActive = false;
+                            activeRealtimeReply = null;
+                            avatarView.setSyntheticSpeaking(false);
+                            updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, realtimeActive ? "🟢 实时倾听" : "倾听中…");
+                        }
+                    });
+                }
+
+                public void onError(final String msg) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            micActive = false;
+                            emitOrb(0f, "error");
+                            if (msg != null && msg.length() > 0) {
+                                Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    });
+                }
+            });
+            voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(mode));
+            voiceEngine.setRealtimeEventListener(new DshGoVoiceEngine.RealtimeEventListener() {
+                public void onRealtimeSessionState(final boolean active, final String label, final int elapsedSec) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            realtimeActive = active;
+                            voiceWave.setActive(active || micActive || speakingActive);
+                            if (!active) {
+                                activeRealtimeReply = null;
+                                if (!busy && !micActive && !speakingActive) {
+                                    updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+                                }
+                            } else {
+                                int mm = elapsedSec / 60;
+                                int ss = elapsedSec % 60;
+                                subHeaderTv.setText(String.format(Locale.US, "🟢 实时通话 %02d:%02d", mm, ss));
+                                subHeaderTv.setTextColor(0xFF2CE6B3);
+                                emitOrb(0.28f, "realtime");
+                            }
+                        }
+                    });
+                }
+
+                public void onRealtimeUserTranscript(final String text) {
+                    if (text == null || text.trim().length() == 0) return;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            activeRealtimeReply = null;
+                            appendEntry(new ChatEntry(true, text.trim()));
+                        }
+                    });
+                }
+
+                public void onRealtimeThinkingDelta(final String delta) {
+                    if (delta == null || delta.length() == 0) return;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (activeRealtimeReply == null) {
+                                activeRealtimeReply = new ChatEntry(false, "");
+                                appendEntry(activeRealtimeReply);
+                            }
+                            activeRealtimeReply.reasoning = activeRealtimeReply.reasoning + delta;
+                            avatarView.setState(WhaleAvatarEngine.AvatarState.THINKING);
+                            rebuildChatViews();
+                        }
+                    });
+                }
+
+                public void onRealtimeToolEvent(final String toolName, final boolean done, final String summary) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (activeRealtimeReply == null) {
+                                activeRealtimeReply = new ChatEntry(false, "");
+                                appendEntry(activeRealtimeReply);
+                            }
+                            activeRealtimeReply.toolChips.add((done ? "✓ " : "… ") + shortToolLabel(toolName));
+                            rebuildChatViews();
+                            if (done && host != null) host.onLayoutOrTelemetryChanged();
+                        }
+                    });
+                }
+
+                public void onRealtimeFallbackToLocal(final String reason) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            realtimeActive = false;
+                            activeRealtimeReply = null;
+                            subHeaderTv.setText("🎙 本地ASR降级");
+                            subHeaderTv.setTextColor(0xFFF6C344);
+                            emitOrb(0f, "idle");
+                            if (reason != null && reason.length() > 0) {
+                                Toast.makeText(getContext(), reason, Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    });
+                }
+            });
+            voiceEngine.setApprovalHandler(new DshGoSafetyGate.ApprovalHandler() {
+                public boolean approve(final String toolName, final JSONObject args, final String reason, final long timeoutMs) {
+                    final boolean[] result = {false};
+                    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                    final AlertDialog[] holder = new AlertDialog[1];
+                    ui.post(new Runnable() {
+                        public void run() {
+                            try {
+                                String title = "高风险语音操作确认：" + shortToolLabel(toolName);
+                                String msg = (reason != null && reason.length() > 0 ? reason : "涉及车辆安全状态变更，请驾驶员确认执行。")
+                                    + "\n\n（未操作将在 " + Math.max(10, timeoutMs / 1000L) + " 秒后自动取消）";
+                                AlertDialog dlg = new AlertDialog.Builder(getContext())
+                                    .setTitle(title)
+                                    .setMessage(msg)
+                                    .setCancelable(false)
+                                    .setPositiveButton("确认执行", new DialogInterface.OnClickListener() {
+                                        public void onClick(DialogInterface d, int w) {
+                                            result[0] = true;
+                                            latch.countDown();
+                                        }
+                                    })
+                                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                        public void onClick(DialogInterface d, int w) {
+                                            result[0] = false;
+                                            latch.countDown();
+                                        }
+                                    })
+                                    .create();
+                                holder[0] = dlg;
+                                dlg.show();
+                            } catch (Throwable ignored) {
+                                latch.countDown();
+                            }
+                        }
+                    });
+                    try {
+                        long waitMs = timeoutMs > 0L ? Math.min(60000L, timeoutMs) : 60000L;
+                        latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ignored) { }
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (holder[0] != null && holder[0].isShowing()) {
+                                try { holder[0].dismiss(); } catch (Throwable ignored) { }
+                            }
+                        }
+                    });
+                    return result[0];
+                }
+            });
+            voiceEngine.setWakeListener(new DshGoVoiceEngine.WakeListener() {
+                public void onWakeTriggered(final String wakeWord, final String remainderCommand, final boolean noWakeQuick) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.SURPRISED, 0.9f);
+                            avatarView.getEngine().setAttention(WhaleAvatarEngine.AttentionTarget.USER);
+                            if (remainderCommand != null && remainderCommand.trim().length() > 0) {
+                                String rem = remainderCommand.trim();
+                                if (voiceEngine != null && (realtimeActive || voiceEngine.isRealtimeSessionActive())) {
+                                    voiceEngine.sendRealtimeTextTurn(rem);
+                                } else {
+                                    submitPrompt(rem);
+                                }
+                            } else {
+                                updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, "我在听～");
+                                avatarView.scheduleSpeechText("主人，我在听呢～");
+                                if (voiceEngine != null) voiceEngine.startListening();
+                            }
+                        }
+                    });
+                }
+
+                public void onStandbyStateChanged(final boolean standbyActive, final String statusText) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            wakeStandby = standbyActive;
+                            styleCornerIcons();
+                        }
+                    });
+                }
+            });
+            voiceEngine.setWakeConfig(wakeWordCsv, wakeEnabled, continuousSec, allowNoWakeQuick);
+            if (wakeEnabled) voiceEngine.startWakeStandby();
+        } catch (Throwable ignored) {
+            voiceEngine = null;
+        }
+    }
+
+    public void wakeFromHardwareButton() {
+        avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.HAPPY, 0.9f);
+        avatarView.getEngine().setAttention(WhaleAvatarEngine.AttentionTarget.USER);
+        if (realtimeActive && voiceEngine != null) {
+            toggleVoice();
+            return;
+        }
+        if (speakingActive) {
+            interruptSpeech();
+            return;
+        }
+        if (voiceEngine != null) {
+            updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, "倾听中…");
+            voiceEngine.startListening();
+        } else {
+            openPromptDialog();
+        }
+    }
+
+    public void triggerSimulatedWake(String phrase) {
+        String p = (phrase != null && phrase.trim().length() > 0)
+            ? phrase.trim() : (firstWakeWord() + "，把空调调到22度");
+        if (voiceEngine != null) {
+            voiceEngine.simulateWakePhrase(p);
+        } else {
+            DshGoWakeWordMatcher.MatchResult mr = DshGoWakeWordMatcher.match(p, wakeWordCsv, allowNoWakeQuick);
+            if (mr.matched && mr.remainderCommand.length() > 0) submitPrompt(mr.remainderCommand);
+            else if (mr.matched) openPromptDialog();
+            else submitPrompt(p);
+        }
+    }
+
+    public void reloadWakeConfig() {
+        SharedPreferences sp = getContext().getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE);
+        wakeWordCsv = sp.getString(DshGoProviders.PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD);
+        wakeEnabled = sp.getBoolean(DshGoProviders.PREF_WAKE_ENABLED, true);
+        continuousSec = sp.getInt(DshGoProviders.PREF_CONTINUOUS_DIALOG_SEC, DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC);
+        allowNoWakeQuick = sp.getBoolean(DshGoProviders.PREF_NOWAKE_QUICK, true);
+        if (voiceEngine != null) {
+            voiceEngine.setWakeConfig(wakeWordCsv, wakeEnabled, continuousSec, allowNoWakeQuick);
+            if (wakeEnabled) voiceEngine.startWakeStandby();
+            else voiceEngine.stopWakeStandby();
+        }
+        styleCornerIcons();
+    }
+
+    private void onWakePillShortTap() {
+        boolean asrOk = false;
+        try { asrOk = android.speech.SpeechRecognizer.isRecognitionAvailable(getContext()); } catch (Throwable ignored) { }
+        if (!asrOk) {
+            openWakeSimulateDialog();
+            return;
+        }
+        wakeEnabled = !wakeEnabled;
+        getContext().getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE)
+            .edit().putBoolean(DshGoProviders.PREF_WAKE_ENABLED, wakeEnabled).apply();
+        reloadWakeConfig();
+        Toast.makeText(getContext(), wakeEnabled ? ("已开启语音唤醒「" + firstWakeWord() + "」") : "已关闭语音唤醒待命", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openWakeSimulateDialog() {
+        final EditText et = new EditText(getContext());
+        et.setSingleLine(true);
+        et.setText(firstWakeWord() + "，把空调调到22度");
+        FrameLayout wrap = new FrameLayout(getContext());
+        int pad = px(18);
+        wrap.setPadding(pad, px(10), pad, 0);
+        wrap.addView(et);
+        new AlertDialog.Builder(getContext())
+            .setTitle("模拟语音唤醒测试")
+            .setMessage("输入唤醒短语体验一句话直达控制（长按左上角麦克风图标可自定义唤醒词）。")
+            .setView(wrap)
+            .setPositiveButton("触发唤醒", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { triggerSimulatedWake(et.getText().toString()); }
+            })
+            .setNeutralButton("自定义唤醒词", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { openWakeCustomizerDialog(); }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    public void openWakeCustomizerDialog() {
+        final LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(VERTICAL);
+        int pad = px(18);
+        box.setPadding(pad, px(10), pad, 0);
+
+        box.addView(tv("唤醒词（逗号分隔，2–16 字）：", 12, HanSpace.textPrimary(false), true));
+        final EditText wordsEt = new EditText(getContext());
+        wordsEt.setSingleLine(true);
+        wordsEt.setText(wakeWordCsv);
+        box.addView(wordsEt);
+
+        final android.widget.CheckBox cbEnabled = new android.widget.CheckBox(getContext());
+        cbEnabled.setText("开启语音唤醒待命");
+        cbEnabled.setChecked(wakeEnabled);
+        box.addView(cbEnabled);
+
+        final android.widget.CheckBox cbNoWake = new android.widget.CheckBox(getContext());
+        cbNoWake.setText("允许免唤醒快捷控车（仅限安全指令）");
+        cbNoWake.setChecked(allowNoWakeQuick);
+        box.addView(cbNoWake);
+
+        box.addView(tv("连续对话窗口（5–30 秒）：", 12, HanSpace.textPrimary(false), true));
+        final EditText secEt = new EditText(getContext());
+        secEt.setSingleLine(true);
+        secEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+        secEt.setText(String.valueOf(continuousSec));
+        box.addView(secEt);
+
+        new AlertDialog.Builder(getContext())
+            .setTitle("自定义唤醒词设置")
+            .setView(box)
+            .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) {
+                    String norm = DshGoWakeWordMatcher.normalizeWakeWordCsvString(wordsEt.getText().toString());
+                    int sec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
+                    try { sec = Integer.parseInt(secEt.getText().toString().trim()); } catch (Throwable ignored) { }
+                    if (sec < 5) sec = 5;
+                    if (sec > 30) sec = 30;
+                    getContext().getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE).edit()
+                        .putString(DshGoProviders.PREF_WAKE_WORD, norm)
+                        .putBoolean(DshGoProviders.PREF_WAKE_ENABLED, cbEnabled.isChecked())
+                        .putBoolean(DshGoProviders.PREF_NOWAKE_QUICK, cbNoWake.isChecked())
+                        .putInt(DshGoProviders.PREF_CONTINUOUS_DIALOG_SEC, sec)
+                        .apply();
+                    reloadWakeConfig();
+                    Toast.makeText(getContext(), "已保存唤醒词：" + norm, Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNeutralButton("测试唤醒", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { openWakeSimulateDialog(); }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void openPromptDialog() {
+        final EditText et = new EditText(getContext());
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT);
+        et.setHint(whalePersona ? "和鲸鱼娘说点什么… 例如：把空调调到22度" : "输入指令…");
+        FrameLayout wrap = new FrameLayout(getContext());
+        int pad = px(18);
+        wrap.setPadding(pad, px(10), pad, 0);
+        wrap.addView(et);
+        new AlertDialog.Builder(getContext())
+            .setTitle(whalePersona ? "Hi, 大肥鱼" : "DSHGO 智能副驾")
+            .setView(wrap)
+            .setPositiveButton("发送", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { submitPrompt(et.getText().toString()); }
+            })
+            .setNeutralButton("快捷指令", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { openQuickPromptSheet(); }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void openQuickPromptSheet() {
+        new AlertDialog.Builder(getContext())
+            .setTitle("常用车控与互动")
+            .setItems(QUICK_PROMPTS, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) { submitPrompt(QUICK_PROMPTS[which]); }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void appendAssistantBubble(String text, String reasoning) {
+        ChatEntry e = new ChatEntry(false, text);
+        e.reasoning = reasoning != null ? reasoning : "";
+        appendEntry(e);
+    }
+
+    private void appendEntry(ChatEntry e) {
+        entries.add(e);
+        while (entries.size() > 8) entries.remove(0);
+        rebuildChatViews();
+    }
+
+    private void rebuildChatViews() {
+        chatList.removeAllViews();
+        Context c = getContext();
+        int start = Math.max(0, entries.size() - 3);
+        for (int i = start; i < entries.size(); i++) {
+            ChatEntry e = entries.get(i);
+            LinearLayout wrap = new LinearLayout(c);
+            wrap.setOrientation(VERTICAL);
+            wrap.setGravity(e.isUser ? Gravity.END : Gravity.START);
+            LinearLayout bubble = new LinearLayout(c);
+            bubble.setOrientation(VERTICAL);
+            bubble.setPadding(px(12), px(8), px(12), px(8));
+            bubble.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) { openPromptDialog(); }
+            });
+            int bg = e.isUser
+                ? (light ? 0xD8E2ECFA : 0x6622324A)
+                : (light ? 0xD8DFF4FF : 0x66103B56);
+            int stroke = e.isUser
+                ? HanSpace.glassRim(light)
+                : HanSpace.blendAlpha(HanSpace.SAPPHIRE, light ? 0.35f : 0.38f);
+            bubble.setBackground(round(bg, 16, stroke));
+            if (e.reasoning != null && e.reasoning.length() > 0) {
+                TextView rTv = tv("💭 " + (e.reasoning.length() > 42 ? e.reasoning.substring(0, 42) + "…" : e.reasoning),
+                    9.5f, HanSpace.textMuted(light), false);
+                rTv.setSingleLine(true);
+                rTv.setEllipsize(TextUtils.TruncateAt.END);
+                bubble.addView(rTv);
+            }
+            TextView msgTv = tv(e.text, 11.5f, HanSpace.textPrimary(light), false);
+            msgTv.setLineSpacing(px(2), 1.0f);
+            bubble.addView(msgTv);
+            if (!e.toolChips.isEmpty()) {
+                LinearLayout chips = new LinearLayout(c);
+                chips.setOrientation(HORIZONTAL);
+                int max = Math.min(2, e.toolChips.size());
+                for (int j = 0; j < max; j++) {
+                    TextView ct = tv(e.toolChips.get(j), 9.5f, HanSpace.SAPPHIRE, true);
+                    ct.setPadding(px(6), px(2), px(6), px(2));
+                    ct.setBackground(round(0x2838BDF8, 8, 0x4438BDF8));
+                    LayoutParams clp = new LayoutParams(-2, -2);
+                    if (j > 0) clp.leftMargin = px(4);
+                    chips.addView(ct, clp);
+                }
+                LayoutParams chLp = new LayoutParams(-2, -2);
+                chLp.topMargin = px(4);
+                bubble.addView(chips, chLp);
+            }
+            wrap.addView(bubble, new LayoutParams(-2, -2));
+            LayoutParams wLp = new LayoutParams(-1, -2);
+            if (i > start) wLp.topMargin = px(7);
+            chatList.addView(wrap, wLp);
+        }
+        chatScroll.post(new Runnable() {
+            public void run() { chatScroll.fullScroll(View.FOCUS_DOWN); }
+        });
+    }
+
+    private void updateStateUi(WhaleAvatarEngine.AvatarState state, String label) {
+        avatarView.setState(state);
+        subHeaderTv.setText(label);
+        int col = state == WhaleAvatarEngine.AvatarState.ERROR ? 0xFFFF6B7A
+            : state == WhaleAvatarEngine.AvatarState.LISTENING ? 0xFF2CE6B3
+            : state == WhaleAvatarEngine.AvatarState.SPEAKING ? HanSpace.SAPPHIRE
+            : HanSpace.textSecondary(light);
+        subHeaderTv.setTextColor(col);
+        voiceWave.setActive(state == WhaleAvatarEngine.AvatarState.LISTENING
+            || state == WhaleAvatarEngine.AvatarState.SPEAKING || realtimeActive);
+        emitOrb(state == WhaleAvatarEngine.AvatarState.IDLE ? 0f : 0.3f, state.name().toLowerCase(Locale.US));
+    }
+
+    private void emitOrb(float rms, String state) {
+        if (host != null) host.onVoiceOrbUpdate(rms, state != null ? state : "idle");
+    }
+
+    private String firstWakeWord() {
+        List<String> list = DshGoWakeWordMatcher.normalizeWakeWordCsv(wakeWordCsv);
+        return list.isEmpty() ? DshGoWakeWordMatcher.DEFAULT_WAKE_WORD : list.get(0);
+    }
+
+    private void styleCornerIcons() {
+        int bg = HanSpace.blendAlpha(light ? 0xFF0F235E : 0xFFFFFFFF, light ? 0.08f : 0.10f);
+        int stroke = HanSpace.glassRim(light);
+        micCornerBtn.setBackground(round(
+            wakeStandby ? HanSpace.blendAlpha(0xFF2CE6B3, 0.25f) : bg,
+            14, wakeStandby ? 0x882CE6B3 : stroke));
+        micCornerIc.setColor(wakeEnabled ? (wakeStandby ? 0xFF2CE6B3 : HanSpace.textPrimary(light)) : HanSpace.textMuted(light));
+        styleCornerBtn.setBackground(round(bg, 14, stroke));
+        styleCornerIc.setColor(HanSpace.textPrimary(light));
+    }
+
+    private void applyPalette() {
+        subHeaderTv.setTextColor(HanSpace.textSecondary(light));
+        titleHeaderTv.setTextColor(HanSpace.textPrimary(light));
+        styleCornerIcons();
+    }
+
+    private static String shortToolLabel(String name) {
+        if ("byd_control_ac".equals(name)) return "空调";
+        if ("byd_control_seat_comfort".equals(name)) return "座椅";
+        if ("byd_control_windows_sunroof".equals(name)) return "车窗天窗";
+        if ("byd_control_air_purifier".equals(name)) return "绿净";
+        if ("byd_control_driving_features".equals(name)) return "驾驶模式";
+        if ("byd_control_door_lock".equals(name)) return "门锁";
+        if ("china_navigate".equals(name)) return "高德导航";
+        if ("china_play_music".equals(name)) return "音乐";
+        if ("byd_trip_energy_ledger".equals(name)) return "行程账本";
+        if ("byd_sentry_guardian".equals(name)) return "驻车哨兵";
+        if ("byd_telemetry_push".equals(name)) return "遥测";
+        if ("byd_split_interconnect".equals(name)) return "分屏互联";
+        if ("cockpit_layout_compose".equals(name)) return "座舱布局";
+        if ("whale_persona_voice".equals(name)) return "大肥鱼语音";
+        if ("byd_xiaodi_cabin_system".equals(name)) return "小迪座舱";
+        return name != null ? name : "工具";
+    }
+
+    private TextView tv(String text, float sp, int color, boolean bold) {
+        TextView t = new TextView(getContext());
+        t.setText(text != null ? text : "");
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * Main.FONT);
+        t.setTextColor(color);
+        t.setIncludeFontPadding(false);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private GradientDrawable round(int bg, float radDp, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(bg);
+        d.setCornerRadius(px(radDp));
+        if ((stroke >>> 24) > 0) d.setStroke(Math.max(1, px(1)), stroke);
+        return d;
+    }
+
+    private int px(float dp) { return Math.round(dp * k); }
+}

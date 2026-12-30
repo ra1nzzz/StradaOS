@@ -229,11 +229,29 @@ export DEEPSEEK_API_KEY="sk-your-key"
 
 ---
 
-## 十一、比亚迪车机「不支持桌面类应用」免拦截共存方案
+## 十一、比亚迪车机「不支持安装桌面类应用」免拦截方案（3.0.0 / `com.stradaos.hanspace`）
 
-- **根因**：比亚迪 DiLink 3.0/4.0/5.0 安装器会扫描 APK 的 `AndroidManifest.xml` 中全部 `<activity>`（即使 `android:enabled="false"`）；只要包含 `<category android:name="android.intent.category.HOME"/>`（如 `Main` 或 `FakeHome`），车机即拦截并提示「不支持桌面类应用」。
-- **默认比亚迪共存模式（无 `-Phome` / `-Pplay`）**：
-  - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 移除 `CATEGORY_HOME`、`FakeHome` 与 `PinActivity`，仅保留 `MAIN` + `LAUNCHER`，并将 `Main` 的 `android:excludeFromRecents` 设为 `false` 以便在车机多任务/分屏中切换。
-  - 通过 **`BootReceiver`** 开机自启（首启默认开启 `boot_open`）+ **`NotifArt`** 无障碍服务（「汉Space 桌面守护与媒体辅助」）监听 `TYPE_WINDOW_STATE_CHANGED`，在按 HOME 键弹回原车桌面时自动切回汉Space。
-  - 从顶栏右上角 `•••` 控制中心点击「返回比亚迪原车桌面」时，会设置 `NotifArt.factoryAllowed = true` 并无缝放行回到原车桌面。
-- **可选通用桌面版**：`./gradlew assembleDebug -Phome` 会合并 [src/home/AndroidManifest.xml](app/src/home/AndroidManifest.xml) 恢复 `CATEGORY_HOME`、`FakeHome` 与 `PinActivity`；Google Play 版（`-Pplay`）同样保留于 [src/play/AndroidManifest.xml](app/src/play/AndroidManifest.xml)。
+- **两层根因**：
+  1. 比亚迪 DiLink 3.0/4.0/5.0 安装器会扫描 APK 的 `AndroidManifest.xml` 中全部 `<activity>`；包含 `<category android:name="android.intent.category.HOME"/>` 且 `enabled=true && exported=true`（如旧版 `Main`）会直接弹框拒装并提示「不支持安装桌面类应用」。
+  2. 部分 DiLink 版本还会启发式拦截包含 `.launcher` 包名/Action、任务管理/后台清理权限（`REORDER_TASKS`/`KILL_BACKGROUND_PROCESSES`）以及中文标签含「桌面」字样的应用。
+- **默认比亚迪专享版（SemVer 2.0 `3.0.0` / `versionCode 97`）**：
+  - 包名迁移为 **`com.stradaos.hanspace`**，默认输出 **`HanSpace-3.0.0.apk`**（非 debuggable 签名 Release 包，应用名「汉Space」）。
+  - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 彻底移除 `CATEGORY_HOME`、`FakeHome`、`PinActivity`、`FytMusicService`（含 `com.fyt.launcher.music`）、`REORDER_TASKS` 和 `KILL_BACKGROUND_PROCESSES`，仅保留 `MAIN` + `LAUNCHER`，且 `android:excludeFromRecents="false"`。
+  - [values-zh/strings.xml](app/src/main/res/values-zh/strings.xml) 移除所有「桌面」字样，无障碍服务名改为 **`汉Space 座舱协同与媒体辅助`**。
+  - 通过 **`BootReceiver`** 开机自启 + **`NotifArt`** 无障碍服务按主页键快速返回汉Space；控制中心右上角 `•••` →「返回比亚迪原车界面」自动放行切回原厂界面。
+- **可选通用桌面版 / Play 版**：`-Phome` 合并 [src/home/AndroidManifest.xml](app/src/home/AndroidManifest.xml)（保留 `com.stradaos.launcher`、`CATEGORY_HOME`、`FytMusicService` 等）；`-Pplay` 保留于 [src/play/AndroidManifest.xml](app/src/play/AndroidManifest.xml)（同时剔除 Shizuku 与 `WRITE_SECURE_SETTINGS`）。
+
+---
+
+## 十二、Shizuku 原生集成、断电防掉 ADB 与免 QuickShortcutMaker 直达
+
+- **断电掉 ADB 本质区分**：
+  - **永久落盘（断电不掉）**：`pm grant`（含 `WRITE_SECURE_SETTINGS`、`RECORD_AUDIO`、`ACCESS_FINE_LOCATION`、12 项 `BYDAUTO_*_COMMON`）、`appops set`（悬浮窗、`WRITE_SETTINGS`）、`cmd notification allow_listener`（`MediaListener`）以及 `settings put global adb_allowed_connection_time 0` 写入系统持久化数据库，断电重启后依然有效。
+  - **易失内存态（冷启动重置）**：DiLink 4.0 深度休眠/断电冷启动会终止 `adbd`（5555 端口）和 Shizuku server 进程，并可能把 `adb_enabled` 置回 `0` 或关闭第三方无障碍服务。
+- **原生 Shizuku v11–v13 桥接（零 `androidx` 依赖）**：
+  - 新增官方 Apache-2.0 AIDL（`IRemoteProcess`、`IShizukuApplication`、`IShizukuServiceConnection`、`IShizukuService`）、`BinderContainer`、`BydShizukuProvider` 和 `BydShizukuBridge`，支持一键弹窗申请授权并批量执行 `pm grant` / `appops` / `allow_listener` / `adb_allowed_connection_time 0` / `persist.sys.adb.wiress.enable true`。
+- **开机自愈（`BydAdbKeeper`）**：
+  - 在 `BootReceiver.onReceive` 与 `Main.onCreate` 中，若已永久获授 `WRITE_SECURE_SETTINGS`，自动恢复 `adb_enabled=1`、`adb_allowed_connection_time=0`（API 30+ 同步 `adb_wifi_enabled=1`）并无损合并恢复 `NotifArt` 无障碍服务（不丢弃已有其他无障碍服务）。
+- **内置直达 BYD ADB 菜单（替代 QuickShortcutMaker）**：
+  - `BydCarActions.openAdbSettings` 依次尝试已知 DiLink 组件/Action 并扫描 `com.byd.byddevelopmenttools`、`com.byd.engineeringmode`、`com.byd.testtools` 中导出的含 `ADB`/`Debug`/`Development` 的 Activity，在向导和控制中心均可一键直达。
+

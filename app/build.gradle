@@ -23,24 +23,28 @@ if (trialPw) {
     trialKey = mac.doFinal('stradaos-trial-1'.getBytes('UTF-8')).encodeHex().toString()
 }
 def trialDir = new File(layout.buildDirectory.get().asFile, 'generated/trialkey')
-def trialFile = new File(trialDir, 'com/stradaos/launcher/TrialKey.java')
+def trialFile = new File(trialDir, 'com/stradaos/hanspace/TrialKey.java')
 trialFile.parentFile.mkdirs()
-def trialSrc = "package com.stradaos.launcher;\n\n/** Generado por app/build.gradle: no se edita ni se sube al repositorio. */\nfinal class TrialKey {\n    private TrialKey() { }\n    static final String K = \"" + trialKey + "\";\n}\n"
+def trialSrc = "package com.stradaos.hanspace;\n\n/** Generado por app/build.gradle: no se edita ni se sube al repositorio. */\nfinal class TrialKey {\n    private TrialKey() { }\n    static final String K = \"" + trialKey + "\";\n}\n"
 if (!trialFile.exists() || trialFile.text != trialSrc) trialFile.text = trialSrc
 
 android {
-    namespace 'com.stradaos.launcher'
+    namespace 'com.stradaos.hanspace'
     compileSdk play ? 36 : 35
 
+    buildFeatures {
+        aidl true
+    }
+
     defaultConfig {
-        applicationId 'com.stradaos.launcher'
+        applicationId = (play || homeMode) ? 'com.stradaos.launcher' : 'com.stradaos.hanspace'
         // Android 4.1+: el objetivo del proyecto es revivir pantallas de carro antiguas.
         minSdk play ? 23 : 16
         // 28 a propósito: mantiene el comportamiento probado en pantallas viejas y nuevas (Play exige 36).
         targetSdk play ? 36 : 28
-        versionCode 96
-        versionName '2.56.0'
-        manifestPlaceholders = [appLabel: 'StradaOS']
+        versionCode 97
+        versionName '3.0.0'
+        manifestPlaceholders = [appLabel: (play || homeMode) ? 'StradaOS' : '汉Space']
     }
 
     signingConfigs {
@@ -59,14 +63,14 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            if (ksPath) signingConfig signingConfigs.release
+            signingConfig ksPath ? signingConfigs.release : signingConfigs.debug
         }
         // Versión de prueba: se instala junto a la normal (otro paquete y otro nombre). En GitHub Actions se firma
         // con la misma llave que la normal para que cada prueba nueva se instale encima de la anterior.
         debug {
             applicationIdSuffix '.debug'
-            versionNameSuffix '-prueba'
-            manifestPlaceholders = [appLabel: play ? 'StradaOS Play Prueba' : 'StradaOS Prueba']
+            versionNameSuffix play ? '-prueba' : '-debug.1'
+            manifestPlaceholders = [appLabel: play ? 'StradaOS Play Prueba' : (homeMode ? 'StradaOS Prueba' : '汉Space Debug')]
             if (ksPath) signingConfig signingConfigs.release
         }
     }
@@ -107,7 +111,7 @@ android {
 
     applicationVariants.configureEach { variant ->
         variant.outputs.configureEach {
-            outputFileName = play ? "StradaOS-Play-${variant.versionName}.apk" : "StradaOS-${variant.versionName}.apk"
+            outputFileName = play ? "StradaOS-Play-${variant.versionName}.apk" : (homeMode ? "StradaOS-${variant.versionName}.apk" : "HanSpace-${variant.versionName}.apk")
         }
     }
 }
@@ -130,7 +134,7 @@ def compileStubs = tasks.register('compileHiddenApiStubs', JavaCompile) {
 }
 def compileLegacy = tasks.register('compileLegacyRc', JavaCompile) {
     dependsOn compileStubs
-    source = files('src/legacy/java', 'src/main/java/com/stradaos/launcher/RcCallback.java')
+    source = files('src/legacy/java', 'src/main/java/com/stradaos/hanspace/RcCallback.java')
     classpath = androidJar + files(stubsDir)
     destinationDirectory = legacyDir
     sourceCompatibility = '1.8'
@@ -139,7 +143,7 @@ def compileLegacy = tasks.register('compileLegacyRc', JavaCompile) {
 }
 def legacyJar = tasks.register('legacyRcJar', Jar) {
     // solo las clases (antes también entraba previous-compilation-data.bin, el registro de compilación incremental de Gradle)
-    from(compileLegacy.flatMap { it.destinationDirectory }) { exclude 'com/stradaos/launcher/RcCallback*' }
+    from(compileLegacy.flatMap { it.destinationDirectory }) { exclude 'com/stradaos/hanspace/RcCallback*' }
     archiveFileName = 'stradaos-legacy-rc.jar'
     destinationDirectory = layout.buildDirectory.dir('intermediates/hiddenapi')
 }

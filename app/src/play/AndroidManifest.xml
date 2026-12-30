@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>
     <!-- 2.47: abrirse solo al encender es de la versión de GitHub (pantallas del carro); Play no lo usa -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove"/>
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:node="remove"/>
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" tools:node="remove"/>
     <!-- BYD DiLink D++ OEM permissions are not used on Google Play builds -->
     <uses-permission android:name="android.permission.BYDAUTO_AC_COMMON" tools:node="remove"/>
     <uses-permission android:name="android.permission.BYDAUTO_AC_GET" tools:node="remove"/>
@@ -137,7 +139,7 @@
     <application android:requestLegacyExternalStorage="true" android:enableOnBackInvokedCallback="false"
         tools:targetApi="33">
         <!-- targetSdk 31+: cada componente con intent-filter dice si es exportado (igual que antes: sí) -->
-        <activity android:name="com.stradaos.launcher.Main" android:exported="true"
+        <activity android:name="com.stradaos.hanspace.Main" android:exported="true"
             android:stateNotNeeded="true" android:clearTaskOnLaunch="true"
             android:excludeFromRecents="true"
             tools:replace="android:excludeFromRecents">
@@ -147,7 +149,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
-        <activity android:name="com.stradaos.launcher.FakeHome" android:enabled="false" android:exported="true"
+        <activity android:name="com.stradaos.hanspace.FakeHome" android:enabled="false" android:exported="true"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -155,18 +157,20 @@
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
-        <activity android:name="com.stradaos.launcher.PinActivity" android:exported="true" android:excludeFromRecents="true"
+        <activity android:name="com.stradaos.hanspace.PinActivity" android:exported="true" android:excludeFromRecents="true"
             android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT"/>
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
-        <receiver android:name="com.stradaos.launcher.BootReceiver" android:exported="true"/>
-        <service android:name="com.stradaos.launcher.MediaListener" android:exported="true"/>
-        <service android:name="com.stradaos.launcher.ObdService" android:foregroundServiceType="connectedDevice"/>
+        <receiver android:name="com.stradaos.hanspace.BootReceiver" android:exported="true"/>
+        <service android:name="com.stradaos.hanspace.MediaListener" android:exported="true"/>
+        <service android:name="com.stradaos.hanspace.ObdService" android:foregroundServiceType="connectedDevice"/>
         <!-- Play pide que la accesibilidad sea solo para personas con discapacidad: la carátula de Open Headunit
              (NotifArt) no va en Play; la música de cualquier app sigue por el acceso a notificaciones (MediaListener). -->
-        <service android:name="com.stradaos.launcher.NotifArt" tools:node="remove"/>
+        <service android:name="com.stradaos.hanspace.NotifArt" tools:node="remove"/>
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" tools:node="remove"/>
+        <provider android:name="com.stradaos.hanspace.BydShizukuProvider" tools:node="remove"/>
     </application>
 </manifest>

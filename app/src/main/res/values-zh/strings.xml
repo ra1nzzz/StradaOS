@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="acc_desc">用于比亚迪车机共存模式下「按主页(HOME)键自动返回汉Space」（从汉Space内点击返回原车桌面时自动放行），以及辅助读取车载通知曲目封面。不会保存或上传任何数据。</string>
-    <string name="acc_label">汉Space 桌面守护与媒体辅助</string>
+    <string name="acc_desc">用于比亚迪车机座舱协同模式下按主页键快速返回汉Space（主动切回原车界面时自动放行），以及辅助同步车载通知曲目封面。不会保存或上传任何数据。</string>
+    <string name="acc_label">汉Space 座舱协同与媒体辅助</string>
     <string name="obd_label">车辆</string>
 </resources>
