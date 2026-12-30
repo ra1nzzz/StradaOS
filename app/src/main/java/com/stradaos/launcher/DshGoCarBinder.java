@@ -14,13 +14,26 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Binds all 20 DshGoVehicleTools.DshGoVehicleAdapter methods to the real
+ * Binds all 22 DshGoVehicleTools.DshGoVehicleAdapter methods to the real
  * StradaOS BYD Han DM-i (2022) HAL, China ecosystem helpers, trip ledger,
- * sentry/telemetry guardian, cabin automation, OBD-II, and DtcInfo.
+ * sentry/telemetry guardian, cabin automation, HanSpace dynamic layout & whale-girl UI,
+ * OBD-II, and DtcInfo.
  */
 public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapter {
 
+    public interface UiBridge {
+        void onPersonaChanged(boolean whalePersona);
+        void onEmotionTriggered(String emotion, float intensity);
+        void onVoiceModeChanged(String mode);
+        void onStopSpeechRequested();
+        void onWallpaperChanged(String mode);
+        void onAutoDriveLayoutChanged(boolean enabled);
+        void onWakeConfigChanged();
+        void onScreenControlRequested(String action, int value, String orientation);
+    }
+
     private static DshGoCarBinder instance;
+    private static volatile UiBridge uiBridge;
 
     private final Context app;
     private volatile double lastLat = Double.NaN;
@@ -29,6 +42,10 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
 
     private DshGoCarBinder(Context app) {
         this.app = app.getApplicationContext();
+    }
+
+    public static void setUiBridge(UiBridge bridge) {
+        uiBridge = bridge;
     }
 
     public static synchronized void bind(Context ctx) {
@@ -808,6 +825,291 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         put(o, "count", arr.length());
         put(o, "installed_apps", arr);
         put(o, "message", arr.length() > 0 ? ("检测到 " + arr.length() + " 个已安装的手机互联接收端。") : "当前未检测到第三方 CarPlay/AA/HiCar/CarLife 接收端。");
+        return o;
+    }
+
+    @Override
+    public JSONObject composeCockpitLayout(JSONObject args) {
+        final SharedPreferences sp = prefs();
+        CockpitLayoutSpec.LayoutStore store = CockpitLayoutSpec.LayoutStore.getInstance();
+        store.attachPersist(new CockpitLayoutSpec.LayoutStore.Persist() {
+            public String load(String key) { return sp.getString(key, null); }
+            public void save(String key, String value) { sp.edit().putString(key, value).apply(); }
+        });
+        store.loadFromPersist();
+
+        String action = args != null ? args.optString("action", "get").trim().toLowerCase(Locale.US) : "get";
+        JSONObject o = new JSONObject();
+        if ("list_presets".equals(action)) {
+            put(o, "ok", true);
+            put(o, "action", "list_presets");
+            put(o, "presets", CockpitLayoutSpec.listPresetsJson());
+            put(o, "message", "已返回 5 个内置动态座舱布局预设（含基础三栏兜底）。");
+            return o;
+        }
+        if ("preset".equals(action)) {
+            String pid = args != null ? args.optString("preset_id", CockpitLayoutSpec.PRESET_DEFAULT) : CockpitLayoutSpec.PRESET_DEFAULT;
+            CockpitLayoutSpec spec = store.applyPreset(pid);
+            put(o, "ok", true);
+            put(o, "action", "preset");
+            put(o, "preset_id", spec.presetId);
+            put(o, "fallback_triggered", spec.fallbackTriggered);
+            put(o, "layout", spec.toJson());
+            put(o, "message", "已切换座舱布局预设：" + spec.presetId + "。");
+            return o;
+        }
+        if ("undo".equals(action)) {
+            boolean canUndo = store.canUndo();
+            CockpitLayoutSpec cur = canUndo ? store.undo() : store.getCurrent();
+            put(o, "ok", canUndo);
+            put(o, "action", "undo");
+            put(o, "preset_id", cur.presetId);
+            put(o, "layout", cur.toJson());
+            put(o, "message", canUndo ? "已撤销到上一步座舱布局。" : "没有可撤销的历史布局。");
+            return o;
+        }
+        if ("reset".equals(action)) {
+            CockpitLayoutSpec spec = store.resetToDefault();
+            put(o, "ok", true);
+            put(o, "action", "reset");
+            put(o, "preset_id", spec.presetId);
+            put(o, "layout", spec.toJson());
+            put(o, "message", "已恢复默认基础三栏兜底布局（左大肥鱼 / 中高德 / 右歌词）。");
+            return o;
+        }
+        if ("auto_adapt".equals(action)) {
+            boolean cur = sp.getBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, true);
+            boolean next = args != null && args.has("enabled") ? args.optBoolean("enabled", true) : cur;
+            sp.edit().putBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, next).apply();
+            UiBridge bridge = uiBridge;
+            if (bridge != null) bridge.onAutoDriveLayoutChanged(next);
+            put(o, "ok", true);
+            put(o, "action", "auto_adapt");
+            put(o, "enabled", next);
+            put(o, "message", next ? "已开启驾驶态自适应布局（驻车休憩 / 行车三栏）。" : "已关闭驾驶态自适应布局，保持当前手动布局。");
+            return o;
+        }
+        if ("set_wallpaper".equals(action)) {
+            String wm = args != null ? args.optString("wallpaper_mode", HanWallpaperView.MODE_LIVE_OCEAN).trim() : HanWallpaperView.MODE_LIVE_OCEAN;
+            if (!CockpitLayoutSpec.isAllowedWallpaperMode(wm) || wm.length() == 0) {
+                wm = HanWallpaperView.MODE_LIVE_OCEAN;
+            }
+            HanWallpaperView.saveMode(app, wm);
+            UiBridge bridge = uiBridge;
+            if (bridge != null) bridge.onWallpaperChanged(wm);
+            put(o, "ok", true);
+            put(o, "action", "set_wallpaper");
+            put(o, "wallpaper_mode", wm);
+            put(o, "message", "已切换座舱壁纸为：" + HanWallpaperView.modeLabel(wm) + "。");
+            return o;
+        }
+        if ("compose".equals(action)) {
+            CockpitLayoutSpec spec = store.applyPatch(args != null ? args : new JSONObject());
+            put(o, "ok", true);
+            put(o, "action", "compose");
+            put(o, "preset_id", spec.presetId);
+            put(o, "fallback_triggered", spec.fallbackTriggered);
+            if (spec.validationError != null && spec.validationError.length() > 0) {
+                put(o, "validation_error", spec.validationError);
+            }
+            put(o, "layout", spec.toJson());
+            put(o, "message", spec.fallbackTriggered
+                ? ("动态布局校验未通过（" + spec.validationError + "），已安全回退至基础三栏布局。")
+                : "已动态更新座舱布局。");
+            return o;
+        }
+        CockpitLayoutSpec cur = store.getCurrent();
+        put(o, "ok", true);
+        put(o, "action", "get");
+        put(o, "preset_id", cur.presetId);
+        put(o, "auto_drive_layout", sp.getBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, true));
+        put(o, "wallpaper_mode", HanWallpaperView.loadMode(app));
+        put(o, "can_undo", store.canUndo());
+        put(o, "layout", cur.toJson());
+        put(o, "message", "当前座舱布局：" + cur.presetId + "（共 " + cur.columns.size() + " 栏）。");
+        return o;
+    }
+
+    @Override
+    public JSONObject controlWhalePersonaVoice(JSONObject args) {
+        String action = args != null ? args.optString("action", "status").trim().toLowerCase(Locale.US) : "status";
+        DshGoProviders.Config cfg = DshGoProviders.loadConfig(app);
+        UiBridge bridge = uiBridge;
+        JSONObject o = new JSONObject();
+
+        if ("set_persona".equals(action)) {
+            String p = args != null ? args.optString("persona", "whale").trim().toLowerCase(Locale.US) : "whale";
+            boolean whale = !("pro".equals(p) || "professional".equals(p) || "off".equals(p));
+            cfg.whalePersona = whale;
+            DshGoProviders.saveConfig(app, cfg);
+            DshGoRuntime rt = DshGoService.getRuntime();
+            if (rt != null) rt.setConfig(cfg);
+            if (bridge != null) bridge.onPersonaChanged(whale);
+            put(o, "ok", true);
+            put(o, "whale_persona", whale);
+            put(o, "message", whale ? "已切换为 DeepSeek 鲸鱼娘（大肥鱼）人设～" : "已切换为专业简洁模式。");
+            return o;
+        }
+        if ("set_emotion".equals(action)) {
+            String emotion = args != null ? args.optString("emotion", "HAPPY").trim().toUpperCase(Locale.US) : "HAPPY";
+            float intensity = (float) (args != null ? args.optDouble("intensity", 0.9) : 0.9);
+            if (bridge != null) bridge.onEmotionTriggered(emotion, intensity);
+            put(o, "ok", true);
+            put(o, "emotion", emotion);
+            put(o, "message", "已触发表情：" + emotion + "。");
+            return o;
+        }
+        if ("voice_mode".equals(action)) {
+            String mode = args != null ? args.optString("mode", DshGoVoiceEngine.MODE_HYBRID).trim().toLowerCase(Locale.US) : DshGoVoiceEngine.MODE_HYBRID;
+            if (!DshGoVoiceEngine.MODE_REALTIME_WS.equals(mode)) mode = DshGoVoiceEngine.MODE_HYBRID;
+            cfg.voiceMode = mode;
+            DshGoProviders.saveConfig(app, cfg);
+            if (bridge != null) bridge.onVoiceModeChanged(mode);
+            put(o, "ok", true);
+            put(o, "voice_mode", mode);
+            put(o, "message", "已切换语音模式为：" + (DshGoVoiceEngine.MODE_REALTIME_WS.equals(mode) ? "Realtime WSS 端到端语音" : "混合本地语音"));
+            return o;
+        }
+        if ("set_wake_word".equals(action)) {
+            if (args != null && args.has("wake_word")) {
+                cfg.wakeWord = DshGoWakeWordMatcher.normalizeWakeWordCsvString(args.optString("wake_word", DshGoWakeWordMatcher.DEFAULT_WAKE_WORD));
+            }
+            if (args != null && args.has("wake_enabled")) cfg.wakeEnabled = args.optBoolean("wake_enabled", true);
+            if (args != null && args.has("continuous_dialog_sec")) {
+                cfg.continuousDialogSec = clamp(args.optInt("continuous_dialog_sec", DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC), 0, 120);
+            }
+            if (args != null && args.has("nowake_quick")) cfg.noWakeQuick = args.optBoolean("nowake_quick", true);
+            DshGoProviders.saveConfig(app, cfg);
+            if (bridge != null) bridge.onWakeConfigChanged();
+            put(o, "ok", true);
+            put(o, "wake_word", cfg.wakeWord);
+            put(o, "wake_enabled", cfg.wakeEnabled);
+            put(o, "continuous_dialog_sec", cfg.continuousDialogSec);
+            put(o, "nowake_quick", cfg.noWakeQuick);
+            put(o, "message", "已更新唤醒词配置：「" + cfg.wakeWord + "」（" + (cfg.wakeEnabled ? "已开启待命" : "已暂停待命") + "）。");
+            return o;
+        }
+        if ("get_wake_config".equals(action)) {
+            put(o, "ok", true);
+            put(o, "wake_word", cfg.wakeWord);
+            put(o, "wake_enabled", cfg.wakeEnabled);
+            put(o, "continuous_dialog_sec", cfg.continuousDialogSec);
+            put(o, "nowake_quick", cfg.noWakeQuick);
+            put(o, "message", "当前唤醒词：「" + cfg.wakeWord + "」（" + (cfg.wakeEnabled ? "已开启" : "已关闭") + "，连续对话 " + cfg.continuousDialogSec + " 秒）。");
+            return o;
+        }
+        if ("stop_speech".equals(action)) {
+            if (bridge != null) bridge.onStopSpeechRequested();
+            put(o, "ok", true);
+            put(o, "message", "已立即打断并停止播报。");
+            return o;
+        }
+        put(o, "ok", true);
+        put(o, "whale_persona", cfg.whalePersona);
+        put(o, "voice_mode", cfg.voiceMode);
+        put(o, "wake_word", cfg.wakeWord);
+        put(o, "wake_enabled", cfg.wakeEnabled);
+        put(o, "message", "当前人设：" + (cfg.whalePersona ? "DeepSeek 鲸鱼娘（大肥鱼）" : "专业简洁") + "，唤醒词：「" + cfg.wakeWord + "」，语音模式：" + cfg.voiceMode + "。");
+        return o;
+    }
+
+    @Override
+    public JSONObject controlXiaoDiCabinSystem(JSONObject args) {
+        String action = args != null ? args.optString("action", "status").trim().toLowerCase(Locale.US) : "status";
+        UiBridge bridge = uiBridge;
+        JSONObject o = new JSONObject();
+
+        if ("ambient_light".equals(action)) {
+            Boolean on = (args != null && args.has("on")) ? Boolean.valueOf(args.optBoolean("on", true)) : Boolean.TRUE;
+            Integer bri = (args != null && args.has("brightness")) ? Integer.valueOf(clamp(args.optInt("brightness", 80), 0, 100)) : null;
+            String color = args != null ? args.optString("color", "") : "";
+            return opToJson(BydHal.setAmbientLight(app, on, bri, color));
+        }
+        if ("cabin_light".equals(action)) {
+            boolean on = args == null || args.optBoolean("on", true);
+            return opToJson(BydHal.setCabinLight(app, on));
+        }
+        if ("trunk_open".equals(action) || "trunk_close".equals(action)) {
+            boolean open = "trunk_open".equals(action);
+            return opToJson(BydHal.setTrunk(app, open));
+        }
+        if ("mirror_fold".equals(action) || "mirror_unfold".equals(action)) {
+            boolean fold = "mirror_fold".equals(action);
+            return opToJson(BydHal.setSideMirrorFold(app, fold));
+        }
+        if ("dashcam_photo".equals(action) || "dashcam_lock".equals(action)) {
+            String dm = "dashcam_photo".equals(action) ? "photo" : "lock_video";
+            boolean ok = BydCarActions.triggerDashcam(app, dm);
+            put(o, "ok", ok);
+            put(o, "action", action);
+            put(o, "message", ok ? ("已发送行车记录仪指令：" + ("photo".equals(dm) ? "抓拍" : "紧急录影加锁")) : "未检测到可用的比亚迪行车记录仪应用。");
+            return o;
+        }
+        if ("open_radio".equals(action)) {
+            boolean ok = BydCarActions.launchRadio(app);
+            put(o, "ok", ok);
+            put(o, "message", ok ? "已打开收音机。" : "未检测到原车收音机应用。");
+            return o;
+        }
+        if ("dial_phone".equals(action)) {
+            String target = args != null ? args.optString("phone_number", args.optString("contact_name", "")) : "";
+            boolean ok = BydCarActions.openDialer(app, target);
+            put(o, "ok", ok);
+            put(o, "message", ok ? "已打开拨号界面（需驾驶员确认呼出）。" : "未能打开拨号应用。");
+            return o;
+        }
+        if ("set_volume".equals(action)) {
+            int volPct = clamp(args != null ? args.optInt("volume_pct", 50) : 50, 0, 100);
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                    int target = Math.round(max * (volPct / 100f));
+                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+                    put(o, "ok", true);
+                    put(o, "volume_pct", volPct);
+                    put(o, "message", "已将媒体音量调节至 " + volPct + "%。");
+                    return o;
+                }
+            } catch (Throwable ignored) { }
+            put(o, "ok", false);
+            put(o, "message", "音量调节失败。");
+            return o;
+        }
+        if ("screen_brightness".equals(action)) {
+            int bri = clamp(args != null ? args.optInt("brightness", 70) : 70, 5, 100);
+            if (bridge != null) bridge.onScreenControlRequested("screen_brightness", bri, "");
+            else BydCarActions.adjustScreenBrightness(null, app, bri, true);
+            put(o, "ok", true);
+            put(o, "brightness", bri);
+            put(o, "message", "已请求将屏幕亮度调整为 " + bri + "%。");
+            return o;
+        }
+        if ("screen_rotate".equals(action) || "screen_off".equals(action) || "screen_on".equals(action) || "go_home".equals(action)) {
+            String orient = args != null ? args.optString("orientation", "toggle") : "toggle";
+            if (bridge != null) bridge.onScreenControlRequested(action, 0, orient);
+            put(o, "ok", true);
+            put(o, "action", action);
+            put(o, "message", "已执行屏幕指令：" + action + "。");
+            return o;
+        }
+        if ("handoff_xiaodi".equals(action)) {
+            boolean ok = BydCarActions.handoffToStockXiaoDi(app);
+            put(o, "ok", ok);
+            put(o, "xiaodi_installed", BydCarActions.isStockXiaoDiInstalled(app));
+            put(o, "message", ok ? "已为您转交给原车「你好小迪」。" : "当前环境未检测到原车「你好小迪」语音组件。");
+            return o;
+        }
+        BydHal.Snapshot s = snap();
+        put(o, "ok", true);
+        put(o, "ambient_light_on", s.ambientLightOn);
+        put(o, "ambient_light_brightness", s.ambientLightBrightness);
+        put(o, "ambient_light_color", s.ambientLightColor);
+        put(o, "cabin_light_on", s.cabinLightOn);
+        put(o, "trunk_open", s.trunkOpen);
+        put(o, "mirrors_folded", s.mirrorsFolded);
+        put(o, "xiaodi_installed", BydCarActions.isStockXiaoDiInstalled(app));
+        put(o, "message", "已读取氛围灯、阅读灯、后备箱、后视镜与原车小迪状态。");
         return o;
     }
 

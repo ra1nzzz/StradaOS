@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Registry of all 20 BYD Han DM-i & China ecosystem tools, OpenAI/MCP JSON schemas,
+ * Registry of all 23 BYD Han DM-i & China ecosystem tools, OpenAI/MCP JSON schemas,
  * pluggable DshGoVehicleAdapter interface (with built-in DemoAdapter fallback), and
  * SafetyGate-enforced execution entrypoint.
  */
@@ -37,6 +37,9 @@ public final class DshGoVehicleTools {
         JSONObject manageSentryGuardian(JSONObject args);
         JSONObject pushTelemetryReport(JSONObject args);
         JSONObject controlSplitInterconnect(JSONObject args);
+        JSONObject composeCockpitLayout(JSONObject args);
+        JSONObject controlWhalePersonaVoice(JSONObject args);
+        JSONObject controlXiaoDiCabinSystem(JSONObject args);
     }
 
     public static final String[] TOOL_NAMES = {
@@ -59,7 +62,10 @@ public final class DshGoVehicleTools {
         "byd_trip_energy_ledger",
         "byd_sentry_guardian",
         "byd_telemetry_push",
-        "byd_split_interconnect"
+        "byd_split_interconnect",
+        "cockpit_layout_compose",
+        "whale_persona_voice",
+        "byd_xiaodi_cabin_system"
     };
 
     private static final DemoAdapter DEFAULT_DEMO = new DemoAdapter();
@@ -186,6 +192,12 @@ public final class DshGoVehicleTools {
             return adapter.pushTelemetryReport(stripRawUrls(args));
         } else if ("byd_split_interconnect".equals(name)) {
             return adapter.controlSplitInterconnect(args);
+        } else if ("cockpit_layout_compose".equals(name)) {
+            return adapter.composeCockpitLayout(args);
+        } else if ("whale_persona_voice".equals(name)) {
+            return adapter.controlWhalePersonaVoice(args);
+        } else if ("byd_xiaodi_cabin_system".equals(name)) {
+            return adapter.controlXiaoDiCabinSystem(args);
         }
         JSONObject unknown = new JSONObject();
         put(unknown, "ok", false);
@@ -202,7 +214,7 @@ public final class DshGoVehicleTools {
         return clean;
     }
 
-    /** OpenAI function-calling schema array for all 20 tools. */
+    /** OpenAI function-calling schema array for all 23 tools. */
     public static JSONArray toolSchemas() {
         JSONArray arr = new JSONArray();
         JSONArray defs = buildToolDefs();
@@ -221,7 +233,7 @@ public final class DshGoVehicleTools {
         return arr;
     }
 
-    /** MCP tools/list schema array for all 20 tools. */
+    /** MCP tools/list schema array for all 23 tools. */
     public static JSONArray mcpToolSchemas() {
         return buildToolDefs();
     }
@@ -357,6 +369,45 @@ public final class DshGoVehicleTools {
                         "primary_pkg", prop("string", "分屏主应用包名（默认导航）"),
                         "secondary_pkg", prop("string", "分屏副应用包名（默认音乐）"))));
 
+        arr.put(def("cockpit_layout_compose",
+                "查询或动态编排 HanSpace 2.1 座舱布局（6 种预设含 parked_lounge、驾驶态自适应、壁纸模式切换、补丁微调、5步撤销、恢复默认三栏）。custom compose 仅限 <=40km/h。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "布局操作", new String[]{"get", "list_presets", "preset", "compose", "undo", "reset", "auto_adapt", "set_wallpaper"}),
+                        "preset_id", propEnum("string", "预设标识", CockpitLayoutSpec.PRESET_IDS),
+                        "enabled", prop("boolean", "是否开启驾驶态自适应布局（auto_adapt）"),
+                        "wallpaper_mode", prop("string", "壁纸模式（live_ocean/live_starlight/live_rain_neon/live_dawn/video/mirage:<id>）"),
+                        "patch", prop("object", "布局补丁（left_weight/center_weight/right_weight/left_widget/center_widget/right_widget/accent/glass_alpha/corner_radius_dp/wallpaper_mode/floating_cards/custom_card/layout）"),
+                        "layout", prop("object", "完整布局 JSON（可选）"))));
+
+        arr.put(def("whale_persona_voice",
+                "控制 DeepSeek 鲸鱼娘（大肥鱼）人设开关、表情情绪、语音模式、自定义唤醒词（默认「你好大肥鱼」）及立即停止播报。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "人设/语音/唤醒操作", new String[]{"status", "set_persona", "set_emotion", "voice_mode", "stop_speech", "set_wake_word", "get_wake_config"}),
+                        "enabled", prop("boolean", "是否启用鲸鱼娘人设（false=专业模式）"),
+                        "emotion", propEnum("string", "表情情绪", new String[]{"neutral", "smile", "happy", "shy_tsundere", "thinking_up", "surprised", "sleepy", "alert"}),
+                        "voice_mode", propEnum("string", "语音模式", new String[]{DshGoVoiceEngine.MODE_HYBRID, DshGoVoiceEngine.MODE_REALTIME_WS}),
+                        "wake_word", prop("string", "自定义唤醒词（逗号分隔，每个 2-16 字）"),
+                        "wake_enabled", prop("boolean", "是否启用语音唤醒待命"),
+                        "continuous_dialog_sec", prop("integer", "连续对话窗口时长（0-120秒）"),
+                        "nowake_quick", prop("boolean", "是否允许免唤醒安全高频指令"))));
+
+        arr.put(def("byd_xiaodi_cabin_system",
+                "比亚迪原厂小迪车控与系统平替：氛围灯、阅读灯、电动后备箱（高风险停稳确认）、外后视镜折叠（<=10km/h）、屏幕亮度/旋转/息屏/亮屏、记录仪抓拍锁定、收音机、拨号（仅跳转拨号盘）、精确音量、返回桌面、转交原厂小迪。",
+                schema(new String[]{"action"},
+                        "action", propEnum("string", "小迪车控动作", new String[]{
+                            "ambient_light", "cabin_light", "trunk_open", "trunk_close",
+                            "mirror_fold", "mirror_unfold", "screen_brightness", "screen_rotate",
+                            "screen_off", "screen_on", "dashcam_photo", "dashcam_lock",
+                            "open_radio", "dial_phone", "set_volume", "go_home", "handoff_xiaodi"
+                        }),
+                        "on", prop("boolean", "灯具等开关状态"),
+                        "brightness", prop("integer", "亮度百分比 0-100"),
+                        "color", prop("string", "氛围灯颜色"),
+                        "orientation", propEnum("string", "屏幕方向", new String[]{"landscape", "portrait", "toggle"}),
+                        "volume_pct", prop("integer", "精确音量 0-100"),
+                        "phone_number", prop("string", "拨号号码"),
+                        "contact_name", prop("string", "联系人名称"))));
+
         return arr;
     }
 
@@ -462,6 +513,24 @@ public final class DshGoVehicleTools {
         private boolean sentryArmed = false;
         private boolean sentryAutoCutoff = false;
         private final List<JSONObject> sentryEvents = new ArrayList<JSONObject>();
+        private boolean whalePersonaEnabled = true;
+        private String whaleEmotion = "neutral";
+        private String voiceMode = DshGoVoiceEngine.MODE_HYBRID;
+        private String wakeWord = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
+        private boolean wakeEnabled = true;
+        private int continuousDialogSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
+        private boolean noWakeQuick = true;
+        private boolean autoDriveLayout = true;
+        private String wallpaperMode = "live_ocean";
+        private boolean ambientLightOn = true;
+        private int ambientLightBrightness = 65;
+        private String ambientLightColor = "ice_blue";
+        private boolean cabinLightOn = false;
+        private boolean trunkOpen = false;
+        private boolean mirrorsFolded = false;
+        private int screenBrightnessPct = 75;
+        private String screenOrientation = "landscape";
+        private boolean screenOn = true;
 
         public synchronized void reset() {
             trim = "121";
@@ -511,6 +580,24 @@ public final class DshGoVehicleTools {
             sentryArmed = false;
             sentryAutoCutoff = false;
             sentryEvents.clear();
+            whalePersonaEnabled = true;
+            whaleEmotion = "neutral";
+            voiceMode = DshGoVoiceEngine.MODE_HYBRID;
+            wakeWord = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
+            wakeEnabled = true;
+            continuousDialogSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
+            noWakeQuick = true;
+            autoDriveLayout = true;
+            wallpaperMode = "live_ocean";
+            ambientLightOn = true;
+            ambientLightBrightness = 65;
+            ambientLightColor = "ice_blue";
+            cabinLightOn = false;
+            trunkOpen = false;
+            mirrorsFolded = false;
+            screenBrightnessPct = 75;
+            screenOrientation = "landscape";
+            screenOn = true;
         }
 
         public synchronized void setTrim(String newTrim) {
@@ -1278,6 +1365,247 @@ public final class DshGoVehicleTools {
             put(o, "apps", apps);
             put(o, "count", apps.length());
             put(o, "message", "已列出 " + apps.length() + " 个常见比亚迪车机投屏互联通道（演示列表）。");
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject composeCockpitLayout(JSONObject args) {
+            CockpitLayoutSpec.LayoutStore store = CockpitLayoutSpec.LayoutStore.getInstance();
+            String action = args != null ? args.optString("action", "get").trim().toLowerCase(Locale.US) : "get";
+            CockpitLayoutSpec spec;
+            String msg;
+            boolean ok = true;
+
+            if ("list_presets".equals(action)) {
+                JSONObject o = new JSONObject();
+                put(o, "ok", true);
+                put(o, "action", action);
+                put(o, "presets", CockpitLayoutSpec.listPresetsJson());
+                put(o, "current_preset", store.getCurrent().presetId);
+                put(o, "auto_drive_layout", autoDriveLayout);
+                put(o, "wallpaper_mode", wallpaperMode);
+                put(o, "message", "可用座舱预设：default_three_col、nav_focus、pilot_companion、music_theater、ev_geek、parked_lounge。");
+                return o;
+            } else if ("auto_adapt".equals(action)) {
+                autoDriveLayout = args != null ? args.optBoolean("enabled", true) : true;
+                spec = autoDriveLayout
+                        ? CockpitLayoutSpec.resolveAdaptiveLayout(gear, speedKmh, CockpitLayoutSpec.PRESET_DEFAULT)
+                        : store.getCurrent();
+                if (autoDriveLayout) {
+                    store.applyPreset(spec.presetId);
+                }
+                msg = autoDriveLayout
+                        ? ("已开启驾驶态自适应布局（当前 " + gear + " 挡 → " + spec.presetId + "）。")
+                        : "已关闭驾驶态自适应布局。";
+            } else if ("set_wallpaper".equals(action)) {
+                String wm = args != null ? args.optString("wallpaper_mode", "live_ocean").trim() : "live_ocean";
+                if (!CockpitLayoutSpec.isAllowedWallpaperMode(wm)) {
+                    JSONObject err = new JSONObject();
+                    put(err, "ok", false);
+                    put(err, "action", action);
+                    put(err, "message", "不支持的壁纸模式：" + wm);
+                    return err;
+                }
+                wallpaperMode = wm;
+                JSONObject patch = new JSONObject();
+                put(patch, "wallpaper_mode", wm);
+                spec = store.applyPatch(patch);
+                msg = "已切换动态壁纸模式：" + wm + "。";
+            } else if ("preset".equals(action)) {
+                String presetId = args != null ? args.optString("preset_id", CockpitLayoutSpec.PRESET_DEFAULT) : CockpitLayoutSpec.PRESET_DEFAULT;
+                spec = store.applyPreset(presetId);
+                if (spec.theme.wallpaperMode.length() > 0) wallpaperMode = spec.theme.wallpaperMode;
+                msg = spec.fallbackTriggered
+                        ? ("预设无效，已安全回退默认三栏：" + spec.validationError)
+                        : ("已切换座舱布局预设：" + spec.presetId + "。");
+            } else if ("compose".equals(action)) {
+                JSONObject layoutObj = args != null ? args.optJSONObject("layout") : null;
+                JSONObject patchObj = args != null ? args.optJSONObject("patch") : null;
+                if (layoutObj != null) {
+                    spec = store.applyJson(layoutObj.toString());
+                } else if (patchObj != null) {
+                    spec = store.applyPatch(patchObj);
+                } else {
+                    spec = store.applyPatch(args);
+                }
+                if (spec.theme.wallpaperMode.length() > 0) wallpaperMode = spec.theme.wallpaperMode;
+                msg = spec.fallbackTriggered
+                        ? ("自定义布局校验未通过，已回退默认三栏：" + spec.validationError)
+                        : "已应用自定义座舱布局编排。";
+            } else if ("undo".equals(action)) {
+                if (!store.canUndo()) {
+                    spec = store.getCurrent();
+                    msg = "当前没有可撤销的布局记录。";
+                } else {
+                    spec = store.undo();
+                    msg = "已撤销至上一布局：" + spec.presetId + "。";
+                }
+            } else if ("reset".equals(action)) {
+                spec = store.resetToDefault();
+                msg = "已恢复默认稳态三栏布局（default_three_col）。";
+            } else {
+                spec = store.getCurrent();
+                msg = "当前座舱布局：" + spec.presetId + "（" + spec.columns.size() + " 栏）。";
+            }
+
+            JSONObject o = new JSONObject();
+            put(o, "ok", ok);
+            put(o, "action", action);
+            put(o, "layout", spec.toJson());
+            put(o, "undo_depth", store.undoDepth());
+            put(o, "auto_drive_layout", autoDriveLayout);
+            put(o, "wallpaper_mode", wallpaperMode);
+            put(o, "fallback_triggered", spec.fallbackTriggered);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlWhalePersonaVoice(JSONObject args) {
+            String action = args != null ? args.optString("action", "status").trim().toLowerCase(Locale.US) : "status";
+            String msg;
+            if ("set_persona".equals(action)) {
+                whalePersonaEnabled = args != null && args.optBoolean("enabled", true);
+                whaleEmotion = whalePersonaEnabled ? "smile" : "neutral";
+                msg = whalePersonaEnabled
+                        ? "已开启 DeepSeek 鲸鱼娘（大肥鱼）人设～主人，我在听呢！"
+                        : "已切换至专业副驾模式。";
+            } else if ("set_emotion".equals(action)) {
+                String emo = args != null ? args.optString("emotion", "smile").trim().toLowerCase(Locale.US) : "smile";
+                whaleEmotion = emo.isEmpty() ? "smile" : emo;
+                msg = "shy_tsundere".equals(whaleEmotion)
+                        ? "呜哇！别喊大肥鱼啦…不对，我才不胖！"
+                        : ("已更新鲸鱼娘表情：" + whaleEmotion + "。");
+            } else if ("voice_mode".equals(action)) {
+                String vm = args != null ? args.optString("voice_mode", DshGoVoiceEngine.MODE_HYBRID).trim().toLowerCase(Locale.US) : DshGoVoiceEngine.MODE_HYBRID;
+                voiceMode = DshGoVoiceEngine.MODE_REALTIME_WS.equals(vm) ? DshGoVoiceEngine.MODE_REALTIME_WS : DshGoVoiceEngine.MODE_HYBRID;
+                msg = "已切换语音模式为：" + voiceMode + "。";
+            } else if ("set_wake_word".equals(action)) {
+                if (args != null && args.has("wake_word")) {
+                    wakeWord = DshGoWakeWordMatcher.normalizeWakeWordCsvString(args.optString("wake_word", wakeWord));
+                }
+                if (args != null && args.has("wake_enabled")) {
+                    wakeEnabled = args.optBoolean("wake_enabled", wakeEnabled);
+                }
+                if (args != null && args.has("continuous_dialog_sec")) {
+                    continuousDialogSec = Math.max(0, Math.min(120, args.optInt("continuous_dialog_sec", continuousDialogSec)));
+                }
+                if (args != null && args.has("nowake_quick")) {
+                    noWakeQuick = args.optBoolean("nowake_quick", noWakeQuick);
+                }
+                msg = String.format(Locale.US, "已更新唤醒设置：唤醒词「%s」，%s，连续对话 %ds。",
+                        wakeWord, wakeEnabled ? "已开启" : "已关闭", continuousDialogSec);
+            } else if ("get_wake_config".equals(action)) {
+                msg = String.format(Locale.US, "当前唤醒词「%s」（%s），连续对话 %ds，免唤醒高频指令%s。",
+                        wakeWord, wakeEnabled ? "已开启" : "已关闭", continuousDialogSec, noWakeQuick ? "开" : "关");
+            } else if ("stop_speech".equals(action)) {
+                msg = "已立即停止语音播报。";
+            } else {
+                msg = String.format(Locale.US, "当前人设：%s，表情：%s，语音模式：%s，唤醒词「%s」。",
+                        whalePersonaEnabled ? "鲸鱼娘（大肥鱼）" : "专业模式", whaleEmotion, voiceMode, wakeWord);
+            }
+            JSONObject o = new JSONObject();
+            put(o, "ok", true);
+            put(o, "action", action);
+            put(o, "persona_enabled", whalePersonaEnabled);
+            put(o, "emotion", whaleEmotion);
+            put(o, "voice_mode", voiceMode);
+            put(o, "wake_word", wakeWord);
+            put(o, "wake_enabled", wakeEnabled);
+            put(o, "continuous_dialog_sec", continuousDialogSec);
+            put(o, "nowake_quick", noWakeQuick);
+            put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public synchronized JSONObject controlXiaoDiCabinSystem(JSONObject args) {
+            String action = args != null ? args.optString("action", "status").trim().toLowerCase(Locale.US) : "status";
+            JSONObject o = new JSONObject();
+            put(o, "action", action);
+            put(o, "simulated", true);
+            String msg;
+
+            if ("ambient_light".equals(action)) {
+                if (args != null && args.has("on")) ambientLightOn = args.optBoolean("on", ambientLightOn);
+                if (args != null && args.has("brightness")) {
+                    ambientLightBrightness = Math.max(0, Math.min(100, args.optInt("brightness", ambientLightBrightness)));
+                }
+                if (args != null && args.has("color") && args.optString("color", "").trim().length() > 0) {
+                    ambientLightColor = args.optString("color", ambientLightColor).trim();
+                }
+                put(o, "ambient_light_on", ambientLightOn);
+                put(o, "ambient_light_brightness", ambientLightBrightness);
+                put(o, "ambient_light_color", ambientLightColor);
+                msg = ambientLightOn
+                        ? ("已开启氛围灯（" + ambientLightColor + "，" + ambientLightBrightness + "%）。")
+                        : "已关闭氛围灯。";
+            } else if ("cabin_light".equals(action)) {
+                cabinLightOn = args == null || args.optBoolean("on", true);
+                put(o, "cabin_light_on", cabinLightOn);
+                msg = cabinLightOn ? "已打开车内阅读灯。" : "已关闭车内阅读灯。";
+            } else if ("trunk_open".equals(action)) {
+                trunkOpen = true;
+                put(o, "trunk_open", true);
+                msg = "已打开电动后备箱。";
+            } else if ("trunk_close".equals(action)) {
+                trunkOpen = false;
+                put(o, "trunk_open", false);
+                msg = "已关闭电动后备箱。";
+            } else if ("mirror_fold".equals(action)) {
+                mirrorsFolded = true;
+                put(o, "mirrors_folded", true);
+                msg = "已折叠外后视镜。";
+            } else if ("mirror_unfold".equals(action)) {
+                mirrorsFolded = false;
+                put(o, "mirrors_folded", false);
+                msg = "已展开外后视镜。";
+            } else if ("screen_brightness".equals(action)) {
+                screenBrightnessPct = Math.max(5, Math.min(100, args != null ? args.optInt("brightness", screenBrightnessPct) : screenBrightnessPct));
+                put(o, "screen_brightness_pct", screenBrightnessPct);
+                msg = "已将屏幕亮度调至 " + screenBrightnessPct + "%。";
+            } else if ("screen_rotate".equals(action)) {
+                String ori = args != null ? args.optString("orientation", "toggle").toLowerCase(Locale.US) : "toggle";
+                if ("toggle".equals(ori)) {
+                    screenOrientation = "landscape".equals(screenOrientation) ? "portrait" : "landscape";
+                } else {
+                    screenOrientation = "portrait".equals(ori) ? "portrait" : "landscape";
+                }
+                put(o, "screen_orientation", screenOrientation);
+                msg = "已切换屏幕方向：" + ("portrait".equals(screenOrientation) ? "竖屏" : "横屏") + "。";
+            } else if ("screen_off".equals(action)) {
+                screenOn = false;
+                put(o, "screen_on", false);
+                msg = "已进入息屏模式。";
+            } else if ("screen_on".equals(action)) {
+                screenOn = true;
+                put(o, "screen_on", true);
+                msg = "已点亮屏幕。";
+            } else if ("dashcam_photo".equals(action)) {
+                msg = "已触发行车记录仪抓拍（演示）。";
+            } else if ("dashcam_lock".equals(action)) {
+                msg = "已触发行车记录仪紧急锁存录像（演示）。";
+            } else if ("open_radio".equals(action)) {
+                msg = "已请求打开车载收音机（演示）。";
+            } else if ("dial_phone".equals(action)) {
+                String who = args != null ? args.optString("phone_number", args.optString("contact_name", "")) : "";
+                put(o, "target", who);
+                msg = "已打开系统拨号盘（ACTION_DIAL，不会自动呼出）：" + who + "。";
+            } else if ("set_volume".equals(action)) {
+                volumePct = Math.max(0, Math.min(100, args != null ? args.optInt("volume_pct", volumePct) : volumePct));
+                muted = false;
+                put(o, "volume_pct", volumePct);
+                msg = "已将媒体音量精确设为 " + volumePct + "%。";
+            } else if ("go_home".equals(action)) {
+                msg = "已返回 StradaOS HanSpace 主桌面。";
+            } else if ("handoff_xiaodi".equals(action)) {
+                msg = "已请求唤醒/转交比亚迪原厂小迪语音（演示）。";
+            } else {
+                msg = String.format(Locale.US, "小迪平替状态：氛围灯%s，后备箱%s，后视镜%s，亮度%d%%。",
+                        ambientLightOn ? "开" : "关", trunkOpen ? "开" : "关", mirrorsFolded ? "折叠" : "展开", screenBrightnessPct);
+            }
+            put(o, "ok", true);
+            put(o, "message", msg);
             return o;
         }
     }

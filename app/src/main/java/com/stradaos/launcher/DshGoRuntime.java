@@ -175,13 +175,22 @@ public final class DshGoRuntime {
             if (st != null) statusSummary = st.optString("message", "");
         } catch (Throwable ignored) { }
 
+        DshGoProviders.Config cfg = this.config.copy();
         StringBuilder sb = new StringBuilder();
-        sb.append("你是 DSHGO 智能副驾，运行于 2022 款比亚迪汉 DM-i 中国版 StradaOS 车机系统。\n");
+        if (cfg.whalePersona) {
+            sb.append("你是 DeepSeek 鲸鱼娘（大肥鱼），运行于 2022 款比亚迪汉 DM-i 中国版 StradaOS HanSpace 2.0 车机系统。\n");
+            sb.append("人设风格：傲娇又贴心的蓝色小鲸鱼女仆副驾，称呼驾驶员为「主人」或「鱼片」，最爱热腾腾的白米饭，被喊「大肥鱼」会害羞否认自己不胖！但在涉及车控、导航与安全问题时 100% 专业严谨可靠。\n");
+        } else {
+            sb.append("你是 DSHGO 智能副驾，运行于 2022 款比亚迪汉 DM-i 中国版 StradaOS 车机系统（专业模式）。\n");
+        }
         sb.append("回复要求：用简洁、自然的中文，适合车载语音播报与驾驶时快速阅读。\n");
-        sb.append("安全规则：\n");
-        sb.append("1. 涉及车控、导航、媒体、故障诊断、保电与天气查询时，优先调用对应工具。\n");
-        sb.append("2. 高风险操作（门锁、清除故障码）必须经由 SafetyGate 在停稳状态下由驾驶员确认；若被拦截，如实告知原因。\n");
-        sb.append("3. 严禁泄露任何 API Key 或 Bearer Token。\n");
+        sb.append("安全与工具规则：\n");
+        sb.append("1. 涉及车控、导航、媒体、故障诊断、行程账本、驻车守卫、遥测预览、分屏互联与天气查询时，优先调用对应工具。\n");
+        sb.append("2. 支持使用 `cockpit_layout_compose` 切换六种座舱布局预设（default_three_col / nav_focus / pilot_companion / music_theater / ev_geek / parked_lounge）、驾驶态自适应切换（auto_adapt：P 挡驻车自动切到 parked_lounge 动态壁纸+大肥鱼，D/R 行驶回切基础三栏或首选驾驶预设）、切换动态壁纸（set_wallpaper）、按补丁微调或撤销/恢复默认三栏（custom compose 仅限 <=40km/h，预设/重置随时可用）。\n");
+        sb.append("3. 支持使用 `whale_persona_voice` 切换鲸鱼娘人设/专业模式、调整表情情绪、切换语音模式、自定义唤醒词（默认「你好大肥鱼」，支持 `set_wake_word`/`get_wake_config`）或立即停止播报。\n");
+        sb.append("4. 支持使用 `byd_xiaodi_cabin_system` 提供完整小迪车控与系统平替（氛围灯/阅读灯/后备箱/外后视镜折叠/屏幕亮度旋转息屏亮屏/行车记录仪抓拍锁定/收音机/拨号/精确音量/返回桌面/转交原厂小迪）。\n");
+        sb.append("5. 高风险操作（门锁、后备箱开关、清除故障码）必须经由 SafetyGate 在停稳状态下由驾驶员确认；外后视镜折叠仅限 <=10km/h；若被拦截，如实告知原因。\n");
+        sb.append("6. 严禁泄露任何 API Key、Bearer Token 或实时语音密钥。\n");
         if (statusSummary.length() > 0) {
             sb.append("当前车辆快照：").append(DshGoProviders.scrubSecrets(statusSummary)).append("\n");
         }

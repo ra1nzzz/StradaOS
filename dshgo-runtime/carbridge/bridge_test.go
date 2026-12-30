@@ -28,8 +28,8 @@ func TestTrimSpecsAndAll16Tools(t *testing.T) {
 			return true, nil
 		}),
 	})
-	if got := len(b.ToolSpecs()); got != 20 {
-		t.Fatalf("expected exactly 20 tools, got %d", got)
+	if got := len(b.ToolSpecs()); got != 23 {
+		t.Fatalf("expected exactly 23 tools, got %d", got)
 	}
 
 	// Verify AC clamping & dual zone
@@ -96,14 +96,14 @@ func TestHTTPEndpointsAndPluginKitView(t *testing.T) {
 	var caps map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&caps)
 	resp.Body.Close()
-	if int(caps["toolsCount"].(float64)) != 20 {
-		t.Fatalf("expected toolsCount 20, got %v", caps["toolsCount"])
+	if int(caps["toolsCount"].(float64)) != 23 {
+		t.Fatalf("expected toolsCount 23, got %v", caps["toolsCount"])
 	}
-	if caps["version"] != "1.1.0" {
-		t.Fatalf("expected version 1.1.0, got %v", caps["version"])
+	if caps["version"] != "1.3.0" {
+		t.Fatalf("expected version 1.3.0, got %v", caps["version"])
 	}
 
-	// 2. contributions (3 views)
+	// 2. contributions (4 views)
 	resp, err = http.Get(srv.URL + "/dsh-go/v1/contributions")
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("contributions failed: %v", err)
@@ -115,15 +115,16 @@ func TestHTTPEndpointsAndPluginKitView(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&contrib)
 	resp.Body.Close()
-	if len(contrib.Views) != 3 {
-		t.Fatalf("expected 3 contribution views, got %+v", contrib.Views)
+	if len(contrib.Views) != 4 {
+		t.Fatalf("expected 4 contribution views, got %+v", contrib.Views)
 	}
 
-	// 3. cockpit, trips, and sentry view schemas
+	// 3. cockpit, trips, sentry, and layout view schemas
 	for _, viewPath := range []string{
 		"/dsh-go/v1/views/byd.han.dmi/cockpit",
 		"/dsh-go/v1/views/byd.han.dmi/trips",
 		"/dsh-go/v1/views/byd.han.dmi/sentry",
+		"/dsh-go/v1/views/byd.han.dmi/layout",
 	} {
 		resp, err = http.Get(srv.URL + viewPath)
 		if err != nil || resp.StatusCode != 200 {
@@ -136,7 +137,7 @@ func TestHTTPEndpointsAndPluginKitView(t *testing.T) {
 				t.Fatalf("%s missing schema node %s: %s", viewPath, token, string(rawView))
 			}
 		}
-		if viewPath != "/dsh-go/v1/views/byd.han.dmi/sentry" && !strings.Contains(string(rawView), `"progress"`) {
+		if (viewPath == "/dsh-go/v1/views/byd.han.dmi/cockpit" || viewPath == "/dsh-go/v1/views/byd.han.dmi/trips") && !strings.Contains(string(rawView), `"progress"`) {
 			t.Fatalf("%s missing progress node: %s", viewPath, string(rawView))
 		}
 	}
@@ -261,8 +262,201 @@ func TestMCPHTTPAndStdio(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&rpc)
-	if len(rpc.Result.Tools) != 20 {
-		t.Fatalf("expected 20 MCP tools, got %d", len(rpc.Result.Tools))
+	if len(rpc.Result.Tools) != 23 {
+		t.Fatalf("expected 23 MCP tools, got %d", len(rpc.Result.Tools))
+	}
+}
+
+func TestHanSpace2LayoutAndWhale(t *testing.T) {
+	b := New(Config{Trim: "242"})
+
+	// 1. List presets (6 incl. parked_lounge)
+	listRes, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "list_presets"})
+	if err != nil || listRes["ok"] != true {
+		t.Fatalf("list_presets failed: res=%+v err=%v", listRes, err)
+	}
+	presets := listRes["data"].(map[string]any)["presets"].([]map[string]any)
+	if len(presets) != 6 {
+		t.Fatalf("expected 6 layout presets, got %d", len(presets))
+	}
+
+	// 2. Preset switching + compose patch + invalid fallback + 5-step undo cap
+	for _, pid := range []string{"nav_focus", "pilot_companion", "music_theater", "ev_geek"} {
+		res, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": pid})
+		if err != nil || res["ok"] != true {
+			t.Fatalf("preset %s failed: %v", pid, err)
+		}
+	}
+	compRes, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{
+		"action":        "compose",
+		"left_weight":   0.3,
+		"center_weight": 0.4,
+		"right_weight":  0.3,
+		"accent_hex":    "#22D3EE",
+		"glass_alpha":   0.8,
+	})
+	if err != nil || compRes["ok"] != true {
+		t.Fatalf("compose patch failed: res=%+v err=%v", compRes, err)
+	}
+	cData := compRes["data"].(map[string]any)
+	if cData["fallback_triggered"] != false || cData["undo_depth"].(int) != 5 {
+		t.Fatalf("expected no fallback and undo_depth=5, got %+v", cData)
+	}
+
+	// Invalid widget triggers 3-column fallback
+	badRes, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{
+		"action": "compose",
+		"layout": map[string]any{
+			"columns": []map[string]any{
+				{"weight": 1.0, "widgets": []map[string]any{{"type": "bogus_widget"}}},
+			},
+		},
+	})
+	if err != nil || badRes["ok"] != true {
+		t.Fatalf("invalid compose should return fallback spec: res=%+v err=%v", badRes, err)
+	}
+	bData := badRes["data"].(map[string]any)
+	if bData["fallback_triggered"] != true || bData["layout"].(CockpitLayoutSpec).PresetID != "default_three_col" {
+		t.Fatalf("expected fallback to default_three_col, got %+v", bData)
+	}
+
+	// Invalid accent hex also falls back
+	badAccent, _, _ := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{
+		"action":     "compose",
+		"accent_hex": "not-a-hex",
+	})
+	if badAccent["data"].(map[string]any)["fallback_triggered"] != true {
+		t.Fatalf("expected fallback on invalid accent_hex, got %+v", badAccent)
+	}
+
+	// Undo restores previous valid layout (fallback layout pushed before badAccent)
+	if undoRes, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "undo"}); err != nil || undoRes["ok"] != true {
+		t.Fatalf("undo failed: res=%+v err=%v", undoRes, err)
+	}
+	// Undo depth capped at 5: drain remaining 4 undos, then next undo returns ok=false
+	for i := 0; i < 4; i++ {
+		if res, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "undo"}); err != nil || res["ok"] != true {
+			t.Fatalf("undo #%d failed: res=%+v err=%v", i+2, res, err)
+		}
+	}
+	if emptyUndo, _, _ := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "undo"}); emptyUndo["ok"] != false {
+		t.Fatalf("expected undo stack empty after 5 undos, got %+v", emptyUndo)
+	}
+
+	// 3. Speed guards: compose blocked > 40 km/h, preset/reset/undo allowed at 80 km/h
+	b.SetSpeedKmh(80, "D")
+	if _, dec, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "compose", "accent_hex": "#112233"}); err == nil || dec.Allowed {
+		t.Fatalf("expected compose blocked at 80 km/h, dec=%+v err=%v", dec, err)
+	}
+	if res, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "nav_focus"}); err != nil || res["ok"] != true {
+		t.Fatalf("expected preset allowed at 80 km/h, res=%+v err=%v", res, err)
+	}
+	if res, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "reset"}); err != nil || res["ok"] != true {
+		t.Fatalf("expected reset allowed at 80 km/h, res=%+v err=%v", res, err)
+	}
+
+	// 4. Whale persona & voice commands
+	if res, _, err := b.ExecuteToolGated(context.Background(), "whale_persona_voice", map[string]any{"action": "set_persona", "enabled": false}); err != nil || res["data"].(WhaleState).PersonaEnabled {
+		t.Fatalf("expected persona disabled, res=%+v err=%v", res, err)
+	}
+	if res, _, err := b.ExecuteToolGated(context.Background(), "whale_persona_voice", map[string]any{"action": "set_emotion", "emotion": "shy_tsundere"}); err != nil || res["data"].(WhaleState).Emotion != "shy_tsundere" {
+		t.Fatalf("expected shy_tsundere emotion, res=%+v err=%v", res, err)
+	}
+	if res, _, err := b.ExecuteToolGated(context.Background(), "whale_persona_voice", map[string]any{"action": "voice_mode", "mode": "realtime_ws"}); err != nil || res["data"].(WhaleState).VoiceMode != "realtime_ws" {
+		t.Fatalf("expected realtime_ws mode, res=%+v err=%v", res, err)
+	}
+	if res, _, err := b.ExecuteToolGated(context.Background(), "whale_persona_voice", map[string]any{"action": "stop_speech"}); err != nil || res["data"].(WhaleState).Speaking {
+		t.Fatalf("expected speaking=false after stop_speech, res=%+v err=%v", res, err)
+	}
+}
+
+func TestHanSpace21WakeWallpaperAndXiaoDi(t *testing.T) {
+	approved := false
+	gate := harness.NewSafetyGate(func(_ context.Context, _ harness.ApprovalRequest) (bool, error) {
+		return approved, nil
+	})
+	b := New(Config{Trim: "242", SafetyGate: gate})
+
+	// 1. parked_lounge preset uses spacer widget + live_ocean wallpaper + floating_cards
+	pRes, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "parked_lounge"})
+	if err != nil || pRes["ok"] != true {
+		t.Fatalf("parked_lounge preset failed: res=%+v err=%v", pRes, err)
+	}
+	spec := pRes["data"].(map[string]any)["layout"].(CockpitLayoutSpec)
+	if len(spec.Columns) != 3 || spec.Columns[1].Widgets[0].Type != "spacer" || spec.Theme.WallpaperMode != "live_ocean" || spec.Theme.FloatingCards == nil || !*spec.Theme.FloatingCards {
+		t.Fatalf("unexpected parked_lounge spec: %+v", spec)
+	}
+
+	// 2. auto_adapt resolves parked_lounge when parked P, drivingPreset when moving D
+	adaptRes, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "auto_adapt", "enabled": true})
+	if err != nil || adaptRes["data"].(map[string]any)["resolved_layout"].(CockpitLayoutSpec).PresetID != "parked_lounge" {
+		t.Fatalf("expected parked_lounge when parked, got res=%+v err=%v", adaptRes, err)
+	}
+	b.SetSpeedKmh(60, "D")
+	adaptDrive, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "auto_adapt", "enabled": true})
+	if err != nil || adaptDrive["data"].(map[string]any)["resolved_layout"].(CockpitLayoutSpec).PresetID != "default_three_col" {
+		t.Fatalf("expected default_three_col while driving, got res=%+v err=%v", adaptDrive, err)
+	}
+
+	// 3. set_wallpaper allowlist (incl. mirage:own) and rejection of invalid mode
+	for _, wm := range []string{"live_starlight", "live_rain_neon", "live_dawn", "video", "mirage:own"} {
+		res, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "set_wallpaper", "wallpaper_mode": wm})
+		if err != nil || res["data"].(map[string]any)["wallpaper_mode"] != wm {
+			t.Fatalf("set_wallpaper %q failed: res=%+v err=%v", wm, res, err)
+		}
+	}
+	if _, _, err := b.ExecuteToolGated(context.Background(), "cockpit_layout_compose", map[string]any{"action": "set_wallpaper", "wallpaper_mode": "javascript:alert(1)"}); err == nil {
+		t.Fatalf("expected invalid wallpaper_mode rejected")
+	}
+
+	// 4. set_wake_word & get_wake_config
+	wwRes, _, err := b.ExecuteToolGated(context.Background(), "whale_persona_voice", map[string]any{
+		"action":                "set_wake_word",
+		"wake_word":             "你好小鲸，大肥鱼，x",
+		"wake_enabled":          true,
+		"continuous_dialog_sec": 99,
+		"nowake_quick":          false,
+	})
+	if err != nil {
+		t.Fatalf("set_wake_word failed: %v", err)
+	}
+	ws := wwRes["data"].(WhaleState)
+	if ws.WakeWord != "你好小鲸,大肥鱼" || ws.ContinuousDialogSec != 60 || ws.NoWakeQuick {
+		t.Fatalf("unexpected wake config: %+v", ws)
+	}
+	getWW, _, err := b.ExecuteToolGated(context.Background(), "whale_persona_voice", map[string]any{"action": "get_wake_config"})
+	if err != nil || getWW["data"].(WhaleState).WakeWord != "你好小鲸,大肥鱼" {
+		t.Fatalf("get_wake_config mismatch: res=%+v err=%v", getWW, err)
+	}
+
+	// 5. byd_xiaodi_cabin_system safety & state parity
+	b.SetSpeedKmh(20, "D")
+	if _, dec, err := b.ExecuteToolGated(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": "mirror_fold"}); err == nil || dec.Allowed {
+		t.Fatalf("expected mirror_fold blocked at 20 km/h, dec=%+v err=%v", dec, err)
+	}
+	if _, dec, err := b.ExecuteToolGated(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": "trunk_open"}); err == nil || dec.Allowed {
+		t.Fatalf("expected trunk_open blocked at 20 km/h, dec=%+v err=%v", dec, err)
+	}
+
+	b.SetSpeedKmh(0, "P")
+	if _, dec, err := b.ExecuteToolGated(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": "trunk_open"}); err == nil || dec.Allowed {
+		t.Fatalf("expected trunk_open denied when unconfirmed, dec=%+v err=%v", dec, err)
+	}
+	approved = true
+	if res, _, err := b.ExecuteToolGated(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": "trunk_open"}); err != nil || !b.State().TrunkOpen {
+		t.Fatalf("expected trunk_open succeeded when parked & confirmed: res=%+v err=%v", res, err)
+	}
+	if res, _, err := b.ExecuteToolGated(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": "mirror_fold"}); err != nil || !b.State().MirrorsFolded {
+		t.Fatalf("expected mirror_fold succeeded when parked: res=%+v err=%v", res, err)
+	}
+	if _, _, err := b.ExecuteToolGated(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": "ambient_light", "on": true, "color": "极光青", "brightness": 88}); err != nil {
+		t.Fatalf("ambient_light failed: %v", err)
+	}
+	if b.State().AmbientLightColor != "极光青" || b.State().AmbientLightBrightness != 88 {
+		t.Fatalf("unexpected ambient light state: %+v", b.State())
+	}
+	if res, _, err := b.ExecuteToolGated(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": "dial_phone", "contact_name": "家"}); err != nil || res["data"].(map[string]any)["intent"] != "ACTION_DIAL" {
+		t.Fatalf("expected ACTION_DIAL intent, res=%+v err=%v", res, err)
 	}
 }
 

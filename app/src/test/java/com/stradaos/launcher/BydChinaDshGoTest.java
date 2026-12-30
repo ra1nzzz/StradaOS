@@ -529,15 +529,16 @@ public class BydChinaDshGoTest {
             String base = "http://127.0.0.1:" + srv.getPort();
             JSONObject caps = new JSONObject(httpCall("GET", base + "/dsh-go/v1/capabilities", null, null).body);
             assertTrue(caps.optString("runtime").length() > 0);
-            assertEquals("1.1.0", caps.optString("version"));
-            assertEquals(20, caps.optInt("toolsCount"));
+            assertEquals("1.3.0", caps.optString("version"));
+            assertEquals(23, caps.optInt("toolsCount"));
 
             JSONObject contribs = new JSONObject(httpCall("GET", base + "/dsh-go/v1/contributions", null, null).body);
             JSONArray panels = contribs.getJSONArray("plugins").getJSONObject(0).getJSONArray("panels");
-            assertEquals(3, panels.length());
+            assertEquals(4, panels.length());
             assertEquals("cockpit", panels.getJSONObject(0).optString("id"));
             assertEquals("trips", panels.getJSONObject(1).optString("id"));
             assertEquals("sentry", panels.getJSONObject(2).optString("id"));
+            assertEquals("layout", panels.getJSONObject(3).optString("id"));
 
             JSONObject cockpit = new JSONObject(httpCall("GET", base + "/dsh-go/v1/views/byd.han.dmi/cockpit", null, null).body);
             assertNotNull(cockpit);
@@ -545,12 +546,14 @@ public class BydChinaDshGoTest {
             assertNotNull(tripsView);
             JSONObject sentryView = new JSONObject(httpCall("GET", base + "/dsh-go/v1/views/byd.han.dmi/sentry", null, null).body);
             assertNotNull(sentryView);
+            JSONObject layoutView = new JSONObject(httpCall("GET", base + "/dsh-go/v1/views/byd.han.dmi/layout", null, null).body);
+            assertNotNull(layoutView);
 
             JSONObject invoke = new JSONObject(httpCall("POST", base + "/dsh-go/v1/invoke",
                     "{\"tool\":\"byd_control_ac\",\"args\":{\"action\":\"set_temp\",\"temp_c\":20}}", null).body);
             assertTrue(invoke.optBoolean("ok"));
 
-            // MCP initialize + tools/list (20 tools)
+            // MCP initialize + tools/list (23 tools)
             JSONObject mcpInit = new JSONObject(httpCall("POST", base + "/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null).body);
             assertTrue(mcpInit.has("result"));
@@ -558,7 +561,7 @@ public class BydChinaDshGoTest {
             JSONObject mcpList = new JSONObject(httpCall("POST", base + "/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", null).body);
             JSONArray tools = mcpList.getJSONObject("result").getJSONArray("tools");
-            assertEquals(20, tools.length());
+            assertEquals(23, tools.length());
 
             // Verify byd_telemetry_push schema exposes NO raw url parameter
             JSONObject pushSchema = null;
@@ -809,8 +812,8 @@ public class BydChinaDshGoTest {
 
     @Test
     public void testWave2ToolsSafetyGateOfflineIntentsAndViews() throws Exception {
-        assertEquals(20, DshGoVehicleTools.TOOL_NAMES.length);
-        assertEquals(20, DshGoVehicleTools.toolSchemas().length());
+        assertEquals(23, DshGoVehicleTools.TOOL_NAMES.length);
+        assertEquals(23, DshGoVehicleTools.toolSchemas().length());
 
         // byd_telemetry_push schema excludes raw url and strips any passed url key
         DshGoSafetyGate gate = new DshGoSafetyGate(1000L);
@@ -843,6 +846,350 @@ public class BydChinaDshGoTest {
         assertEquals("byd_telemetry_push", DshGoOfflineIntent.match("push telemetry to home assistant").toolName);
         assertEquals("byd_split_interconnect", DshGoOfflineIntent.match("开启导航音乐分屏").toolName);
         assertEquals("byd_split_interconnect", DshGoOfflineIntent.match("open diplay split screen").toolName);
+    }
+
+    // ───────────────────────── 17. HanSpace 2.0: WhaleAvatarEngine ─────────────────────────
+
+    @Test
+    public void testWhaleAvatarEngineSubsystems() {
+        WhaleAvatarEngine engine = new WhaleAvatarEngine(new java.util.Random(42L));
+        engine.setState(WhaleAvatarEngine.AvatarState.IDLE);
+        engine.setAttention(WhaleAvatarEngine.AttentionTarget.MAP_CENTER);
+        engine.setIntentExpression(WhaleAvatarEngine.ExpressionKind.SMILE, 0.8f);
+        WhaleAvatarEngine.FrameState f0 = engine.update(0.016f, 1000L);
+        assertNotNull(f0);
+        assertFalse(Float.isNaN(f0.headPitch));
+        assertFalse(Float.isNaN(f0.breathScale));
+        assertTrue(f0.breathScale >= 0.98f && f0.breathScale <= 1.035f);
+
+        // Backend expression takes precedence for 6000ms then falls back
+        engine.setBackendExpression(WhaleAvatarEngine.ExpressionKind.SURPRISED, 1.0f, 2000L);
+        WhaleAvatarEngine.FrameState fFresh = engine.update(0.1f, 3000L);
+        assertEquals(WhaleAvatarEngine.ExpressionKind.SURPRISED, fFresh.expression);
+        WhaleAvatarEngine.FrameState fStale = engine.update(0.1f, 9000L);
+        assertEquals(WhaleAvatarEngine.ExpressionKind.SMILE, fStale.expression);
+
+        // Tap interaction triggers SHY_TSUNDERE/HAPPY blush + tail wag + bubble
+        engine.onUserTap(0.5f, 0.45f, 10000L);
+        WhaleAvatarEngine.FrameState fTap = engine.update(0.05f, 10050L);
+        assertTrue(fTap.blush > 0.05f);
+        assertTrue(engine.getBubbleText(10100L).length() > 0);
+        assertEquals("", engine.getBubbleText(15000L)); // expires after ~4s
+
+        // PCM16LE lip-sync energy & blink progression
+        byte[] loud = new byte[640];
+        for (int i = 0; i < loud.length; i += 2) {
+            short s = (short) ((i % 4 == 0) ? 16000 : -16000);
+            loud[i] = (byte) (s & 0xFF);
+            loud[i + 1] = (byte) ((s >> 8) & 0xFF);
+        }
+        engine.feedPcm16(loud, loud.length);
+        engine.setState(WhaleAvatarEngine.AvatarState.SPEAKING);
+        WhaleAvatarEngine.FrameState fSpeak = null;
+        for (int i = 0; i < 4; i++) {
+            engine.feedPcm16(loud, loud.length);
+            fSpeak = engine.update(0.05f, 10200L + i * 50L);
+        }
+        assertTrue(fSpeak.voiceEnergy > 0.1f);
+        assertTrue(fSpeak.mouthOpen > 0.05f);
+
+        boolean sawBlink = false;
+        for (int i = 0; i < 400; i++) {
+            if (engine.update(0.03f, 10200L + i * 30L).blinkClose > 0.5f) {
+                sawBlink = true;
+                break;
+            }
+        }
+        assertTrue("expected BlinkController to close eyelids during 12s", sawBlink);
+    }
+
+    // ───────────────────────── 18. HanSpace 2.0: HeartBeat Voice Stack ─────────────────────────
+
+    @Test
+    public void testHeartBeatReflexChunkerAndRealtimeProtocol() throws Exception {
+        DshGoLocalReflex reflex = new DshGoLocalReflex();
+        assertEquals(DshGoLocalReflex.CommandKind.NOOP,
+                reflex.evaluate("闭嘴别说了", false, false, false, 1000L).kind);
+        assertEquals(DshGoLocalReflex.CommandKind.STOP_SPEECH,
+                reflex.evaluate("别说了停止播报", true, true, true, 1000L).kind);
+        assertEquals(DshGoLocalReflex.CommandKind.NOOP,
+                reflex.evaluate("停止播报", true, true, false, 5000L).kind);
+        assertEquals(DshGoLocalReflex.CommandKind.STOP_SPEECH,
+                reflex.evaluate("停止播报", true, true, false, 35000L).kind);
+        assertEquals(DshGoLocalReflex.CommandKind.APPROVAL_CONFIRM,
+                reflex.evaluate("确认执行", false, false, true, 40000L).kind);
+        assertEquals(DshGoLocalReflex.CommandKind.NOOP,
+                reflex.evaluate("确认执行", false, false, false, 40000L).kind);
+
+        String sanitized = DshGoSpeechChunker.sanitizeForSpeech(
+                "你好 **主人**！查看 [文档](https://example.com/a) 和 ```java\nint x=1;\n``` `代码`");
+        assertFalse(sanitized.contains("https://"));
+        assertFalse(sanitized.contains("int x=1"));
+        assertFalse(sanitized.contains("**"));
+        assertTrue(sanitized.contains("主人"));
+
+        DshGoSpeechChunker chunker = new DshGoSpeechChunker();
+        List<String> c1 = chunker.pushDelta("你好呀。");
+        List<String> c2 = chunker.pushDelta("今天天气真好，```py\nprint(1)\n``` 我们去海边兜风吧！");
+        List<String> c3 = chunker.flush();
+        assertTrue(c1.size() + c2.size() + c3.size() >= 1);
+        assertFalse((c1.toString() + c2.toString() + c3.toString()).contains("print(1)"));
+
+        byte[] sample = "DeepSeek鲸鱼娘-2022汉DM-i".getBytes("UTF-8");
+        String b64 = DshGoRealtimeClient.base64Encode(sample, 0, sample.length);
+        byte[] back = DshGoRealtimeClient.base64Decode(b64);
+        assertEquals(new String(sample, "UTF-8"), new String(back, "UTF-8"));
+
+        JSONObject su = DshGoRealtimeClient.buildSessionUpdateJson("你是大肥鱼", DshGoVehicleTools.toolSchemas(), "qingchun");
+        assertEquals("session.update", su.optString("type"));
+        assertEquals(23, su.getJSONObject("session").getJSONArray("tools").length());
+    }
+
+    // ───────────────────────── 19. HanSpace 2.0: CockpitLayoutSpec ─────────────────────────
+
+    @Test
+    public void testCockpitLayoutSpecValidationFallbackAndUndo() throws Exception {
+        CockpitLayoutSpec def = CockpitLayoutSpec.defaultThreeColumn();
+        assertEquals(CockpitLayoutSpec.PRESET_DEFAULT, def.presetId);
+        assertEquals(3, def.columns.size());
+        assertFalse(def.fallbackTriggered);
+
+        // All 6 presets valid
+        assertEquals(6, CockpitLayoutSpec.PRESET_IDS.length);
+        assertEquals(11, CockpitLayoutSpec.ALLOWED_WIDGETS.length);
+        for (int i = 0; i < CockpitLayoutSpec.PRESET_IDS.length; i++) {
+            CockpitLayoutSpec p = CockpitLayoutSpec.preset(CockpitLayoutSpec.PRESET_IDS[i]);
+            assertFalse("preset failed: " + CockpitLayoutSpec.PRESET_IDS[i], p.fallbackTriggered);
+            assertEquals(CockpitLayoutSpec.PRESET_IDS[i], p.presetId);
+        }
+
+        // Invalid JSON, unknown widget, bad accent, >32KB => guaranteed 3-column fallback
+        assertTrue(CockpitLayoutSpec.parseOrFallback("{bad json").fallbackTriggered);
+        assertTrue(CockpitLayoutSpec.parseOrFallback(
+                "{\"version\":1,\"columns\":[{\"weight\":1,\"widgets\":[{\"type\":\"evil_shell\"}]}]}").fallbackTriggered);
+        assertTrue(CockpitLayoutSpec.parseOrFallback(
+                "{\"version\":1,\"theme\":{\"accentHex\":\"red\"},\"columns\":[{\"weight\":1,\"widgets\":[{\"type\":\"ai_pilot\"}]}]}").fallbackTriggered);
+        StringBuilder huge = new StringBuilder();
+        for (int i = 0; i < 34000; i++) huge.append('a');
+        assertTrue(CockpitLayoutSpec.parseOrFallback(huge.toString()).fallbackTriggered);
+
+        CockpitLayoutSpec.LayoutStore store = CockpitLayoutSpec.LayoutStore.createInMemory();
+        store.applyPreset(CockpitLayoutSpec.PRESET_NAV_FOCUS);
+        store.applyPatch(new JSONObject().put("accent", "#60D5FF").put("right_widget", "vehicle_telemetry"));
+        assertEquals("#60D5FF", store.getCurrent().theme.accentHex);
+        assertTrue(store.canUndo());
+        store.applyPreset(CockpitLayoutSpec.PRESET_EV_GEEK);
+        store.applyPreset(CockpitLayoutSpec.PRESET_MUSIC_THEATER);
+        store.applyPreset(CockpitLayoutSpec.PRESET_PILOT_COMPANION);
+        store.applyPreset(CockpitLayoutSpec.PRESET_DEFAULT);
+        assertEquals(CockpitLayoutSpec.LayoutStore.MAX_UNDO, store.undoDepth());
+        assertTrue(store.canUndo());
+        assertEquals(CockpitLayoutSpec.PRESET_PILOT_COMPANION, store.undo().presetId);
+    }
+
+    // ───────────────────────── 20. HanSpace 2.0: ChinaLyricsFetcher ─────────────────────────
+
+    @Test
+    public void testChinaLyricsFetcherParsersAndDemoLrc() {
+        long songId = ChinaLyricsFetcher.parseNeteaseSearchSongId(
+                "{\"result\":{\"songs\":[{\"id\":186016,\"name\":\"晴天\"}]}}");
+        assertEquals(186016L, songId);
+        assertEquals(-1L, ChinaLyricsFetcher.parseNeteaseSearchSongId("{\"result\":{}}"));
+
+        String neLrc = ChinaLyricsFetcher.parseNeteaseLyricJson(
+                "{\"lrc\":{\"lyric\":\"[00:01.00]第一句\\n[00:05.00]第二句\"}}");
+        assertTrue(neLrc.contains("第一句"));
+
+        String lrclib = ChinaLyricsFetcher.parseLrclibJson(
+                "{\"syncedLyrics\":\"[00:02.00]Ocean breeze\"}");
+        assertEquals("[00:02.00]Ocean breeze", lrclib);
+
+        String demo = ChinaLyricsFetcher.buildDemoTrackLrc();
+        List<ChinaCarMedia.LrcLine> demoLines = ChinaCarMedia.parseLrc(demo);
+        assertTrue("expected >= 12 demo lyric lines", demoLines.size() >= 12);
+        assertTrue(ChinaCarMedia.findActiveLyricLine(demoLines, 5000L).length() > 0);
+    }
+
+    // ───────────────────────── 21. HanSpace 2.0: SafetyGate, Intents & Persona Prompt ─────────────────────────
+
+    @Test
+    public void testHanSpace2SafetyGateOfflineIntentsAndPersonaPrompt() throws Exception {
+        DshGoSafetyGate gate = new DshGoSafetyGate(1000L);
+        JSONObject composeArgs = new JSONObject().put("action", "compose").put("left_weight", 0.35);
+        assertTrue(gate.evaluate("cockpit_layout_compose", composeArgs, 35.0f, null).allowed);
+        assertFalse(gate.evaluate("cockpit_layout_compose", composeArgs, 45.0f, null).allowed);
+        assertFalse(gate.evaluate("cockpit_layout_compose", composeArgs, Float.NaN, null).allowed);
+
+        assertTrue(gate.evaluate("cockpit_layout_compose",
+                new JSONObject().put("action", "preset").put("preset_id", "nav_focus"), 80.0f, null).allowed);
+        assertTrue(gate.evaluate("cockpit_layout_compose",
+                new JSONObject().put("action", "reset"), 80.0f, null).allowed);
+        assertTrue(gate.evaluate("cockpit_layout_compose",
+                new JSONObject().put("action", "undo"), 80.0f, null).allowed);
+
+        assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("放大地图").toolName);
+        assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("恢复默认三栏").toolName);
+        assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("极客三电布局").toolName);
+        assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("reset layout").toolName);
+        assertEquals("whale_persona_voice", DshGoOfflineIntent.match("开启鲸鱼娘人设").toolName);
+        assertEquals("whale_persona_voice", DshGoOfflineIntent.match("专业模式").toolName);
+        assertEquals("whale_persona_voice", DshGoOfflineIntent.match("stop talking").toolName);
+
+        DshGoProviders.Config whaleCfg = new DshGoProviders.Config();
+        whaleCfg.whalePersona = true;
+        DshGoRuntime whaleRt = new DshGoRuntime(tempDir, whaleCfg);
+        String wp = whaleRt.buildSystemPrompt();
+        assertTrue(wp.contains("鲸鱼娘") || wp.contains("大肥鱼"));
+        assertTrue(wp.contains("cockpit_layout_compose"));
+        assertTrue(wp.contains("byd_xiaodi_cabin_system"));
+        whaleRt.close();
+
+        DshGoProviders.Config proCfg = new DshGoProviders.Config();
+        proCfg.whalePersona = false;
+        DshGoRuntime proRt = new DshGoRuntime(tempDir, proCfg);
+        String pp = proRt.buildSystemPrompt();
+        assertTrue(pp.contains("专业模式"));
+        assertFalse(pp.contains("傲娇又贴心的蓝色小鲸鱼女仆副驾"));
+        proRt.close();
+    }
+
+    // ───────────────────────── 22. HanSpace 2.1: Springs, Visemes, Inhale & Saccades ─────────────────────────
+
+    @Test
+    public void testHanSpace21AvatarSpringsVisemesAndSaccades() {
+        WhaleAvatarEngine eng = new WhaleAvatarEngine(new java.util.Random(7L));
+        // Analytical closed-form spring stability under huge dt (0.5s, 2.0s)
+        eng.onUserTap(0.5f, 0.5f, 1000L);
+        WhaleAvatarEngine.FrameState huge1 = eng.update(0.5f, 1500L);
+        WhaleAvatarEngine.FrameState huge2 = eng.update(2.0f, 3500L);
+        assertFalse(Float.isNaN(huge1.hairTipSway) || Float.isInfinite(huge1.hairTipSway));
+        assertFalse(Float.isNaN(huge2.tailTipWag) || Float.isInfinite(huge2.tailTipWag));
+        assertTrue(Math.abs(huge2.tailTipWag) < 50f);
+
+        // Two-stage root->tip lag after impulse
+        eng.onUserTap(0.8f, 0.5f, 4000L);
+        WhaleAvatarEngine.FrameState lag1 = eng.update(0.03f, 4030L);
+        assertTrue(Math.abs(lag1.tailWag - lag1.tailTipWag) > 0.0001f || Math.abs(lag1.hairSway - lag1.hairTipSway) > 0.0001f);
+
+        // Pre-speech inhale + Chinese bilabial b/p/m pinch clamp under high RMS
+        eng.scheduleSpeechText("爸爸妈妈怕把", 5000L);
+        eng.feedMicEnergy(1.0f);
+        float maxInhale = 0f;
+        float minPinchOpen = 1f;
+        float maxPinch = 0f;
+        for (int i = 0; i < 40; i++) {
+            WhaleAvatarEngine.FrameState f = eng.update(0.025f, 5000L + i * 25L);
+            if (f.inhaleLift > maxInhale) maxInhale = f.inhaleLift;
+            if (f.mouthPinch > maxPinch) maxPinch = f.mouthPinch;
+            if (f.mouthPinch > 0.45f && f.mouthOpen < minPinchOpen) minPinchOpen = f.mouthOpen;
+        }
+        assertTrue("expected pre-speech inhale lift > 0.3", maxInhale > 0.3f);
+        assertTrue("expected bilabial mouthPinch > 0.45", maxPinch > 0.45f);
+        assertTrue("expected mouthOpen clamped <= 0.05 during bilabial closure", minPinchOpen <= 0.06f);
+
+        // Wide i/e, rounded u/o, open a visemes
+        eng.clearSpeechText();
+        eng.scheduleSpeechText("一你地", 7000L);
+        float maxW = 0f;
+        for (int i = 0; i < 30; i++) maxW = Math.max(maxW, eng.update(0.025f, 7000L + i * 25L).mouthWidth);
+        assertTrue("expected wide i/e mouthWidth > 0.4", maxW > 0.4f);
+
+        eng.clearSpeechText();
+        eng.scheduleSpeechText("我都不", 9000L);
+        float maxR = 0f;
+        for (int i = 0; i < 30; i++) maxR = Math.max(maxR, eng.update(0.025f, 9000L + i * 25L).mouthRound);
+        assertTrue("expected rounded u/o mouthRound > 0.35", maxR > 0.35f);
+
+        eng.clearSpeechText();
+        eng.scheduleSpeechText("啊啊大", 11000L);
+        float maxO = 0f;
+        for (int i = 0; i < 30; i++) maxO = Math.max(maxO, eng.update(0.025f, 11000L + i * 25L).mouthOpen);
+        assertTrue("expected open a mouthOpen > 0.4", maxO > 0.4f);
+
+        // Discrete human saccades trigger during 3s window
+        boolean sawSaccade = false;
+        for (int i = 0; i < 120; i++) {
+            if (eng.update(0.025f, 13000L + i * 25L).saccadeActive) {
+                sawSaccade = true;
+                break;
+            }
+        }
+        assertTrue("expected SaccadeController jump during 3s", sawSaccade);
+    }
+
+    // ───────────────────────── 23. HanSpace 2.1: Wake Word, Parked Lounge & XiaoDi Tool #23 ─────────────────────────
+
+    @Test
+    public void testHanSpace21WakeLayoutXiaoDiAndIntents() throws Exception {
+        // Wake word matcher: default, homophones, fuzzy, one-shot split, custom CSV, no-wake quick guard
+        DshGoWakeWordMatcher.MatchResult m1 = DshGoWakeWordMatcher.match("你好大肥鱼把空调调到22度", "你好大肥鱼", true);
+        assertTrue(m1.matched);
+        assertFalse(m1.noWakeQuickCommand);
+        assertEquals("把空调调到22度", m1.remainderCommand);
+
+        DshGoWakeWordMatcher.MatchResult mHomo = DshGoWakeWordMatcher.match("泥号大飞余，打开天窗", "你好大肥鱼", true);
+        assertTrue(mHomo.matched);
+        assertEquals("打开天窗", mHomo.remainderCommand);
+
+        DshGoWakeWordMatcher.MatchResult mCustom = DshGoWakeWordMatcher.match("小蓝鲸帮我导航回家", "你好大肥鱼,小蓝鲸", true);
+        assertTrue(mCustom.matched);
+        assertEquals("帮我导航回家", mCustom.remainderCommand);
+
+        DshGoWakeWordMatcher.MatchResult mQuickOk = DshGoWakeWordMatcher.match("暂停播放", "你好大肥鱼", true);
+        assertTrue(mQuickOk.matched);
+        assertTrue(mQuickOk.noWakeQuickCommand);
+
+        DshGoWakeWordMatcher.MatchResult mQuickBlock = DshGoWakeWordMatcher.match("打开后备箱", "你好大肥鱼", true);
+        assertFalse("HIGH_RISK command must not trigger no-wake quick execution", mQuickBlock.matched);
+
+        // CockpitLayoutSpec: parked_lounge, spacer, ThemeSpec round-trip, resolveAdaptiveLayout
+        CockpitLayoutSpec lounge = CockpitLayoutSpec.preset(CockpitLayoutSpec.PRESET_PARKED_LOUNGE);
+        assertFalse(lounge.fallbackTriggered);
+        assertEquals("spacer", lounge.columns.get(1).widgets.get(0).type);
+        assertEquals("live_ocean", lounge.theme.wallpaperMode);
+        assertTrue(lounge.theme.floatingCards);
+        CockpitLayoutSpec roundTrip = CockpitLayoutSpec.parseOrFallback(lounge.toJson().toString());
+        assertFalse(roundTrip.fallbackTriggered);
+        assertEquals("live_ocean", roundTrip.theme.wallpaperMode);
+
+        assertEquals(CockpitLayoutSpec.PRESET_PARKED_LOUNGE,
+                CockpitLayoutSpec.resolveAdaptiveLayout("P", 0f, CockpitLayoutSpec.PRESET_DEFAULT).presetId);
+        assertEquals(CockpitLayoutSpec.PRESET_DEFAULT,
+                CockpitLayoutSpec.resolveAdaptiveLayout("D", 48f, CockpitLayoutSpec.PRESET_DEFAULT).presetId);
+
+        // Tool #23 byd_xiaodi_cabin_system safety gates
+        DshGoSafetyGate gate = new DshGoSafetyGate(1000L);
+        assertEquals(DshGoSafetyGate.Risk.HIGH_RISK,
+                gate.classify("byd_xiaodi_cabin_system", new JSONObject().put("action", "trunk_open")));
+        assertFalse(gate.evaluate("byd_xiaodi_cabin_system",
+                new JSONObject().put("action", "trunk_open"), 10.0f, null).allowed);
+        assertFalse(gate.evaluate("byd_xiaodi_cabin_system",
+                new JSONObject().put("action", "mirror_fold"), 15.0f, null).allowed);
+        assertFalse(gate.evaluate("byd_xiaodi_cabin_system",
+                new JSONObject().put("action", "mirror_fold"), Float.NaN, null).allowed);
+        assertTrue(gate.evaluate("byd_xiaodi_cabin_system",
+                new JSONObject().put("action", "mirror_fold"), 5.0f, null).allowed);
+        assertTrue(gate.evaluate("byd_xiaodi_cabin_system",
+                new JSONObject().put("action", "ambient_light").put("color", "冰蓝"), 60.0f, null).allowed);
+
+        // Demo execution for v1.3.0 extensions
+        DshGoVehicleTools.setAdapter(DshGoVehicleTools.getDemoAdapter());
+        assertTrue(DshGoVehicleTools.execute("cockpit_layout_compose",
+                new JSONObject().put("action", "auto_adapt").put("enabled", true), gate, null).optBoolean("ok"));
+        assertTrue(DshGoVehicleTools.execute("cockpit_layout_compose",
+                new JSONObject().put("action", "set_wallpaper").put("wallpaper_mode", "live_starlight"), gate, null).optBoolean("ok"));
+        assertTrue(DshGoVehicleTools.execute("whale_persona_voice",
+                new JSONObject().put("action", "set_wake_word").put("wake_word", "小鲸鱼"), gate, null).optBoolean("ok"));
+
+        // New v1.3.0 CN + EN offline intents
+        assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("你好大肥鱼切换到驻车休憩模式").toolName);
+        assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("切换星海壁纸").toolName);
+        assertEquals("whale_persona_voice", DshGoOfflineIntent.match("把唤醒词改成小鲸鱼").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("把氛围灯调成冰蓝色").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("折叠后视镜").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("行车记录仪抓拍").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("打开收音机").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("呼叫小迪").toolName);
     }
 
     private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,

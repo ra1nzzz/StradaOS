@@ -139,6 +139,14 @@ public final class BydHal {
         public final int deniedDeviceCount;
         public final long timestampMs;
 
+        // HanSpace 2.1 扩展字段（可空，向后兼容）
+        public final Boolean ambientLightOn;
+        public final Integer ambientLightBrightness;
+        public final String ambientLightColor;
+        public final Boolean cabinLightOn;
+        public final Boolean trunkOpen;
+        public final Boolean mirrorsFolded;
+
         public Snapshot(boolean hardwareDetected, boolean demoMode, String trim, String vin,
                         Integer socPct, Integer sohPct, Integer evRangeKm, Integer fuelRangeKm,
                         Integer totalOdoKm, Integer evOdoKm, Integer hevOdoKm, Float speedKmh,
@@ -155,6 +163,40 @@ public final class BydHal {
                         Integer windowState, Integer sunroofPct, Integer sunshadePct,
                         Boolean drlOn, Boolean engineVoiceSimOn, Float enginePowerKw,
                         int deniedDeviceCount, long timestampMs) {
+            this(hardwareDetected, demoMode, trim, vin,
+                socPct, sohPct, evRangeKm, fuelRangeKm, totalOdoKm, evOdoKm, hevOdoKm, speedKmh,
+                gear, driveMode, voltage12V, batteryPowerKw, batteryCapacity, energyType, energyFeedback,
+                socTargetPct, charging,
+                tyreFlKpa, tyreFrKpa, tyreRlKpa, tyreRrKpa,
+                acOn, rearAcOn, acControlMode, acCycleMode, acWindMode, acWindLevel, acTempLeftC, acTempRightC,
+                acDefrostFront, acDefrostRear, acVentilation,
+                pm25In, pm25Out, pm25Level, anionOn, pm25PowerOn,
+                driverHeat, driverVent, passHeat, passVent,
+                steeringHeat, doorsOpen, doorsLocked, allLocked,
+                windowState, sunroofPct, sunshadePct,
+                drlOn, engineVoiceSimOn, enginePowerKw,
+                deniedDeviceCount, timestampMs,
+                null, null, null, null, null, null);
+        }
+
+        public Snapshot(boolean hardwareDetected, boolean demoMode, String trim, String vin,
+                        Integer socPct, Integer sohPct, Integer evRangeKm, Integer fuelRangeKm,
+                        Integer totalOdoKm, Integer evOdoKm, Integer hevOdoKm, Float speedKmh,
+                        String gear, String driveMode, Float voltage12V, Float batteryPowerKw,
+                        Integer batteryCapacity, Integer energyType, Integer energyFeedback,
+                        Integer socTargetPct, Boolean charging,
+                        Integer tyreFlKpa, Integer tyreFrKpa, Integer tyreRlKpa, Integer tyreRrKpa,
+                        Boolean acOn, Boolean rearAcOn, Integer acControlMode, Integer acCycleMode,
+                        Integer acWindMode, Integer acWindLevel, Integer acTempLeftC, Integer acTempRightC,
+                        Boolean acDefrostFront, Boolean acDefrostRear, Boolean acVentilation,
+                        Integer pm25In, Integer pm25Out, Integer pm25Level, Boolean anionOn, Boolean pm25PowerOn,
+                        Integer driverHeat, Integer driverVent, Integer passHeat, Integer passVent,
+                        Boolean steeringHeat, Boolean[] doorsOpen, Boolean[] doorsLocked, Boolean allLocked,
+                        Integer windowState, Integer sunroofPct, Integer sunshadePct,
+                        Boolean drlOn, Boolean engineVoiceSimOn, Float enginePowerKw,
+                        int deniedDeviceCount, long timestampMs,
+                        Boolean ambientLightOn, Integer ambientLightBrightness, String ambientLightColor,
+                        Boolean cabinLightOn, Boolean trunkOpen, Boolean mirrorsFolded) {
             this.hardwareDetected = hardwareDetected;
             this.demoMode = demoMode;
             this.trim = trim;
@@ -212,6 +254,12 @@ public final class BydHal {
             this.enginePowerKw = enginePowerKw;
             this.deniedDeviceCount = deniedDeviceCount;
             this.timestampMs = timestampMs;
+            this.ambientLightOn = ambientLightOn;
+            this.ambientLightBrightness = ambientLightBrightness;
+            this.ambientLightColor = ambientLightColor;
+            this.cabinLightOn = cabinLightOn;
+            this.trunkOpen = trunkOpen;
+            this.mirrorsFolded = mirrorsFolded;
         }
 
         public boolean isMoving() {
@@ -274,6 +322,12 @@ public final class BydHal {
         boolean drlOn = true;
         boolean engineVoiceSimOn = true;
         float enginePowerKw = 0.0f;
+        boolean ambientLightOn = true;
+        int ambientLightBrightness = 65;
+        String ambientLightColor = "冰海蓝";
+        boolean cabinLightOn = false;
+        boolean trunkOpen = false;
+        boolean mirrorsFolded = false;
     }
 
     private static final Object LOCK = new Object();
@@ -854,6 +908,116 @@ public final class BydHal {
         return r;
     }
 
+    public static OpResult setDemoGearForTest(Context c, String gear) {
+        String g = gear != null ? gear.trim().toUpperCase(Locale.US) : "P";
+        if (!"P".equals(g) && !"R".equals(g) && !"N".equals(g) && !"D".equals(g)) {
+            return OpResult.fail("不支持的挡位：" + g, false);
+        }
+        synchronized (LOCK) {
+            DEMO.gear = g;
+            if ("P".equals(g)) {
+                DEMO.speedKmh = 0f;
+                DEMO.batteryPowerKw = 0.0f;
+                DEMO.enginePowerKw = 0.0f;
+            }
+        }
+        if (c != null && isDemoMode(c)) {
+            return finishDemo(c, "仿真挡位切至 " + g + "（演示）");
+        }
+        Snapshot s = buildDemoSnapshot(false);
+        lastSnapshot = s;
+        notifyListeners(s);
+        return OpResult.ok("仿真挡位切至 " + g);
+    }
+
+    // ───────────────────────── 氛围灯 / 阅读灯 / 后备箱 / 后视镜 ─────────────────────────
+
+    public static OpResult setAmbientLight(Context c, Boolean on, Integer brightnessPct, String colorName) {
+        Integer bright = brightnessPct != null ? Integer.valueOf(clamp(brightnessPct.intValue(), 5, 100)) : null;
+        String color = (colorName != null && colorName.trim().length() > 0) ? colorName.trim() : null;
+        if (isDemoMode(c)) {
+            synchronized (LOCK) {
+                if (on != null) DEMO.ambientLightOn = on.booleanValue();
+                if (bright != null) DEMO.ambientLightBrightness = bright.intValue();
+                if (color != null) DEMO.ambientLightColor = color;
+            }
+            return finishDemo(c, "氛围灯已更新"
+                + (color != null ? "（" + color + "）" : "")
+                + (bright != null ? " " + bright + "%" : "") + "（演示）");
+        }
+        Object dev = BydReflect.getDeviceInstance(c, DEV_LIGHT);
+        if (dev == null) return devUnavailable(DEV_LIGHT, "氛围灯控制");
+        boolean ok = false;
+        if (on != null) {
+            ok |= BydReflect.callVoid(dev, DEV_LIGHT, "setAmbientLightState",
+                new Class<?>[]{int.class}, Integer.valueOf(on.booleanValue() ? 1 : 0));
+        }
+        if (bright != null) {
+            ok |= BydReflect.callVoid(dev, DEV_LIGHT, "setAmbientLightBrightness",
+                new Class<?>[]{int.class}, bright);
+        }
+        if (color != null) {
+            ok |= BydReflect.callVoid(dev, DEV_LIGHT, "setAmbientLightColor",
+                new Class<?>[]{int.class}, Integer.valueOf(ambientColorIndex(color)));
+        }
+        return fromReflect(DEV_LIGHT, ok, "氛围灯设置已下发");
+    }
+
+    public static OpResult setCabinLight(Context c, boolean on) {
+        if (isDemoMode(c)) {
+            synchronized (LOCK) { DEMO.cabinLightOn = on; }
+            return finishDemo(c, on ? "车内阅读灯已开启（演示）" : "车内阅读灯已关闭（演示）");
+        }
+        Object dev = BydReflect.getDeviceInstance(c, DEV_LIGHT);
+        if (dev == null) return devUnavailable(DEV_LIGHT, "阅读灯控制");
+        boolean ok = BydReflect.callVoid(dev, DEV_LIGHT, "setReadingLightState",
+            new Class<?>[]{int.class}, Integer.valueOf(on ? 1 : 0));
+        return fromReflect(DEV_LIGHT, ok, on ? "车内阅读灯已开启" : "车内阅读灯已关闭");
+    }
+
+    public static OpResult setTrunk(Context c, boolean open) {
+        if (isDemoMode(c)) {
+            synchronized (LOCK) {
+                DEMO.trunkOpen = open;
+                DEMO.doorsOpen[4] = open;
+            }
+            return finishDemo(c, open ? "后备箱已开启（演示）" : "后备箱已关闭（演示）");
+        }
+        Object dev = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
+        if (dev == null) return devUnavailable(DEV_BODYWORK, "后备箱控制");
+        boolean ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setTrunkState",
+            new Class<?>[]{int.class}, Integer.valueOf(open ? 1 : 0));
+        if (!ok) {
+            ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setDoorState",
+                new Class<?>[]{int.class, int.class}, Integer.valueOf(5), Integer.valueOf(open ? 1 : 0));
+        }
+        return fromReflect(DEV_BODYWORK, ok, open ? "后备箱开启指令已发送" : "后备箱关闭指令已发送");
+    }
+
+    public static OpResult setSideMirrorFold(Context c, boolean fold) {
+        if (isDemoMode(c)) {
+            synchronized (LOCK) { DEMO.mirrorsFolded = fold; }
+            return finishDemo(c, fold ? "外后视镜已折叠（演示）" : "外后视镜已展开（演示）");
+        }
+        Object dev = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
+        if (dev == null) return devUnavailable(DEV_BODYWORK, "后视镜控制");
+        boolean ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setRearViewMirrorFoldState",
+            new Class<?>[]{int.class}, Integer.valueOf(fold ? 1 : 0));
+        return fromReflect(DEV_BODYWORK, ok, fold ? "外后视镜已折叠" : "外后视镜已展开");
+    }
+
+    private static int ambientColorIndex(String name) {
+        if (name.contains("红")) return 1;
+        if (name.contains("橙") || name.contains("暖")) return 2;
+        if (name.contains("黄") || name.contains("金")) return 3;
+        if (name.contains("绿")) return 4;
+        if (name.contains("青")) return 5;
+        if (name.contains("紫")) return 7;
+        if (name.contains("粉")) return 8;
+        if (name.contains("白")) return 9;
+        return 6; // 默认冰海蓝
+    }
+
     // ───────────────────────── 真机硬件读取 ─────────────────────────
 
     private static Snapshot readHardwareSnapshot(Context c, boolean hw) {
@@ -876,6 +1040,9 @@ public final class BydHal {
         Boolean[] locks = new Boolean[4];
         Boolean allLocked = null;
         Boolean drl = null, voiceSim = null;
+        Boolean ambOn = null, cabLight = null, trunkOpen = null, mirrorsFolded = null;
+        Integer ambBri = null;
+        String ambColor = null;
 
         if (c != null) {
             // AC
@@ -959,7 +1126,20 @@ public final class BydHal {
             if (light != null) {
                 Integer dl = decInt(BydReflect.callInt(light, DEV_LIGHT, "getDayTimeLightState", null));
                 if (dl != null) drl = Boolean.valueOf(dl.intValue() == 1);
+                Integer ao = decInt(BydReflect.callInt(light, DEV_LIGHT, "getAmbientLightState", null));
+                if (ao != null) ambOn = Boolean.valueOf(ao.intValue() == 1);
+                ambBri = decInt(BydReflect.callInt(light, DEV_LIGHT, "getAmbientLightBrightness", null));
+                Integer cl = decInt(BydReflect.callInt(light, DEV_LIGHT, "getReadingLightState", null));
+                if (cl != null) cabLight = Boolean.valueOf(cl.intValue() == 1);
             }
+
+            // Bodywork extended (trunk / side mirror fold)
+            Object bodyExt = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
+            if (bodyExt != null) {
+                Integer mf = decInt(BydReflect.callInt(bodyExt, DEV_BODYWORK, "getRearViewMirrorFoldState", null));
+                if (mf != null) mirrorsFolded = Boolean.valueOf(mf.intValue() == 1);
+            }
+            if (doors[4] != null) trunkOpen = doors[4];
 
             // Engine
             Object eng = BydReflect.getDeviceInstance(c, DEV_ENGINE);
@@ -1040,7 +1220,8 @@ public final class BydHal {
             doors, locks, allLocked,
             null, null, null,
             drl, voiceSim, engPow,
-            denied, System.currentTimeMillis()
+            denied, System.currentTimeMillis(),
+            ambOn, ambBri, ambColor, cabLight, trunkOpen, mirrorsFolded
         );
     }
 
@@ -1113,7 +1294,13 @@ public final class BydHal {
                 Integer.valueOf(DEMO.sunshadePct),
                 Boolean.valueOf(DEMO.drlOn), Boolean.valueOf(DEMO.engineVoiceSimOn),
                 Float.valueOf(DEMO.enginePowerKw),
-                0, System.currentTimeMillis()
+                0, System.currentTimeMillis(),
+                Boolean.valueOf(DEMO.ambientLightOn),
+                Integer.valueOf(DEMO.ambientLightBrightness),
+                DEMO.ambientLightColor,
+                Boolean.valueOf(DEMO.cabinLightOn),
+                Boolean.valueOf(DEMO.trunkOpen),
+                Boolean.valueOf(DEMO.mirrorsFolded)
             );
         }
     }
@@ -1161,6 +1348,13 @@ public final class BydHal {
                 DEMO.sunshadePct = o.optInt("shade", DEMO.sunshadePct);
                 DEMO.drlOn = o.optBoolean("drl", DEMO.drlOn);
                 DEMO.engineVoiceSimOn = o.optBoolean("vsim", DEMO.engineVoiceSimOn);
+                DEMO.ambientLightOn = o.optBoolean("ambOn", DEMO.ambientLightOn);
+                DEMO.ambientLightBrightness = o.optInt("ambBri", DEMO.ambientLightBrightness);
+                DEMO.ambientLightColor = o.optString("ambCol", DEMO.ambientLightColor);
+                DEMO.cabinLightOn = o.optBoolean("cabLight", DEMO.cabinLightOn);
+                DEMO.trunkOpen = o.optBoolean("trunk", DEMO.trunkOpen);
+                DEMO.doorsOpen[4] = DEMO.trunkOpen;
+                DEMO.mirrorsFolded = o.optBoolean("mirrorFold", DEMO.mirrorsFolded);
                 JSONArray la = o.optJSONArray("locks");
                 if (la != null && la.length() == 4) {
                     for (int i = 0; i < 4; i++) DEMO.doorsLocked[i] = la.optBoolean(i, true);
@@ -1198,6 +1392,12 @@ public final class BydHal {
                 o.put("shade", DEMO.sunshadePct);
                 o.put("drl", DEMO.drlOn);
                 o.put("vsim", DEMO.engineVoiceSimOn);
+                o.put("ambOn", DEMO.ambientLightOn);
+                o.put("ambBri", DEMO.ambientLightBrightness);
+                o.put("ambCol", DEMO.ambientLightColor);
+                o.put("cabLight", DEMO.cabinLightOn);
+                o.put("trunk", DEMO.trunkOpen);
+                o.put("mirrorFold", DEMO.mirrorsFolded);
                 JSONArray la = new JSONArray();
                 for (int i = 0; i < 4; i++) la.put(DEMO.doorsLocked[i]);
                 o.put("locks", la);

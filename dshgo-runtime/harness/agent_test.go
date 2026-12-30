@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -373,6 +374,30 @@ func TestOfflineChineseIntentFallback(t *testing.T) {
 		{"导航音乐分屏", "byd_split_interconnect"},
 		{"打开DiPlay", "byd_split_interconnect"},
 		{"split screen", "byd_split_interconnect"},
+		{"放大地图", "cockpit_layout_compose"},
+		{"恢复默认三栏", "cockpit_layout_compose"},
+		{"极客三电", "cockpit_layout_compose"},
+		{"大肥鱼伴驾", "cockpit_layout_compose"},
+		{"撤销布局", "cockpit_layout_compose"},
+		{"nav focus", "cockpit_layout_compose"},
+		{"开启鲸鱼娘", "whale_persona_voice"},
+		{"专业模式", "whale_persona_voice"},
+		{"停止播报", "whale_persona_voice"},
+		{"你胖了", "whale_persona_voice"},
+		{"stop talking", "whale_persona_voice"},
+		{"驻车休憩", "cockpit_layout_compose"},
+		{"parked lounge", "cockpit_layout_compose"},
+		{"驾驶态自适应", "cockpit_layout_compose"},
+		{"切换星海壁纸", "cockpit_layout_compose"},
+		{"把唤醒词改成你好小鲸", "whale_persona_voice"},
+		{"唤醒词设置", "whale_persona_voice"},
+		{"你好大肥鱼把氛围灯改成蓝色80%", "byd_xiaodi_cabin_system"},
+		{"打开后备箱", "byd_xiaodi_cabin_system"},
+		{"折叠后视镜", "byd_xiaodi_cabin_system"},
+		{"行车记录仪抓拍", "byd_xiaodi_cabin_system"},
+		{"打开收音机", "byd_xiaodi_cabin_system"},
+		{"转交小迪", "byd_xiaodi_cabin_system"},
+		{"你好大肥鱼把空调调到22度", "byd_control_ac"},
 	}
 	for _, tc := range cases {
 		agent, _ := NewAgent(provider, Options{
@@ -420,6 +445,84 @@ func TestSafetyGateWave2Rules(t *testing.T) {
 	}
 	if dec := gate.Evaluate(context.Background(), "byd_split_interconnect", map[string]any{"action": "split_screen"}, VehicleContext{SpeedKmh: 31}); dec.Allowed || !strings.Contains(dec.Reason, "30 km/h") {
 		t.Fatalf("expected split_screen blocked > 30 km/h, got %+v", dec)
+	}
+}
+
+func TestSafetyGateHanSpace2Rules(t *testing.T) {
+	gate := NewSafetyGate(nil)
+
+	for _, readAction := range []string{"", "get", "list_presets"} {
+		dec := gate.Evaluate(context.Background(), "cockpit_layout_compose", map[string]any{"action": readAction}, VehicleContext{SpeedKmh: 120})
+		if !dec.Allowed || dec.Tier != SafeRead {
+			t.Fatalf("layout action %q expected SafeRead allowed, got %+v", readAction, dec)
+		}
+	}
+	for _, alwaysAllowed := range []string{"preset", "reset", "undo"} {
+		dec := gate.Evaluate(context.Background(), "cockpit_layout_compose", map[string]any{"action": alwaysAllowed, "preset_id": "nav_focus"}, VehicleContext{SpeedKmh: 120})
+		if !dec.Allowed || dec.Tier != CabinActuation {
+			t.Fatalf("layout action %q must stay allowed at 120 km/h, got %+v", alwaysAllowed, dec)
+		}
+	}
+	if dec := gate.Evaluate(context.Background(), "cockpit_layout_compose", map[string]any{"action": "compose"}, VehicleContext{SpeedKmh: 40}); !dec.Allowed {
+		t.Fatalf("expected compose allowed at 40 km/h, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "cockpit_layout_compose", map[string]any{"action": "compose"}, VehicleContext{SpeedKmh: 41}); dec.Allowed || !strings.Contains(dec.Reason, "40 km/h") {
+		t.Fatalf("expected compose blocked > 40 km/h, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "cockpit_layout_compose", map[string]any{"action": "compose"}, VehicleContext{SpeedKmh: math.NaN()}); dec.Allowed {
+		t.Fatalf("expected compose fail-closed on NaN speed, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "whale_persona_voice", map[string]any{"action": "status"}, VehicleContext{SpeedKmh: 90}); !dec.Allowed || dec.Tier != SafeRead {
+		t.Fatalf("expected whale status SafeRead, got %+v", dec)
+	}
+	if dec := gate.Evaluate(context.Background(), "whale_persona_voice", map[string]any{"action": "get_wake_config"}, VehicleContext{SpeedKmh: 90}); !dec.Allowed || dec.Tier != SafeRead {
+		t.Fatalf("expected get_wake_config SafeRead, got %+v", dec)
+	}
+	for _, act := range []string{"set_persona", "set_emotion", "voice_mode", "stop_speech", "set_wake_word"} {
+		if dec := gate.Evaluate(context.Background(), "whale_persona_voice", map[string]any{"action": act}, VehicleContext{SpeedKmh: 90}); !dec.Allowed || dec.Tier != CabinActuation {
+			t.Fatalf("expected whale action %q CabinActuation allowed, got %+v", act, dec)
+		}
+	}
+}
+
+func TestSafetyGateXiaoDiAndV13Rules(t *testing.T) {
+	approveGate := NewSafetyGate(func(_ context.Context, _ ApprovalRequest) (bool, error) { return true, nil })
+	nilGate := NewSafetyGate(nil)
+
+	// Trunk open/close: HIGH_RISK, <= 3.0 km/h + explicit approval.
+	for _, act := range []string{"trunk_open", "trunk_close"} {
+		if dec := nilGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: 0, Gear: "P"}); dec.Allowed || dec.Tier != HighRisk {
+			t.Fatalf("%s must fail-closed without approval handler, got %+v", act, dec)
+		}
+		if dec := approveGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: 3.1, Gear: "D"}); dec.Allowed || dec.Tier != HighRisk {
+			t.Fatalf("%s must reject > 3.0 km/h, got %+v", act, dec)
+		}
+		if dec := approveGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: math.NaN(), Gear: "UNKNOWN"}); dec.Allowed {
+			t.Fatalf("%s must reject NaN speed, got %+v", act, dec)
+		}
+		if dec := approveGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: 2.0, Gear: "P"}); !dec.Allowed || !dec.Approved {
+			t.Fatalf("%s expected allowed at 2.0 km/h with approval, got %+v", act, dec)
+		}
+	}
+
+	// Mirror fold/unfold: <= 10.0 km/h.
+	for _, act := range []string{"mirror_fold", "mirror_unfold"} {
+		if dec := nilGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: 10.0, Gear: "D"}); !dec.Allowed || dec.Tier != CabinActuation {
+			t.Fatalf("%s expected allowed at 10.0 km/h, got %+v", act, dec)
+		}
+		if dec := nilGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: 10.5, Gear: "D"}); dec.Allowed {
+			t.Fatalf("%s must reject > 10.0 km/h, got %+v", act, dec)
+		}
+		if dec := nilGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: math.NaN()}); dec.Allowed {
+			t.Fatalf("%s must reject NaN speed, got %+v", act, dec)
+		}
+	}
+
+	// Other XiaoDi actions safe while driving.
+	for _, act := range []string{"ambient_light", "cabin_light", "screen_brightness", "screen_rotate", "dashcam_photo", "open_radio", "dial_phone", "set_volume", "handoff_xiaodi"} {
+		if dec := nilGate.Evaluate(context.Background(), "byd_xiaodi_cabin_system", map[string]any{"action": act}, VehicleContext{SpeedKmh: 90, Gear: "D"}); !dec.Allowed || dec.Tier != CabinActuation {
+			t.Fatalf("%s expected allowed while driving, got %+v", act, dec)
+		}
 	}
 }
 

@@ -1,6 +1,6 @@
 # StradaOS × 2022 款比亚迪汉 DM-i（中国版）与 DSHGO 智能体运行时指南
 
-本文档面向 **2022 款比亚迪汉 DM-i（121KM / 242KM）** 及 **DiLink 4.0（15.6 英寸可旋转 Pad，1920×1080）** 车机用户，说明如何安全、合规地部署 StradaOS 中国版适配层、国内导航/音频/空气质量生态，以及内置 **DSHGO 智能副驾 v1.1.0** 与独立 Go 守护进程 `dshgo-car-agent`。
+本文档面向 **2022 款比亚迪汉 DM-i（121KM / 242KM）** 及 **DiLink 4.0（15.6 英寸可旋转 Pad，1920×1080）** 车机用户，说明如何安全、合规地部署 StradaOS 中国版适配层、国内导航/音频/空气质量生态、**HanSpace 2.1 旗舰座舱（DeepSeek 鲸鱼娘“大肥鱼” / 动态壁纸 / 驻车与行车自适应布局）**，以及内置 **DSHGO 智能副驾 v1.3.0** 与独立 Go 守护进程 `dshgo-car-agent`。
 
 > 📘 **生态横评报告**：参阅 [16 组（28 个）比亚迪 DiLink 与全球/中国车机开源项目深度横评与架构借鉴报告](CAR-PROJECTS-BENCHMARK-CN.md)。
 >
@@ -86,7 +86,7 @@ adb shell pm grant $PKG android.permission.BYDAUTO_INSTRUMENT_COMMON
 
 ---
 
-## 四、行程账本、12V 护电哨兵、智能自动化与分屏互联（v1.1.0）
+## 四、行程账本、12V 护电哨兵、智能自动化与分屏互联（v1.1.0+）
 
 在 **比亚迪车控舱 → 「行程哨兵与互联」** 第 5 个标签页中集成：
 
@@ -106,11 +106,11 @@ adb shell pm grant $PKG android.permission.BYDAUTO_INSTRUMENT_COMMON
 
 ---
 
-## 五、内置 DSHGO 智能副驾与国内大模型渠道（v1.1.0）
+## 五、内置 DSHGO 智能副驾与国内大模型渠道（v1.3.0）
 
 ### 运行模式
 - **`embedded`（本机引擎）**：SSE 流式调用兼容 OpenAI 的大模型接口，完整支持 DeepSeek `reasoning_content` 折叠展示、多步工具调用与会话 JSONL 自动脱敏。
-- **`offline`（离线直控）**：无需联网或 API Key，通过确定性中英文意图引擎覆盖全部车控、行程账本、哨兵护电、遥测预览/推送、分屏与手机互联。
+- **`offline`（离线直控）**：无需联网或 API Key，通过确定性中英文意图引擎覆盖全部车控、行程账本、哨兵护电、遥测预览/推送、分屏与手机互联、动态布局与壁纸切换、唤醒词设置及原车「你好小迪」常用控制。
 - **`remote`（远程主机）**：连接外部局域网 `dshgo-car-agent` 或 DSH-Go 主机。
 
 ### 预设国内大模型渠道（`DshGoProviders` & `DtcInfo`）
@@ -123,34 +123,37 @@ adb shell pm grant $PKG android.permission.BYDAUTO_INSTRUMENT_COMMON
 | `moonshot` | Kimi（月之暗面） | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
 | `siliconflow` | 硅基流动（SiliconFlow） | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3` |
 
-### 20 个车控与生态工具及安全门控（`DshGoSafetyGate`）
-- **`SAFE_READ`**：`byd_query_vehicle_status`、`obd_diagnose_health(read)`、`dmi_energy_advisor`、`dmi_maintenance_manager(status)`、`china_weather_air`、`byd_trip_energy_ledger`、`byd_sentry_guardian(status/events)`、`byd_telemetry_push(preview)`、`byd_split_interconnect(detect)`。
-- **`CABIN_ACTUATION`**：空调、座椅通风/加热、方向盘加热、绿净、驾驶模式、导航、媒体、场景宏、`byd_sentry_guardian(arm/disarm)`、`byd_telemetry_push(push)`、`byd_split_interconnect(interconnect/split_screen)`。
+### 23 个车控与生态工具及安全门控（`DshGoSafetyGate`）
+- **`SAFE_READ`**：`byd_query_vehicle_status`、`obd_diagnose_health(read)`、`dmi_energy_advisor`、`dmi_maintenance_manager(status)`、`china_weather_air`、`byd_trip_energy_ledger`、`byd_sentry_guardian(status/events)`、`byd_telemetry_push(preview)`、`byd_split_interconnect(detect)`、`cockpit_layout_compose(get/list_presets)`、`whale_persona_voice(get_wake_config)`、`byd_xiaodi_cabin_system(status)`。
+- **`CABIN_ACTUATION`**：空调、座椅通风/加热、方向盘加热、绿净、驾驶模式、导航、媒体、场景宏、`byd_sentry_guardian(arm/disarm)`、`byd_telemetry_push(push)`、`byd_split_interconnect(interconnect/split_screen)`、`cockpit_layout_compose(compose/preset/reset/undo/auto_adapt/set_wallpaper)`、`whale_persona_voice(set_persona/set_emotion/set_voice_mode/stop_speech/set_wake_word)`、`byd_xiaodi_cabin_system`（氛围灯、阅读灯、后视镜折叠/展开、屏幕亮度/旋转/息屏/亮屏/回到桌面、行车记录仪、收音机、安全拨号 `ACTION_DIAL`、音量、转交原车小迪）。
   - **车速 > 60 km/h**：完全打开车窗或天窗自动降级为透气微开（遮阳帘除外）。
+  - **车速 > 40 km/h**：拦截 `cockpit_layout_compose` 重组布局。
   - **车速 > 30 km/h**：**硬性拦截 `byd_split_interconnect(action=split_screen)`**。
-- **`HIGH_RISK`**：`byd_control_door_lock`、`obd_diagnose_health(action=clear_dtc)` / `obd_clear_dtc`。**车速 > 1 km/h 时硬性拦截**；驻车停稳时必须弹出驾驶员确认卡片（60 秒超时默认拒绝 / fail-closed）。
+  - **车速 > 10 km/h**：**硬性拦截 `byd_xiaodi_cabin_system(action=mirror_fold/mirror_unfold)`**（车速未知时 fail-closed）。
+- **`HIGH_RISK`**：`byd_control_door_lock`、`obd_diagnose_health(action=clear_dtc)` / `obd_clear_dtc`（**车速 > 1 km/h 硬性拦截**），以及 `byd_xiaodi_cabin_system(action=trunk_open/trunk_close)`（**车速 > 3 km/h 硬性拦截**）。驻车停稳时必须弹出驾驶员确认卡片（60 秒超时默认拒绝 / fail-closed）。
 
 ---
 
-## 六、移动端 dsh-Go 蜂巢扫码与 MCP 配对（3 视图 / 20 工具）
+## 六、移动端 dsh-Go 蜂巢扫码与 MCP 配对（4 视图 / 23 工具）
 
-开启 **设置 → 车辆 → DSHGO 智能体运行时 → 启用 DSHGO 后台桥接服务** 后，内置 `DshGoBridgeServer` v1.1.0 默认监听 `127.0.0.1:18765`：
-- `GET /dsh-go/v1/capabilities`：运行时能力、`version: "1.1.0"` 与 `toolsCount: 20`
-- `GET /dsh-go/v1/contributions`：贡献视图清单（`byd.han.dmi/cockpit`、`byd.han.dmi/trips`、`byd.han.dmi/sentry`）
+开启 **设置 → 车辆 → DSHGO 智能体运行时 → 启用 DSHGO 后台桥接服务** 后，内置 `DshGoBridgeServer` v1.3.0 默认监听 `127.0.0.1:18765`：
+- `GET /dsh-go/v1/capabilities`：运行时能力、`version: "1.3.0"` 与 `toolsCount: 23`
+- `GET /dsh-go/v1/contributions`：贡献视图清单（`byd.han.dmi/cockpit`、`byd.han.dmi/trips`、`byd.han.dmi/sentry`、`byd.han.dmi/layout`）
 - `GET /dsh-go/v1/views/byd.han.dmi/cockpit`：实时座舱 JSON 卡片视图
 - `GET /dsh-go/v1/views/byd.han.dmi/trips`：DM-i 行程账本与实测续航视图
 - `GET /dsh-go/v1/views/byd.han.dmi/sentry`：12V 护电哨兵与遥测预览视图
+- `GET /dsh-go/v1/views/byd.han.dmi/layout`：HanSpace 动态布局 DSL、6 套预设、11 种组件与壁纸状态视图
 - `POST /dsh-go/v1/invoke`：通过 `DshGoSafetyGate` 执行指定工具或快捷动作
 - `GET /api/dsh/v1/sessions`、`POST /api/dsh/v1/prompt`：会话列表与对话入口
-- `POST /mcp`：标准 MCP JSON-RPC（`initialize`、`tools/list` 返回全部 **20 个工具**、`tools/call` 经安全门控执行）
+- `POST /mcp`：标准 MCP JSON-RPC（`initialize`、`tools/list` 返回全部 **23 个工具**、`tools/call` 经安全门控执行）
 
 如需手机端 `dsh-Go` 或局域网 MCP 客户端连接：开启 **「局域网配对（MCP / dsh-Go）」**（强制 Bearer 令牌恒定时间鉴权），并在 DSHGO 面板顶部扫码配对或随时在设置中轮换令牌。
 
 ---
 
-## 七、独立 Go `dshgo-car-agent` ARM64 交叉编译与运行（v1.1.0）
+## 七、独立 Go `dshgo-car-agent` ARM64 交叉编译与运行（v1.3.0）
 
-仓库 `dshgo-runtime/` 目录下提供零外部依赖的 Go 1.24 独立车端智能体守护进程（已与 Android 端对齐至 v1.1.0 / 20 工具 / 3 视图，同时支持 `AndroidProxyBridge`）。
+仓库 `dshgo-runtime/` 目录下提供零外部依赖的 Go 1.24 独立车端智能体守护进程（已与 Android 端对齐至 v1.3.0 / 23 工具 / 4 视图 / 6 预设 / 11 组件，同时支持 `AndroidProxyBridge`）。
 
 ```bash
 cd dshgo-runtime
@@ -174,3 +177,22 @@ export DEEPSEEK_API_KEY="sk-your-key"
   --android-bridge http://127.0.0.1:18765 \
   --trim 242
 ```
+
+---
+
+## 八、HanSpace 2.1 旗舰座舱（v1.3.0）
+
+安装后首次启动默认进入 **HanSpace · 大肥鱼座舱**（原有 StradaOS 主题仍可在 **设置 → 个性化** 自由切换）：
+
+- **驻车休憩 + 驾驶态自适应（`parked_lounge` ↔ 基础三栏）**：
+  - `P` 挡默认呈现 **驻车休憩壁纸模式**（左 `ai_pilot` 大肥鱼 / 中 `spacer` 全幅透出动态壁纸 / 右巨型浮雕时钟 + 农历 + 天气 AQI + 同步歌词）；挂 `D`/`R` 挡或车速 `>= 5 km/h` 自动切回基础三栏（左大肥鱼 / 中高德 / 右歌词），手动切换预设后享有 90s 保护窗口。
+  - 顶栏 **`仿真`** 胶囊循环演示：`关闭 → 驻车仿真(P 挡) → 行车仿真(D 挡 48 km/h) → 关闭`。
+- **统一动态壁纸引擎（`HanWallpaperView`）**：
+  - 4 款 60fps 零分配动态着色壁纸（`live_ocean` 深海鲸光极光 / `live_starlight` 星海流光粒子 / `live_rain_neon` 雨夜霓虹倒影 / `live_dawn` 晨曦流云）、9 张 `Mirage` 高清静态图、自定义本地图片（`mirage:own`），以及静音循环本地视频壁纸（`video`，异常自动回退 `live_ocean`）。
+- **DeepSeek 鲸鱼娘（大肥鱼）2.1 物理动画（`WhaleAvatarEngine` + `WhaleGirlAvatarView`）**：
+  - **闭式阻尼谐振弹簧**（欠阻尼/临界/过阻尼精确解析解，`dt=2.0s` 无条件稳定）、**二段根→梢滞后跟随**（`hairTipSway` / `tailTipWag`）、**中文拼音前瞻唇形同步**（`120ms` 预判、`b/p/m` 闭唇强制夹紧、`i/e/u/o/a` 音素过渡、开口前 `inhaleLift` 吸气抬胸）、**离散眼跳 `SaccadeController`**（`400–1400ms` 凝视 + `70ms` 缓动跳跃）与屏幕空间归一化描边粗细。
+- **自定义唤醒词与原车「你好小迪」全能力对齐（v1.3.0 / 23 工具）**：
+  - **`DshGoWakeWordMatcher`**：默认唤醒词 **`你好大肥鱼`**（支持逗号分隔自定义、同音字归一化、编辑距离 `<= 1` 模糊匹配、一句话拆分指令与免唤醒安全快捷指令；排除锁车/解锁/后备箱/消码等高危词）。无系统 ASR 的模拟器上点击唤醒胶囊即可一键模拟测试。
+  - **第 23 个工具 `byd_xiaodi_cabin_system`**：支持氛围灯（开关/亮度/颜色）、阅读灯、后备箱（`HIGH_RISK` 须 `<= 3 km/h` + 确认）、后视镜折叠/展开（`<= 10 km/h`）、屏幕亮度/横竖屏旋转/息屏/亮屏/回到桌面、行车记录仪抓拍/紧急录影、收音机、安全拨号（`ACTION_DIAL`）、精确音量，以及转交原车「你好小迪」。
+- **动态布局与语音栈**：11 种组件（新增 `spacer`）、6 个预设（新增 `parked_lounge`）、`ThemeSpec` 壁纸与浮动玻璃参数、`DshGoVoiceEngine` 修复混合模式麦克风争用。
+

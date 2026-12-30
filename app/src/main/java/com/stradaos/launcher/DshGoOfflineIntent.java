@@ -364,7 +364,172 @@ public final class DshGoOfflineIntent {
             return call("byd_split_interconnect", a, proto.isEmpty() ? "投屏互联" : ("连接 " + proto));
         }
 
-        // 12. App launching (after hardware commands so "打开空调/天窗/哨兵/CarPlay" never triggers app launch).
+        // 11.6 Dynamic cockpit layout & whale persona / voice intents (before generic OPEN_APP).
+        if (containsAny(lower, "驻车模式", "休憩模式", "驻车休憩", "看壁纸", "壁纸模式", "parked lounge")) {
+            return call("cockpit_layout_compose", obj2("action", "preset", "preset_id", CockpitLayoutSpec.PRESET_PARKED_LOUNGE), "切换驻车休憩壁纸模式");
+        }
+        if (containsAny(lower, "驾驶态自适应", "自动切换布局", "智能适应布局", "auto adapt layout", "auto adapt")) {
+            boolean disable = containsAny(lower, "关闭", "关掉", "禁用", "off", "disable");
+            JSONObject a = obj("action", "auto_adapt");
+            put(a, "enabled", !disable);
+            return call("cockpit_layout_compose", a, disable ? "关闭驾驶态自适应布局" : "开启驾驶态自适应布局");
+        }
+        if (containsAny(lower, "深海壁纸", "鲸光壁纸", "动态壁纸")) {
+            return call("cockpit_layout_compose", obj2("action", "set_wallpaper", "wallpaper_mode", "live_ocean"), "切换深海鲸光壁纸");
+        }
+        if (containsAny(lower, "星海壁纸", "星空壁纸")) {
+            return call("cockpit_layout_compose", obj2("action", "set_wallpaper", "wallpaper_mode", "live_starlight"), "切换星海壁纸");
+        }
+        if (containsAny(lower, "雨夜壁纸", "霓虹壁纸")) {
+            return call("cockpit_layout_compose", obj2("action", "set_wallpaper", "wallpaper_mode", "live_rain_neon"), "切换雨夜霓虹壁纸");
+        }
+        if (containsAny(lower, "晨曦壁纸", "流云壁纸")) {
+            return call("cockpit_layout_compose", obj2("action", "set_wallpaper", "wallpaper_mode", "live_dawn"), "切换晨曦流云壁纸");
+        }
+        if (lower.contains("视频壁纸")) {
+            return call("cockpit_layout_compose", obj2("action", "set_wallpaper", "wallpaper_mode", "video"), "切换视频壁纸");
+        }
+        if (lower.contains("极光壁纸")) {
+            return call("cockpit_layout_compose", obj2("action", "set_wallpaper", "wallpaper_mode", "mirage:boreal"), "切换极光壁纸");
+        }
+        if (containsAny(lower, "放大地图", "导航优先", "地图布局", "nav focus")) {
+            return call("cockpit_layout_compose", obj2("action", "preset", "preset_id", CockpitLayoutSpec.PRESET_NAV_FOCUS), "切换导航优先布局");
+        }
+        if (containsAny(lower, "恢复默认三栏", "恢复三栏", "默认三栏", "默认布局", "reset layout", "three column")) {
+            return call("cockpit_layout_compose", obj("action", "reset"), "恢复默认三栏布局");
+        }
+        if (containsAny(lower, "极客三电", "三电布局", "ev geek")) {
+            return call("cockpit_layout_compose", obj2("action", "preset", "preset_id", CockpitLayoutSpec.PRESET_EV_GEEK), "切换极客三电布局");
+        }
+        if (containsAny(lower, "伴驾布局", "大肥鱼伴驾", "pilot companion")) {
+            return call("cockpit_layout_compose", obj2("action", "preset", "preset_id", CockpitLayoutSpec.PRESET_PILOT_COMPANION), "切换大肥鱼伴驾布局");
+        }
+        if (containsAny(lower, "音乐剧场", "歌词布局", "music theater")) {
+            return call("cockpit_layout_compose", obj2("action", "preset", "preset_id", CockpitLayoutSpec.PRESET_MUSIC_THEATER), "切换音乐剧场布局");
+        }
+        if (containsAny(lower, "撤销布局", "undo layout")) {
+            return call("cockpit_layout_compose", obj("action", "undo"), "撤销布局变更");
+        }
+        if (containsAny(lower, "当前布局", "布局预设", "list presets")) {
+            return call("cockpit_layout_compose", obj("action", "get"), "查询当前布局");
+        }
+
+        // Wake-word customization
+        if (raw.contains("恢复默认唤醒词")) {
+            JSONObject a = obj2("action", "set_wake_word", "wake_word", DshGoWakeWordMatcher.DEFAULT_WAKE_WORD);
+            return call("whale_persona_voice", a, "恢复默认唤醒词");
+        }
+        if (containsAny(lower, "关闭语音唤醒", "关掉语音唤醒", "禁用语音唤醒")) {
+            JSONObject a = obj("action", "set_wake_word");
+            put(a, "wake_enabled", false);
+            return call("whale_persona_voice", a, "关闭语音唤醒");
+        }
+        if (containsAny(lower, "开启语音唤醒", "打开语音唤醒", "启用语音唤醒")) {
+            JSONObject a = obj("action", "set_wake_word");
+            put(a, "wake_enabled", true);
+            return call("whale_persona_voice", a, "开启语音唤醒");
+        }
+        Matcher wwMatcher = Pattern.compile("(?:把唤醒词改成|修改唤醒词为|唤醒词改为|唤醒词改成)(.{2,18})").matcher(raw);
+        if (wwMatcher.find()) {
+            String nw = stripTail(wwMatcher.group(1));
+            if (!nw.isEmpty()) {
+                JSONObject a = obj2("action", "set_wake_word", "wake_word", nw);
+                return call("whale_persona_voice", a, "修改唤醒词为 " + nw);
+            }
+        }
+
+        if (containsAny(lower, "闭嘴", "别说了", "停止播报", "停止说话", "stop talking", "stop speaking")) {
+            return call("whale_persona_voice", obj("action", "stop_speech"), "停止语音播报");
+        }
+        if (containsAny(lower, "开启鲸鱼娘", "大肥鱼人设", "切换大肥鱼", "打开大肥鱼", "开启大肥鱼", "whale persona")) {
+            JSONObject a = obj("action", "set_persona");
+            put(a, "enabled", true);
+            return call("whale_persona_voice", a, "开启鲸鱼娘人设");
+        }
+        if (containsAny(lower, "专业模式", "关闭人设", "关闭鲸鱼娘", "关闭大肥鱼")) {
+            JSONObject a = obj("action", "set_persona");
+            put(a, "enabled", false);
+            return call("whale_persona_voice", a, "切换专业模式");
+        }
+        if (containsAny(lower, "你胖了", "大肥鱼")) {
+            JSONObject a = obj2("action", "set_emotion", "emotion", "shy_tsundere");
+            return call("whale_persona_voice", a, "逗弄大肥鱼");
+        }
+
+        // 11.7 XiaoDi cabin & system parity (byd_xiaodi_cabin_system).
+        if (containsAny(lower, "呼叫小迪", "转交小迪", "打开小迪", "叫小迪", "唤醒小迪")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "handoff_xiaodi"), "转交原厂小迪");
+        }
+        if (lower.contains("氛围灯")) {
+            JSONObject a = obj("action", "ambient_light");
+            put(a, "on", !isOff);
+            String col = parseAmbientColor(lower);
+            if (!col.isEmpty()) put(a, "color", col);
+            int pct = parsePercent(lower);
+            if (pct >= 0) put(a, "brightness", pct);
+            return call("byd_xiaodi_cabin_system", a, isOff ? "关闭氛围灯" : "控制氛围灯");
+        }
+        if (containsAny(lower, "阅读灯", "车内灯", "顶灯")) {
+            JSONObject a = obj("action", "cabin_light");
+            put(a, "on", !isOff);
+            return call("byd_xiaodi_cabin_system", a, isOff ? "关闭车内灯" : "打开车内灯");
+        }
+        if (lower.contains("后备箱") || lower.contains("尾门")) {
+            String act = containsAny(lower, "关闭", "关掉", "关上", "关") ? "trunk_close" : "trunk_open";
+            return call("byd_xiaodi_cabin_system", obj("action", act), "trunk_close".equals(act) ? "关闭后备箱" : "打开后备箱");
+        }
+        if (lower.contains("后视镜")) {
+            String act = containsAny(lower, "展开", "打开", "撑开") ? "mirror_unfold" : "mirror_fold";
+            return call("byd_xiaodi_cabin_system", obj("action", act), "mirror_fold".equals(act) ? "折叠后视镜" : "展开后视镜");
+        }
+        if (containsAny(lower, "屏幕亮度", "调亮屏幕", "屏幕亮一点", "亮一点屏幕", "调暗屏幕", "屏幕暗一点")) {
+            int pct = parsePercent(lower);
+            JSONObject a = obj("action", "screen_brightness");
+            if (pct >= 0) put(a, "brightness", pct);
+            else put(a, "brightness", containsAny(lower, "暗", "低") ? 30 : 85);
+            return call("byd_xiaodi_cabin_system", a, "调节屏幕亮度");
+        }
+        if (containsAny(lower, "旋转屏幕", "竖屏", "横屏", "翻转屏幕")) {
+            String ori = lower.contains("竖屏") ? "portrait" : lower.contains("横屏") ? "landscape" : "toggle";
+            return call("byd_xiaodi_cabin_system", obj2("action", "screen_rotate", "orientation", ori), "旋转屏幕");
+        }
+        if (containsAny(lower, "息屏", "关屏", "熄屏")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "screen_off"), "息屏");
+        }
+        if (containsAny(lower, "亮屏", "点亮屏幕")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "screen_on"), "亮屏");
+        }
+        if (containsAny(lower, "回到桌面", "返回桌面", "回桌面", "回首页")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "go_home"), "返回桌面");
+        }
+        if (containsAny(lower, "紧急录影", "锁定录像", "锁定视频", "记录仪锁")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "dashcam_lock"), "记录仪紧急锁存");
+        }
+        if (containsAny(lower, "记录仪抓拍", "抓拍", "拍张照", "拍照")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "dashcam_photo"), "行车记录仪抓拍");
+        }
+        if (containsAny(lower, "打开收音机", "收音机", "听广播", "调频")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "open_radio"), "打开收音机");
+        }
+        Matcher dialM = Pattern.compile("(?:打电话给|拨打电话给|拨打|致电)(.{1,20})").matcher(raw);
+        if (dialM.find()) {
+            String who = stripTail(dialM.group(1));
+            if (!who.isEmpty()) {
+                JSONObject a = obj("action", "dial_phone");
+                if (who.matches("^[0-9+\\-\\s]{3,20}$")) put(a, "phone_number", who.replace(" ", ""));
+                else put(a, "contact_name", who);
+                return call("byd_xiaodi_cabin_system", a, "拨号 " + who);
+            }
+        }
+        Matcher volM = Pattern.compile("音量(?:调到|设为|设置为|调至)\\s*(\\d{1,3})\\s*%?").matcher(raw);
+        if (volM.find()) {
+            int pct = Math.max(0, Math.min(100, Integer.parseInt(volM.group(1))));
+            JSONObject a = obj("action", "set_volume");
+            put(a, "volume_pct", pct);
+            return call("byd_xiaodi_cabin_system", a, "音量设为 " + pct + "%");
+        }
+
+        // 12. App launching (after hardware commands so "打开空调/天窗/哨兵/CarPlay/大肥鱼/小迪/收音机" never triggers app launch).
         if (containsAny(lower, "360全景", "全景影像", "打开360")) {
             return call("car_launch_app", obj("app_name", "360全景"), "打开 360 全景");
         }
@@ -379,16 +544,31 @@ public final class DshGoOfflineIntent {
         return null;
     }
 
+    private static String parseAmbientColor(String lower) {
+        if (lower.contains("冰蓝")) return "ice_blue";
+        if (lower.contains("红")) return "red";
+        if (lower.contains("蓝")) return "blue";
+        if (lower.contains("青")) return "cyan";
+        if (lower.contains("紫")) return "purple";
+        if (lower.contains("绿")) return "green";
+        if (lower.contains("黄") || lower.contains("金")) return "amber";
+        if (lower.contains("白")) return "white";
+        return "";
+    }
+
     public static String supportedCommandsHint() {
         return "离线模式支持高频车控指令：\n"
             + "• 空调：打开空调 / 关闭空调 / 空调22度 / 最大制冷 / 前除霜\n"
             + "• 座椅：主驾座椅通风 / 副驾座椅加热二档 / 打开方向盘加热\n"
             + "• 车窗：打开天窗 / 透气 / 关闭所有车窗 / 打开遮阳帘\n"
-            + "• 门锁：锁车 / 解锁车门（需停稳确认）\n"
+            + "• 门锁/后备箱/后视镜：锁车 / 解锁车门 / 打开后备箱（需停稳确认）/ 折叠后视镜（<=10km/h）\n"
+            + "• 小迪车控平替：氛围灯蓝色80% / 打开阅读灯 / 屏幕亮度50% / 旋转屏幕 / 息屏 / 记录仪抓拍 / 打开收音机 / 拨打10086 / 呼叫小迪\n"
             + "• 绿净与查询：打开绿净 / 车内PM2.5 / 胎压多少 / 剩余电量 / 故障诊断\n"
             + "• 行程与能耗：最近行程 / 能耗趋势 / 充电记录 / 实际续航 / 驻车掉电\n"
             + "• 哨兵与遥测：开启哨兵 / 关闭哨兵 / 12V状态 / 预览遥测 / 推送车况到企业微信\n"
             + "• 互联与分屏：开启分屏 / 打开CarPlay / 打开HiCar / 打开CarLife / 投屏互联\n"
+            + "• 布局与壁纸：驻车模式 / 驾驶态自适应 / 深海壁纸 / 星海壁纸 / 雨夜壁纸 / 极光壁纸 / 放大地图 / 极客三电 / 恢复三栏 / 撤销布局\n"
+            + "• 唤醒与人设：把唤醒词改成小鲸鱼 / 恢复默认唤醒词 / 开启鲸鱼娘 / 专业模式 / 闭嘴\n"
             + "• 导航与媒体：导航回家 / 附近充电站 / 导航去深圳北站 / 播放周杰伦的晴天 / 下一首\n"
             + "• 场景宏：极速降温 / 冬季暖车 / 雾霾绿净 / 长途保电 / 露营小憩\n"
             + "• 应用：打开360全景 / 打开汽水音乐 / 打开高德 / 打开B站";
@@ -413,13 +593,16 @@ public final class DshGoOfflineIntent {
     private static String clean(String s) {
         String t = s.trim();
         t = t.replaceAll("[。！？!?，,；;]+$", "").trim();
-        String[] prefixes = {"帮我", "请帮我", "请", "麻烦你", "麻烦", "能不能", "可以", "我想", "我要", "小迪", "你好"};
+        String[] prefixes = {
+            "你好大肥鱼", "你好小鲸鱼", "你好小迪", "大肥鱼", "小鲸鱼",
+            "帮我", "请帮我", "请", "麻烦你", "麻烦", "能不能", "可以", "我想", "我要", "小迪", "你好"
+        };
         boolean stripped = true;
         while (stripped) {
             stripped = false;
             for (String p : prefixes) {
                 if (t.startsWith(p) && t.length() > p.length()) {
-                    t = t.substring(p.length()).trim();
+                    t = t.substring(p.length()).replaceAll("^[，,：:、\\s]+", "").trim();
                     stripped = true;
                 }
             }

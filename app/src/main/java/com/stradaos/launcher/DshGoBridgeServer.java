@@ -44,7 +44,7 @@ public final class DshGoBridgeServer {
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 18765;
     public static final String RUNTIME_NAME = "stradaos-dshgo";
-    public static final String RUNTIME_VERSION = "1.1.0";
+    public static final String RUNTIME_VERSION = "1.3.0";
     public static final String VEHICLE_ID = "byd-han-dmi-2022";
 
     private static final int MAX_HEADER_BYTES = 16384;
@@ -282,6 +282,11 @@ public final class DshGoBridgeServer {
             return;
         }
 
+        if ("GET".equals(m) && "/dsh-go/v1/views/byd.han.dmi/layout".equals(p)) {
+            writeJson(out, 200, "OK", buildLayoutView());
+            return;
+        }
+
         if ("POST".equals(m) && "/dsh-go/v1/invoke".equals(p)) {
             handleInvoke(req.body, out);
             return;
@@ -324,10 +329,16 @@ public final class DshGoBridgeServer {
         put(sentryPanel, "title", "驻车守卫与遥测");
         put(sentryPanel, "viewPath", "/dsh-go/v1/views/byd.han.dmi/sentry");
 
+        JSONObject layoutPanel = new JSONObject();
+        put(layoutPanel, "id", "layout");
+        put(layoutPanel, "title", "座舱动态布局与人设");
+        put(layoutPanel, "viewPath", "/dsh-go/v1/views/byd.han.dmi/layout");
+
         JSONArray panels = new JSONArray();
         panels.put(cockpitPanel);
         panels.put(tripsPanel);
         panels.put(sentryPanel);
+        panels.put(layoutPanel);
 
         JSONArray actions = new JSONArray();
         actions.put(actionDecl("cool_down", "极速降温"));
@@ -339,6 +350,10 @@ public final class DshGoBridgeServer {
         actions.put(actionDecl("disarm_sentry", "关闭哨兵"));
         actions.put(actionDecl("preview_telemetry", "预览遥测"));
         actions.put(actionDecl("detect_interconnect", "检测互联"));
+        actions.put(actionDecl("layout_reset", "恢复三栏布局"));
+        actions.put(actionDecl("layout_nav_focus", "导航优先布局"));
+        actions.put(actionDecl("layout_ev_geek", "极客三电布局"));
+        actions.put(actionDecl("toggle_whale_persona", "切换鲸鱼娘人设"));
 
         JSONObject plugin = new JSONObject();
         put(plugin, "id", "byd.han.dmi");
@@ -565,6 +580,72 @@ public final class DshGoBridgeServer {
         return root;
     }
 
+    /** Builds a @dsh-go/plugin-kit v1 JSON view for the dynamic HanSpace 2.0 layout & whale persona. */
+    private JSONObject buildLayoutView() {
+        DshGoSafetyGate gate = runtime != null ? runtime.getSafetyGate() : new DshGoSafetyGate();
+        JSONObject layoutArgs = new JSONObject();
+        put(layoutArgs, "action", "get");
+        JSONObject layoutRes = DshGoVehicleTools.execute("cockpit_layout_compose", layoutArgs, gate, null);
+        JSONObject layoutData = layoutRes.optJSONObject("data");
+        if (layoutData == null) layoutData = new JSONObject();
+
+        JSONObject personaArgs = new JSONObject();
+        put(personaArgs, "action", "status");
+        JSONObject personaRes = DshGoVehicleTools.execute("whale_persona_voice", personaArgs, gate, null);
+        JSONObject personaData = personaRes.optJSONObject("data");
+        if (personaData == null) personaData = new JSONObject();
+
+        JSONObject curLayout = layoutData.optJSONObject("layout");
+        String presetId = curLayout != null ? curLayout.optString("presetId", CockpitLayoutSpec.PRESET_DEFAULT) : CockpitLayoutSpec.PRESET_DEFAULT;
+        boolean fallback = curLayout != null && curLayout.optBoolean("fallbackTriggered", false);
+        int colCount = curLayout != null && curLayout.optJSONArray("columns") != null ? curLayout.optJSONArray("columns").length() : 3;
+        boolean personaOn = personaData.optBoolean("persona_enabled", true);
+        String voiceMode = personaData.optString("voice_mode", DshGoVoiceEngine.MODE_HYBRID);
+
+        JSONObject rowMetrics = new JSONObject();
+        put(rowMetrics, "type", "row");
+        JSONArray mChildren = new JSONArray();
+        mChildren.put(metricNode("layout_preset", "当前布局预设", presetId, colCount + " 栏"));
+        mChildren.put(metricNode("whale_persona", "鲸鱼娘人设", personaOn ? "已开启" : "专业模式",
+                "情绪 " + personaData.optString("emotion", "neutral")));
+        mChildren.put(metricNode("voice_mode", "语音引擎", voiceMode,
+                "撤销栈 " + layoutData.optInt("undo_depth", 0)));
+        put(rowMetrics, "children", mChildren);
+
+        JSONArray kvItems = new JSONArray();
+        kvItems.put(kvNode("回退保护", fallback ? "已触发默认三栏回退" : "布局校验通过"));
+        kvItems.put(kvNode("安全限速", "custom compose 仅限 <= 40 km/h；预设/重置随时可用"));
+        kvItems.put(kvNode("可用预设", "default_three_col / nav_focus / pilot_companion / music_theater / ev_geek / parked_lounge"));
+        JSONObject kvBlock = new JSONObject();
+        put(kvBlock, "type", "keyValue");
+        put(kvBlock, "items", kvItems);
+
+        JSONArray actItems = new JSONArray();
+        actItems.put(actionDecl("layout_reset", "恢复三栏布局"));
+        actItems.put(actionDecl("layout_nav_focus", "导航优先布局"));
+        actItems.put(actionDecl("layout_ev_geek", "极客三电布局"));
+        actItems.put(actionDecl("toggle_whale_persona", "切换鲸鱼娘人设"));
+        JSONObject actBlock = new JSONObject();
+        put(actBlock, "type", "actions");
+        put(actBlock, "items", actItems);
+
+        JSONArray stackChildren = new JSONArray();
+        stackChildren.put(rowMetrics);
+        stackChildren.put(kvBlock);
+        stackChildren.put(actBlock);
+
+        JSONObject root = new JSONObject();
+        put(root, "protocol", 1);
+        put(root, "pluginId", "byd.han.dmi");
+        put(root, "viewId", "layout");
+        put(root, "type", "stack");
+        put(root, "title", "HanSpace 2.0 动态布局与鲸鱼娘人设");
+        put(root, "children", stackChildren);
+        put(root, "layout", layoutData);
+        put(root, "persona", personaData);
+        return root;
+    }
+
     private void handleInvoke(String body, OutputStream out) throws IOException {
         JSONObject req;
         try {
@@ -607,6 +688,34 @@ public final class DshGoBridgeServer {
             toolName = "byd_split_interconnect";
             effArgs = new JSONObject();
             put(effArgs, "action", "detect");
+        } else if ("layout_reset".equals(actionId)) {
+            toolName = "cockpit_layout_compose";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "reset");
+        } else if ("layout_nav_focus".equals(actionId)) {
+            toolName = "cockpit_layout_compose";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "preset");
+            put(effArgs, "preset_id", CockpitLayoutSpec.PRESET_NAV_FOCUS);
+        } else if ("layout_ev_geek".equals(actionId)) {
+            toolName = "cockpit_layout_compose";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "preset");
+            put(effArgs, "preset_id", CockpitLayoutSpec.PRESET_EV_GEEK);
+        } else if ("toggle_whale_persona".equals(actionId)) {
+            toolName = "whale_persona_voice";
+            effArgs = new JSONObject();
+            put(effArgs, "action", "set_persona");
+            if (args.has("enabled")) {
+                put(effArgs, "enabled", args.optBoolean("enabled", true));
+            } else {
+                boolean cur = true;
+                try {
+                    JSONObject st = DshGoVehicleTools.getAdapter().controlWhalePersonaVoice(new JSONObject());
+                    if (st != null && st.has("persona_enabled")) cur = st.optBoolean("persona_enabled", true);
+                } catch (Throwable ignored) { }
+                put(effArgs, "enabled", !cur);
+            }
         } else {
             toolName = actionId;
             effArgs = args;

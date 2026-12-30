@@ -216,6 +216,14 @@ public class Main extends Activity {
         if (getPackageName().endsWith(".debug") && getIntent() != null && "saltar".equals(getIntent().getStringExtra("prueba")))
             prefs.edit().putBoolean("setup_done", true).apply();
         migrateOrSetup();
+        if (!prefs.getBoolean("hanspace_v2_default", false)) {
+            SharedPreferences.Editor hed = prefs.edit();
+            hed.putBoolean("hanspace_v2_default", true);
+            hed.putString("premium_theme", HanSpace.ID);
+            hed.putBoolean("setup_done", true);
+            if (prefs.getInt("map_provider", 0) == 0) hed.putInt("map_provider", 7);
+            hed.apply();
+        }
         if (Canal.PLAY) Pay.init(this, new Runnable() { public void run() { playOwnedChanged(); } });
         testHook(getIntent());
         applyTheme();
@@ -1666,7 +1674,8 @@ public class Main extends Activity {
             // 320/328=BYD DiLink steering-wheel mic short/long press (leave 312 untouched for DiLink 5 compatibility).
             if (keyCode == 231 || keyCode == 219 || keyCode == android.view.KeyEvent.KEYCODE_SEARCH
                     || keyCode == 320 || keyCode == 328) {
-                openDshGoPanel();
+                if (hanSpaceView != null) hanSpaceView.wakeFromHardwareButton();
+                else openDshGoPanel();
                 return true;
             }
         }
@@ -1979,6 +1988,7 @@ public class Main extends Activity {
         ckMapUi = null; ckMaintBox = null; ckWxIc = null; ckWxTv = null; ckCityTv = null;
         if (ckAnim != null) { ckAnim.cancel(); ckAnim = null; }
         arClear();
+        if (hanSpaceView != null) { try { hanSpaceView.release(); } catch (Throwable ignored) { } hanSpaceView = null; }
         if (liveMap != null) { liveMap.clearHoleFocus(); liveMap.clearBottomBlock(); }
         if (premium) buildPremium();
         else {
@@ -4420,6 +4430,19 @@ public class Main extends Activity {
         Nav.Route r = Nav.active;
         boolean mph = useMph();
         Nav.Step st = Nav.currentStep();
+        if (hanSpaceView != null) {
+            if (r == null) {
+                hanSpaceView.updateNavHud("", "", "", "", 0);
+            } else {
+                String arrow = st != null ? ChinaCarNav.mapAutoNaviIconToArrow(st.icon) : "↑";
+                String dist = Nav.rerouting ? I18n.t("Recalculando…")
+                    : Nav.offlineOffRoute ? Nav.fmtStepDist(Nav.offRouteM, mph)
+                    : Nav.fmtStepDist(Nav.distToStepM, mph);
+                String street = st != null && st.instruction != null ? I18n.t(st.instruction) : (r.destName != null ? r.destName : "");
+                String eta = Nav.fmtEta(this, Nav.remDurS, Nav.remDistM, mph);
+                hanSpaceView.updateNavHud(arrow, dist, street, eta, limitShown());
+            }
+        }
         if (topNavPill != null) {
             boolean showPill = r != null && (!showMap || !prefs.getBoolean("map_live", true));
             topNavPill.setVisibility(showPill ? View.VISIBLE : View.GONE);
@@ -5127,11 +5150,19 @@ public class Main extends Activity {
     /** Ancho del lienzo del inicio (720 en vertical; 1024 + lo que sobre en pantallas anchas). */
     private float premW() { return vertical ? 720 : 1024 + ex; }
 
+    private HanSpaceView hanSpaceView;
+
     /** Medidas: cabecera arriba, el mapa a lo ancho (desde arriba con «Solo mapa») y la píldora abajo. */
     private void premiumMetrics() {
         premPillH = noDock ? 0 : vertical ? 68 : 64;
         dockTop = noDock ? boardH : boardH - 16 - premPillH;
         premHeadY = 60;
+        if (Prem.hanspace()) {
+            premHeadH = 0; premWide = false;
+            mapX = 0; mapY = 0; mapW = premW(); mapH = boardH;
+            cardH = mapH; rowY = 0; insL = insR = 0;
+            return;
+        }
         if (Prem.cristal()) { cristalMetrics(); return; }
         if (Prem.mirage()) { mirageMetrics(); return; }
         if (Prem.arco()) { arcoMetrics(); return; }
@@ -5161,6 +5192,7 @@ public class Main extends Activity {
     private void buildPremium() {
         carCard = null; mapGauge = null; mapGaugeBox = null; carGauge = null; chipTv = null; carDataTv = null;
         faroGauge = null; faroBar = null; faroWxIc = null; faroMaintBox = null; faroPillTv = null; carbMaintBox = null; carbRpm = null;
+        if (Prem.hanspace()) { buildHanSpace(); setGps(lastOk, lastKmh); return; }
         if (Prem.cristal()) { buildCristal(); setGps(false, 0); return; }
         if (Prem.mirage()) { buildMirage(); setGps(false, 0); return; }
         if (Prem.arco()) { buildArco(); setGps(false, 0); return; }
@@ -5175,6 +5207,163 @@ public class Main extends Activity {
         else buildPremiumHeader();
         if (!noDock) buildPremiumDock();
         setGps(false, 0);
+    }
+
+    private void buildHanSpace() {
+        premHeadViews.clear();
+        topSpeedTv = null; topOilTv = null; topIconName = null; weatherBox = null;
+        topNavPill = null; topNavIc = null; topNavDistTv = null;
+        aaBtnTv = null; aaSubTv = null; cpSubTv = null; premTopRow = null;
+        wifiIc = null; btIc = null;
+        oilValTv = null; oilBar = null; oilBarBg = null; oilLblTv = null; oilIc = null;
+        greetTv = tv("", 13, MUTED, false);
+        dateTv = tv("", 13, MUTED, false);
+        speedTv = tv("0", 12, TEXT, true);
+        gpsDot = new View(this);
+        gpsTv = tv("GPS", 11, MUTED, false);
+        carTv = tv(prefs.getString("car_name", "比亚迪汉 DM-i 2022"), 13, MUTED, true);
+
+        if (prefs.getBoolean("map_live", true)) {
+            liveMap = new LiveMapView(this, s, 0);
+            liveMap.soft = false;
+            liveMap.setOwnButtons(true);
+            liveMap.setDragExplores(true);
+            liveMap.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) {
+                    double[] p = "internal".equals(prefs.getString("nav_app", null)) && liveMap != null ? liveMap.pressedLatLon() : null;
+                    if (p != null) askNavHere(p[0], p[1]);
+                    else showMapDiag();
+                    return true;
+                }
+            });
+            seedLastLocation();
+        } else {
+            liveMap = null;
+            seedLastLocation();
+        }
+
+        hanSpaceView = new HanSpaceView(this, s, vertical, LIGHT, RED);
+        hanSpaceView.setHost(new HanSpaceView.Host() {
+            public void onOpenSettings() { openSettings(); }
+            public void onOpenApps() { openDrawer(); }
+            public void onOpenBydCockpit() { openBydCockpit(); }
+            public void onOpenDshGoPanel() { openDshGoPanel(); }
+            public void onOpenNavSearch() { openNavSearch(); }
+            public void onOpenAmapApp() {
+                String p = firstInstalled(NAV_PKGS);
+                if (p != null) launchPkg(p);
+                else openNavSearch();
+            }
+            public void onOpenMusicApp() { openMusicApp(); }
+            public void onMediaKey(int keyCode) { sendMediaKey(keyCode); }
+            public void onShowMapDiag() { showMapDiag(); }
+            public void onDemoModeToggled(boolean on) {
+                if (on) startByd();
+                else if (!bydOn()) stopByd();
+                updateCarData();
+            }
+            public void onPickCustomWallpaperImage() {
+                final ImageCb read = new ImageCb() { public void on(CarPhoto.Opener o) { hanSaveOwnWallpaper(o); } };
+                try {
+                    if (SDK >= 19) {
+                        pickImageDocument(REQ_ICON, read);
+                    } else {
+                        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                        i.setType("image/*");
+                        iconWait = read;
+                        startActivityForResult(Intent.createChooser(i, "选择本地图片壁纸"), REQ_ICON);
+                    }
+                } catch (Throwable e) {
+                    iconWait = null;
+                    toast("无法打开图片选择器");
+                }
+            }
+            public void onPickCustomWallpaperVideo() {
+                try {
+                    Intent i = new Intent(SDK >= 19 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("video/*");
+                    if (SDK >= 19) i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    startActivityForResult(Intent.createChooser(i, "选择本地视频壁纸"), REQ_WALL_VIDEO);
+                } catch (Throwable e) {
+                    toast("无法打开视频选择器");
+                }
+            }
+            public void onScreenControl(String action, int value, String orientation) {
+                handleHanScreenControl(action, value, orientation);
+            }
+        });
+        hanSpaceView.attachMapView(liveMap);
+        board.addView(hanSpaceView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        hanSpaceView.updateClock(clockDemo != null ? clockDemo : new Date());
+        if (weatherNow != null) hanSpaceView.updateWeather(weatherNow);
+        renderTrack();
+        updateNavHud();
+    }
+
+    private View hanScreenOffOverlay;
+
+    private void hanSaveOwnWallpaper(final CarPhoto.Opener o) {
+        new Thread(new Runnable() { public void run() {
+            boolean ok = false;
+            try {
+                if (Mirage.app == null) Mirage.init(Main.this, prefs);
+                Bitmap src = CarPhoto.decode(o);
+                if (src != null) {
+                    float k = Math.min(1f, 1600f / Math.max(src.getWidth(), src.getHeight()));
+                    Bitmap b = k < 1f ? Bitmap.createScaledBitmap(src, Math.round(src.getWidth() * k), Math.round(src.getHeight() * k), true) : src;
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(Mirage.ownFile());
+                    ok = b.compress(Bitmap.CompressFormat.JPEG, 88, out);
+                    out.close();
+                    if (b != src) b.recycle();
+                    src.recycle();
+                }
+            } catch (Throwable e) { Guard.log("HanSpace wallpaper: " + e); }
+            final boolean fok = ok;
+            runOnUiThread(new Runnable() { public void run() {
+                if (!fok) { toast("无法读取所选图片"); return; }
+                HanWallpaperView.saveMode(Main.this, "mirage:own");
+                if (hanSpaceView != null) hanSpaceView.refreshWallpaperAfterPick();
+                toast("已应用自定义本地图片壁纸");
+            }});
+        }}, "HanOwnWall").start();
+    }
+
+    private void handleHanScreenControl(String action, int value, String orientation) {
+        if ("screen_brightness".equals(action)) {
+            BydCarActions.adjustScreenBrightness(this, this, value, true);
+        } else if ("screen_rotate".equals(action)) {
+            int cur = getRequestedOrientation();
+            if ("portrait".equalsIgnoreCase(orientation)) {
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            } else if ("landscape".equalsIgnoreCase(orientation)) {
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            } else {
+                setRequestedOrientation(cur == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            }
+        } else if ("screen_off".equals(action)) {
+            if (hanScreenOffOverlay == null && root != null) {
+                View blk = new View(this);
+                blk.setBackgroundColor(0xFF000000);
+                blk.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) { handleHanScreenControl("screen_on", 0, ""); }
+                });
+                hanScreenOffOverlay = blk;
+                root.addView(blk, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+        } else if ("screen_on".equals(action)) {
+            if (hanScreenOffOverlay != null && root != null) {
+                root.removeView(hanScreenOffOverlay);
+                hanScreenOffOverlay = null;
+            }
+        } else if ("go_home".equals(action)) {
+            closeSettings();
+            closeDrawer();
+            if (dshGoPanel != null && dshGoPanel.isOpen()) dshGoPanel.close();
+            if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) bydCockpitPanel.close();
+        }
     }
 
     // ───────────────────────── tema premium «Cobalto» (2.24) ─────────────────────────
@@ -12446,6 +12635,7 @@ public class Main extends Activity {
     }
 
     private View premiumThumb(String id, boolean portrait, boolean light, boolean sel) {
+        if (HanSpace.ID.equals(id)) { HanSpace.Thumb t = new HanSpace.Thumb(this, s, portrait, light); t.selected = sel; return t; }
         if (Cobalto.ID.equals(id)) { Cobalto.Thumb t = new Cobalto.Thumb(this, s, portrait, light); t.selected = sel; return t; }
         if (Faro.ID.equals(id)) { Faro.Thumb t = new Faro.Thumb(this, s, portrait, light); t.selected = sel; return t; }
         if (Carbono.ID.equals(id)) { Carbono.Thumb t = new Carbono.Thumb(this, s, portrait, light); t.selected = sel; return t; }
@@ -14188,6 +14378,7 @@ public class Main extends Activity {
 
     private void updateClock() {
         updateIdleClock();
+        if (hanSpaceView != null) hanSpaceView.updateClock(clockDemo != null ? clockDemo : new Date());
         if (timeTv == null) return;
         Date now = clockDemo != null ? clockDemo : new Date();
         String fmt = prefs.getString("clock", "auto");
@@ -14323,6 +14514,7 @@ public class Main extends Activity {
     private void setGps(boolean ok, float kmh) {
         lastKmh = kmh;
         lastOk = ok;
+        if (hanSpaceView != null) hanSpaceView.updateSpeedKmh(ok ? kmh : 0f);
         if (!ok && speedTv != null) lastFix = 0;
         showSpeed();
     }
@@ -15244,6 +15436,12 @@ public class Main extends Activity {
     }
 
     private void renderTrack() {
+        if (hanSpaceView != null) {
+            boolean on = playingState != null ? playingState.booleanValue()
+                : ((AudioManager) getSystemService(AUDIO_SERVICE)).isMusicActive();
+            Bitmap art = curArt != null ? curArt : (curTitle != null && curArtist != null ? onlineCover() : null);
+            hanSpaceView.updateTrack(curTitle, curArtist, curSource, art, on, posKnown ? currentPos() : 0L, durMs);
+        }
         if (trackTv == null) return;
         if (curTitle == null && curArtist == null) {
             notifHint = wantsNotifAccess();
@@ -15332,6 +15530,12 @@ public class Main extends Activity {
 
     private void updateProgress() {
         updateCardsVol();
+        if (hanSpaceView != null) {
+            boolean on = playingState != null ? playingState.booleanValue() : false;
+            if (curTitle != null || curArtist != null) {
+                hanSpaceView.updateProgress(posKnown ? currentPos() : 0L, durMs, on);
+            }
+        }
         if (cdPosTv != null) {
             boolean has = playerArt != null && (curTitle != null || curArtist != null) && durMs > 0;
             cdPosTv.setText(has && posKnown ? fmt(currentPos()) : "");
@@ -15359,7 +15563,8 @@ public class Main extends Activity {
         public void run() {
             updateProgress();
             crTickObd();
-            h.postDelayed(this, 1000);
+            boolean fast = hanSpaceView != null && Boolean.TRUE.equals(playingState);
+            h.postDelayed(this, fast ? 250 : 1000);
         }
     };
 
@@ -15514,15 +15719,20 @@ public class Main extends Activity {
         if (upgrade) {
             prefs.edit().putBoolean("setup_done", true).apply();
         } else {
+            SharedPreferences.Editor ed = prefs.edit();
             if (Locale.getDefault().getLanguage().equals("zh") || BydHal.detect(this)) {
-                SharedPreferences.Editor ed = prefs.edit();
                 if (!prefs.contains("car_name")) ed.putString("car_name", "比亚迪汉 DM-i 2022");
                 if (!prefs.contains("obd_vehicle")) ed.putString("obd_vehicle", "比亚迪 汉 DM-i 2022款 1.5Ti EHS混动");
                 if (!prefs.contains("obd_displacement")) ed.putFloat("obd_displacement", 1.5f);
                 if (!prefs.contains("hw")) ed.putString("hw", "auto");
-                ed.apply();
             }
-            h.postDelayed(new Runnable() { public void run() { wizard(); } }, 600);
+            if (!prefs.getBoolean("hanspace_v2_default", false)) {
+                ed.putBoolean("hanspace_v2_default", true);
+                ed.putString("premium_theme", HanSpace.ID);
+                if (prefs.getInt("map_provider", 0) == 0) ed.putInt("map_provider", 7);
+            }
+            ed.putBoolean("setup_done", true);
+            ed.apply();
         }
     }
 
@@ -15734,6 +15944,21 @@ public class Main extends Activity {
             if (res == RESULT_OK && data != null && dshGoPanel != null) {
                 ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
                 if (matches != null && !matches.isEmpty()) dshGoPanel.onVoiceResult(matches.get(0));
+            }
+            return;
+        }
+        if (req == REQ_WALL_VIDEO) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                Uri vUri = data.getData();
+                if (SDK >= 19) {
+                    try {
+                        getContentResolver().takePersistableUriPermission(vUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Throwable ignored) { }
+                }
+                HanWallpaperView.saveVideoUri(this, vUri.toString());
+                HanWallpaperView.saveMode(this, HanWallpaperView.MODE_VIDEO);
+                if (hanSpaceView != null) hanSpaceView.refreshWallpaperAfterPick();
+                toast("已应用本地静音循环视频壁纸");
             }
             return;
         }
@@ -16160,6 +16385,7 @@ public class Main extends Activity {
     }
 
     private static final int REQ_DSHGO_VOICE = 91;
+    private static final int REQ_WALL_VIDEO = 92;
     private Fyt fyt;
     private TextView carDataTv;
     private boolean bydStarted;
@@ -16171,8 +16397,16 @@ public class Main extends Activity {
         }
     };
     private final ChinaCarNav.HudListener bydHudListener = new ChinaCarNav.HudListener() {
-        public void onHudUpdate(ChinaCarNav.HudState state) {
-            h.post(new Runnable() { public void run() { updateCarData(); } });
+        public void onHudUpdate(final ChinaCarNav.HudState state) {
+            h.post(new Runnable() { public void run() {
+                updateCarData();
+                if (hanSpaceView != null && state != null && state.navigating) {
+                    String dist = state.segRemainDisM > 0 ? (state.segRemainDisM >= 1000
+                        ? String.format(java.util.Locale.US, "%.1f km", state.segRemainDisM / 1000f)
+                        : state.segRemainDisM + " m") : "";
+                    hanSpaceView.updateNavHud(state.maneuverArrow, dist, state.nextRoadName, state.etaText, state.limitedSpeedKmh);
+                }
+            }});
         }
     };
 
@@ -16391,6 +16625,7 @@ public class Main extends Activity {
     }
 
     private void updateCarData() {
+        if (hanSpaceView != null) hanSpaceView.refreshAll();
         if (carDataTv == null) return;
         String t = carDataText();
         carDataTv.setText(t);
@@ -16827,6 +17062,7 @@ public class Main extends Activity {
     private void showWeather() {
         showPanelWeather();
         if (ppanel != null) ppanel.refreshCards();
+        if (hanSpaceView != null) hanSpaceView.updateWeather(weatherNow);
         if (weatherBox == null) return;
         if (!prefs.getBoolean("weather_on", true) || weatherNow == null) { weatherBox.setVisibility(View.GONE); return; }
         weatherBox.setVisibility(View.VISIBLE);
@@ -17725,6 +17961,96 @@ public class Main extends Activity {
                 }
                 showSettings(settingsCat);
             }}); }});
+        toggle(dshSec, "鲸鱼娘（大肥鱼）人设", "开启后显示 DeepSeek 鲸鱼娘甜酷人设与表情；关闭切为专业模式",
+            dCfg.whalePersona, new IntCb() { public void on(int i) {
+                dCfg.whalePersona = i == 1;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+                showSettings(settingsCat);
+            }});
+        final String[] vModes = {DshGoVoiceEngine.MODE_HYBRID, DshGoVoiceEngine.MODE_REALTIME_WS};
+        segmented(dshSec, "语音模式", "混合本地语音（默认）/ Realtime WSS 端到端实时语音",
+            new String[]{"混合语音", "Realtime WS"},
+            DshGoVoiceEngine.MODE_REALTIME_WS.equals(dCfg.voiceMode) ? 1 : 0, new IntCb() { public void on(int i) {
+                dCfg.voiceMode = vModes[i];
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+                showSettings(settingsCat);
+            }});
+        row(dshSec, "Realtime WSS 地址", "仅 Realtime WS 语音模式使用",
+            dCfg.realtimeWsUrl != null && dCfg.realtimeWsUrl.length() > 0 ? dCfg.realtimeWsUrl : I18n.t("未设置"),
+            new Runnable() { public void run() { editDshGoField("Realtime WSS 地址", dCfg.realtimeWsUrl, false, new StrCb() { public void on(String val) {
+                dCfg.realtimeWsUrl = val;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                showSettings(settingsCat);
+            }}); }});
+        row(dshSec, "Realtime API Key", "仅保存在本机，不会写入日志",
+            dCfg.realtimeApiKey != null && dCfg.realtimeApiKey.length() > 0 ? DshGoProviders.maskKey(dCfg.realtimeApiKey) : I18n.t("未设置"),
+            new Runnable() { public void run() { editDshGoField("Realtime API Key", dCfg.realtimeApiKey, true, new StrCb() { public void on(String val) {
+                dCfg.realtimeApiKey = val;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                showSettings(settingsCat);
+            }}); }});
+        row(dshSec, "重置座舱布局（基础三栏）", "恢复为左大肥鱼 / 中高德 / 右歌词 默认布局", null,
+            new Runnable() { public void run() {
+                CockpitLayoutSpec.LayoutStore.getInstance().resetToDefault();
+                toast("已恢复 HanSpace 基础三栏布局");
+            }});
+        row(dshSec, "语音唤醒词（逗号分隔）", "默认：你好大肥鱼（支持同音字纠错与一句话直达）",
+            dCfg.wakeWord != null && dCfg.wakeWord.length() > 0 ? dCfg.wakeWord : DshGoWakeWordMatcher.DEFAULT_WAKE_WORD,
+            new Runnable() { public void run() { editDshGoField("语音唤醒词", dCfg.wakeWord, false, new StrCb() { public void on(String val) {
+                dCfg.wakeWord = DshGoWakeWordMatcher.normalizeWakeWordCsvString(val);
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadWakeConfig();
+                showSettings(settingsCat);
+            }}); }});
+        toggle(dshSec, "语音唤醒待命", "无系统语音识别时可通过胶囊模拟测试或方向盘语音键呼出",
+            dCfg.wakeEnabled, new IntCb() { public void on(int i) {
+                dCfg.wakeEnabled = i == 1;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadWakeConfig();
+                showSettings(settingsCat);
+            }});
+        row(dshSec, "连续对话窗口（秒）", "唤醒后免重复唤醒词时长（0–120 秒）",
+            dCfg.continuousDialogSec + " 秒",
+            new Runnable() { public void run() { editDshGoField("连续对话窗口秒数", String.valueOf(dCfg.continuousDialogSec), false, new StrCb() { public void on(String val) {
+                int sec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
+                try { sec = Integer.parseInt(val.trim()); } catch (Throwable ignored) { }
+                if (sec < 0) sec = 0;
+                if (sec > 120) sec = 120;
+                dCfg.continuousDialogSec = sec;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadWakeConfig();
+                showSettings(settingsCat);
+            }}); }});
+        toggle(dshSec, "驾驶态自适应布局", "P 挡自动切驻车休憩壁纸，D/R 挡自动切基础三栏",
+            dCfg.autoDriveLayout, new IntCb() { public void on(int i) {
+                dCfg.autoDriveLayout = i == 1;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) {
+                    prefs.edit().putBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, dCfg.autoDriveLayout).apply();
+                    hanSpaceView.refreshAll();
+                }
+                showSettings(settingsCat);
+            }});
+        row(dshSec, "HanSpace 壁纸选择器", "4 款 60fps 动态壁纸 / 9 张高清静态图 / 本地图片与视频",
+            HanWallpaperView.modeLabel(HanWallpaperView.loadMode(Main.this)),
+            new Runnable() { public void run() {
+                if (hanSpaceView != null) {
+                    closeSettings();
+                    hanSpaceView.openWallpaperPicker();
+                } else {
+                    toast("请先切换至 HanSpace · 大肥鱼座舱主题");
+                }
+            }});
+        boolean xdOk = BydCarActions.isStockXiaoDiInstalled(Main.this);
+        row(dshSec, "原车「你好小迪」联动状态", xdOk ? "已检测到原车语音组件，点击可转交" : "未检测到 com.byd.autovoice",
+            xdOk ? I18n.t("点击呼出") : I18n.t("未安装"),
+            new Runnable() { public void run() {
+                if (!BydCarActions.handoffToStockXiaoDi(Main.this)) {
+                    toast("当前设备未检测到原车「你好小迪」语音组件");
+                }
+            }});
         // 2.26: escáner OBD-II (motor del PR #42 de Jaacern). Apagado por defecto: sin él, nada cambia en el inicio
         LinearLayout ob = section(body, "Escáner OBD-II");
         row(ob, "Guía del escáner", "Qué comprar, cómo conectarlo y qué significa cada cosa · sin internet", null, obdGo("obd_guide"));

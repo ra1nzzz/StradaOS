@@ -530,7 +530,7 @@ func (p *OfflineProvider) StreamComplete(_ context.Context, req CompletionReques
 		}, nil
 	}
 
-	reply := "当前为离线确定性模式，暂未识别具体车控指令。支持：查电量/胎压/续航、行程能耗账本/实际续航、哨兵守卫/12V电瓶保护、车况遥测预览/推送、分屏与手机互联（CarPlay/DiPlay/DiAuto/HiCar/CarLife）、空调、座椅通风/加热、车窗/天窗/遮阳帘、空气净化、门锁、驾驶模式/保电/动能回收、高德导航、播放音乐、媒体控制、打开应用、OBD诊断、DM-i能耗建议、保养管理、天气空气、场景宏。"
+	reply := "当前为离线确定性模式，暂未识别具体车控指令。支持：座舱布局编排（驻车休憩/导航优先/默认三栏/极客三电/伴驾/音乐剧场/驾驶态自适应/撤销）、动态壁纸（深海/星海/雨夜/晨曦/视频）、唤醒词定制与鲸鱼娘人设/语音控制、小迪全车控（氛围灯/阅读灯/后备箱/后视镜折叠/屏幕亮度旋转息屏亮屏/行车记录仪/收音机/拨号/精确音量/转交小迪）、查电量/胎压/续航、行程能耗账本、哨兵守卫、车况遥测、分屏互联、空调、座椅、车窗/天窗、净化、门锁、驾驶模式、导航、音乐、媒体、应用、OBD诊断、能耗建议、保养、天气、场景宏。"
 	return p.emitText(reply, "未命中离线车控规则，返回支持清单", cb), nil
 }
 
@@ -598,7 +598,39 @@ func latestUserText(msgs []Message) string {
 	return ""
 }
 
+func stripWakePrefix(s string) string {
+	t := strings.TrimSpace(s)
+	if strings.HasPrefix(t, "大肥鱼伴驾") || strings.HasPrefix(t, "大肥鱼人设") {
+		return t
+	}
+	prefixes := []string{"你好大肥鱼", "你好小鲸鱼", "你好小迪", "大肥鱼", "小鲸鱼"}
+	for _, p := range prefixes {
+		if strings.HasPrefix(t, p) {
+			rest := strings.TrimLeft(strings.TrimPrefix(t, p), "，,、。！!？? ")
+			if rest != "" {
+				return rest
+			}
+		}
+	}
+	return t
+}
+
+func extractAfterAny(raw string, prefixes ...string) string {
+	for _, p := range prefixes {
+		if idx := strings.Index(raw, p); idx >= 0 {
+			val := strings.Trim(strings.TrimSpace(raw[idx+len(p):]), "“”\"'。！？,.!? ")
+			if val != "" {
+				return val
+			}
+		}
+	}
+	return ""
+}
+
 func matchChineseIntent(raw, lower string) (ToolCall, string, bool) {
+	raw = stripWakePrefix(raw)
+	lower = strings.ToLower(raw)
+
 	makeTC := func(name string, args map[string]any, reason string) (ToolCall, string, bool) {
 		b, _ := json.Marshal(args)
 		return ToolCall{
@@ -606,6 +638,166 @@ func matchChineseIntent(raw, lower string) (ToolCall, string, bool) {
 			Name:      name,
 			Arguments: string(b),
 		}, reason, true
+	}
+
+	// HanSpace 2.1 wake word customization
+	if containsAny(raw, "把唤醒词改成", "修改唤醒词为", "唤醒词改为", "恢复默认唤醒词", "关闭语音唤醒", "开启语音唤醒", "唤醒词设置") ||
+		containsAny(lower, "set wake word", "reset wake word", "disable wake", "enable wake", "wake config") {
+		switch {
+		case containsAny(raw, "恢复默认唤醒词") || strings.Contains(lower, "reset wake word"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "set_wake_word", "wake_word": "你好大肥鱼"}, "命中恢复默认唤醒词指令")
+		case containsAny(raw, "关闭语音唤醒") || strings.Contains(lower, "disable wake"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "set_wake_word", "wake_enabled": false}, "命中关闭语音唤醒指令")
+		case containsAny(raw, "开启语音唤醒") || strings.Contains(lower, "enable wake"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "set_wake_word", "wake_enabled": true}, "命中开启语音唤醒指令")
+		case containsAny(raw, "唤醒词设置") || strings.Contains(lower, "wake config"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "get_wake_config"}, "命中查询唤醒词配置指令")
+		default:
+			kw := extractAfterAny(raw, "把唤醒词改成", "修改唤醒词为", "唤醒词改为", "set wake word to", "set wake word")
+			if kw == "" {
+				kw = "你好大肥鱼"
+			}
+			return makeTC("whale_persona_voice", map[string]any{"action": "set_wake_word", "wake_word": kw}, "命中自定义唤醒词指令")
+		}
+	}
+
+	// HanSpace 2.1 wallpapers & adaptive layout
+	if containsAny(raw, "驾驶态自适应", "自动切换布局", "智能适应布局") || containsAny(lower, "auto adapt layout", "auto_adapt") {
+		enabled := !containsAny(raw, "关", "停", "禁") && !strings.Contains(lower, "off")
+		return makeTC("cockpit_layout_compose", map[string]any{"action": "auto_adapt", "enabled": enabled}, "命中驾驶态自适应布局开关")
+	}
+	if containsAny(raw, "深海壁纸", "鲸光壁纸", "动态壁纸", "星海壁纸", "星空壁纸", "雨夜壁纸", "霓虹壁纸", "晨曦壁纸", "流云壁纸", "视频壁纸", "极光壁纸") ||
+		containsAny(lower, "live_ocean", "live_starlight", "live_rain_neon", "live_dawn", "video wallpaper") {
+		mode := "live_ocean"
+		switch {
+		case containsAny(raw, "星海", "星空") || strings.Contains(lower, "starlight"):
+			mode = "live_starlight"
+		case containsAny(raw, "雨夜", "霓虹") || strings.Contains(lower, "rain_neon"):
+			mode = "live_rain_neon"
+		case containsAny(raw, "晨曦", "流云", "极光") || strings.Contains(lower, "dawn"):
+			mode = "live_dawn"
+		case containsAny(raw, "视频") || strings.Contains(lower, "video"):
+			mode = "video"
+		}
+		return makeTC("cockpit_layout_compose", map[string]any{"action": "set_wallpaper", "wallpaper_mode": mode}, "命中座舱动态壁纸切换指令")
+	}
+
+	// HanSpace 2.0/2.1 cockpit layout compose / presets / undo / reset
+	if containsAny(raw, "驻车模式", "休憩模式", "驻车休憩", "看壁纸", "壁纸模式", "放大地图", "导航优先", "恢复默认三栏", "恢复三栏", "默认三栏", "极客三电", "三电布局", "伴驾布局", "大肥鱼伴驾", "音乐剧场", "歌词布局", "撤销布局", "当前布局", "布局预设", "有哪些布局") ||
+		containsAny(lower, "parked lounge", "parked_lounge", "nav focus", "nav_focus", "reset layout", "three column", "default_three_col", "ev geek", "ev_geek", "pilot companion", "pilot_companion", "music theater", "music_theater", "undo layout", "list presets", "layout status") {
+		switch {
+		case containsAny(raw, "撤销布局") || strings.Contains(lower, "undo layout"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "undo"}, "命中座舱布局撤销指令")
+		case containsAny(raw, "恢复默认三栏", "恢复三栏", "默认三栏") || containsAny(lower, "reset layout", "three column", "default_three_col"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "reset"}, "命中恢复默认三栏布局指令")
+		case containsAny(raw, "布局预设", "有哪些布局") || strings.Contains(lower, "list presets"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "list_presets"}, "命中布局预设列表查询")
+		case containsAny(raw, "当前布局") || strings.Contains(lower, "layout status"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "get"}, "命中当前座舱布局查询")
+		case containsAny(raw, "驻车模式", "休憩模式", "驻车休憩", "看壁纸", "壁纸模式") || containsAny(lower, "parked lounge", "parked_lounge"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "parked_lounge"}, "命中驻车休憩壁纸布局预设")
+		case containsAny(raw, "放大地图", "导航优先") || containsAny(lower, "nav focus", "nav_focus"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "nav_focus"}, "命中导航优先布局预设")
+		case containsAny(raw, "极客三电", "三电布局") || containsAny(lower, "ev geek", "ev_geek"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "ev_geek"}, "命中极客三电布局预设")
+		case containsAny(raw, "伴驾布局", "大肥鱼伴驾") || containsAny(lower, "pilot companion", "pilot_companion"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "pilot_companion"}, "命中鲸鱼娘伴驾布局预设")
+		case containsAny(raw, "音乐剧场", "歌词布局") || containsAny(lower, "music theater", "music_theater"):
+			return makeTC("cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "music_theater"}, "命中音乐剧场布局预设")
+		}
+	}
+
+	// HanSpace 2.1 XiaoDi cabin & system parity
+	if containsAny(raw, "氛围灯", "阅读灯", "车内灯", "后备箱", "尾门", "后视镜", "屏幕亮度", "亮度调", "旋转屏幕", "竖屏", "横屏", "息屏", "亮屏", "回到桌面", "行车记录仪", "紧急录影", "收音机", "广播", "打电话", "拨打", "呼叫小迪", "转交小迪", "打开小迪") ||
+		containsAny(lower, "ambient light", "cabin light", "open trunk", "close trunk", "fold mirror", "unfold mirror", "dashcam", "open radio", "handoff xiaodi") {
+		switch {
+		case containsAny(raw, "氛围灯") || strings.Contains(lower, "ambient light"):
+			args := map[string]any{"action": "ambient_light", "on": !containsAny(raw, "关", "停")}
+			for _, c := range []string{"蓝", "青", "紫", "红", "橙", "绿", "白", "粉", "金"} {
+				if strings.Contains(raw, c) {
+					args["color"] = c
+					break
+				}
+			}
+			if m := rePercent.FindStringSubmatch(raw); len(m) == 2 {
+				if v, err := strconv.Atoi(m[1]); err == nil {
+					args["brightness"] = v
+				}
+			}
+			return makeTC("byd_xiaodi_cabin_system", args, "命中小迪氛围灯控制指令")
+		case containsAny(raw, "阅读灯", "车内灯") || strings.Contains(lower, "cabin light"):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "cabin_light", "on": !containsAny(raw, "关", "停")}, "命中小迪车内阅读灯控制指令")
+		case containsAny(raw, "后备箱", "尾门") || containsAny(lower, "open trunk", "close trunk"):
+			act := "trunk_open"
+			if containsAny(raw, "关", "合上") || strings.Contains(lower, "close trunk") {
+				act = "trunk_close"
+			}
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": act}, "命中小迪后备箱控制指令（高风险）")
+		case containsAny(raw, "后视镜") || containsAny(lower, "fold mirror", "unfold mirror"):
+			act := "mirror_fold"
+			if containsAny(raw, "展开", "打开") || strings.Contains(lower, "unfold mirror") {
+				act = "mirror_unfold"
+			}
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": act}, "命中小迪外后视镜折叠/展开指令（≤10km/h）")
+		case containsAny(raw, "屏幕亮度", "亮度调"):
+			bVal := 70
+			if m := rePercent.FindStringSubmatch(raw); len(m) == 2 {
+				if v, err := strconv.Atoi(m[1]); err == nil {
+					bVal = v
+				}
+			} else if containsAny(raw, "暗", "低") {
+				bVal = 30
+			} else if containsAny(raw, "亮", "高", "最亮") {
+				bVal = 95
+			}
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "screen_brightness", "brightness": bVal}, "命中小迪屏幕亮度调节指令")
+		case containsAny(raw, "旋转屏幕", "竖屏", "横屏"):
+			orient := "toggle"
+			if strings.Contains(raw, "竖屏") {
+				orient = "portrait"
+			} else if strings.Contains(raw, "横屏") {
+				orient = "landscape"
+			}
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "screen_rotate", "orientation": orient}, "命中小迪旋转屏指令")
+		case strings.Contains(raw, "息屏"):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "screen_off"}, "命中小迪息屏指令")
+		case strings.Contains(raw, "亮屏"):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "screen_on"}, "命中小迪亮屏指令")
+		case strings.Contains(raw, "回到桌面"):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "go_home"}, "命中小迪回到桌面指令")
+		case containsAny(raw, "紧急录影") || (strings.Contains(lower, "dashcam") && strings.Contains(lower, "lock")):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "dashcam_lock"}, "命中小迪行车记录仪紧急锁存")
+		case containsAny(raw, "行车记录仪") || strings.Contains(lower, "dashcam"):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "dashcam_photo"}, "命中小迪行车记录仪抓拍")
+		case containsAny(raw, "收音机", "广播") || strings.Contains(lower, "open radio"):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "open_radio"}, "命中小迪收音机指令")
+		case containsAny(raw, "打电话", "拨打"):
+			target := extractAfterAny(raw, "打电话给", "拨打", "打电话")
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "dial_phone", "contact_name": target}, "命中小迪拨号指令（仅 ACTION_DIAL）")
+		case containsAny(raw, "呼叫小迪", "转交小迪", "打开小迪") || strings.Contains(lower, "handoff xiaodi"):
+			return makeTC("byd_xiaodi_cabin_system", map[string]any{"action": "handoff_xiaodi"}, "命中转交原厂小迪助手指令")
+		}
+	}
+
+	// HanSpace 2.0 DeepSeek whale persona & voice mode
+	if containsAny(raw, "开启鲸鱼娘", "大肥鱼人设", "切换大肥鱼", "开启人设", "专业模式", "关闭人设", "关闭鲸鱼娘", "闭嘴", "别说了", "停止播报", "你胖了", "大肥鱼", "人设状态", "语音状态", "实时语音", "混合语音") ||
+		containsAny(lower, "whale persona", "enable whale", "disable whale", "professional mode", "stop talking", "stop speaking", "stop speech", "whale status", "realtime_ws") {
+		switch {
+		case containsAny(raw, "闭嘴", "别说了", "停止播报") || containsAny(lower, "stop talking", "stop speaking", "stop speech"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "stop_speech"}, "命中停止播报指令")
+		case containsAny(raw, "专业模式", "关闭人设", "关闭鲸鱼娘") || containsAny(lower, "professional mode", "disable whale"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "set_persona", "enabled": false}, "命中切换专业模式指令")
+		case containsAny(raw, "开启鲸鱼娘", "大肥鱼人设", "切换大肥鱼", "开启人设") || containsAny(lower, "whale persona", "enable whale"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "set_persona", "enabled": true}, "命中开启鲸鱼娘人设指令")
+		case containsAny(raw, "实时语音") || strings.Contains(lower, "realtime_ws"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "voice_mode", "mode": "realtime_ws"}, "命中切换实时语音模式")
+		case containsAny(raw, "混合语音"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "voice_mode", "mode": "hybrid"}, "命中切换混合语音模式")
+		case containsAny(raw, "人设状态", "语音状态") || strings.Contains(lower, "whale status"):
+			return makeTC("whale_persona_voice", map[string]any{"action": "status"}, "命中鲸鱼娘人设与语音状态查询")
+		default: // 你胖了 / 大肥鱼
+			return makeTC("whale_persona_voice", map[string]any{"action": "set_emotion", "emotion": "shy_tsundere"}, "命中大肥鱼害羞傲娇互动")
+		}
 	}
 
 	// Telemetry push / preview (WeCom / DingTalk / Feishu / Home Assistant / ABRP)

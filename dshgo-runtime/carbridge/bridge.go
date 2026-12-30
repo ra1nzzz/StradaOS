@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -159,9 +160,18 @@ type VehicleState struct {
 	CurrentSong    string          `json:"current_song,omitempty"`
 	MediaPlaying   bool            `json:"media_playing"`
 	VolumePct      int             `json:"volume_pct"`
-	ActiveApp      string          `json:"active_app,omitempty"`
-	DTCs           []string        `json:"dtcs"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	ActiveApp              string          `json:"active_app,omitempty"`
+	AmbientLightOn         bool            `json:"ambient_light_on"`
+	AmbientLightBrightness int             `json:"ambient_light_brightness"`
+	AmbientLightColor      string          `json:"ambient_light_color"`
+	CabinLightOn           bool            `json:"cabin_light_on"`
+	TrunkOpen              bool            `json:"trunk_open"`
+	MirrorsFolded          bool            `json:"mirrors_folded"`
+	ScreenBrightnessPct    int             `json:"screen_brightness_pct"`
+	ScreenOrientation      string          `json:"screen_orientation"` // landscape | portrait
+	ScreenOn               bool            `json:"screen_on"`
+	DTCs                   []string        `json:"dtcs"`
+	UpdatedAt              time.Time       `json:"updated_at"`
 }
 
 // DefaultState builds a realistic parked 2022 BYD Han DM-i snapshot for trim ("121" or "242").
@@ -207,10 +217,19 @@ func DefaultState(trim string) VehicleState {
 			PurifierOn:  true,
 			AnionOn:     true,
 		},
-		DRLOn:      true,
-		VolumePct:  35,
-		DTCs:       []string{},
-		UpdatedAt:  time.Now().UTC(),
+		DRLOn:                  true,
+		VolumePct:              35,
+		AmbientLightOn:         true,
+		AmbientLightBrightness: 65,
+		AmbientLightColor:      "冰海蓝",
+		CabinLightOn:           false,
+		TrunkOpen:              false,
+		MirrorsFolded:          false,
+		ScreenBrightnessPct:    75,
+		ScreenOrientation:      "landscape",
+		ScreenOn:               true,
+		DTCs:                   []string{},
+		UpdatedAt:              time.Now().UTC(),
 	}
 }
 
@@ -318,6 +337,414 @@ func Evaluate12VGuardian(voltage12V float64, socPct int) string {
 	return "NORMAL"
 }
 
+// LayoutWidgetSpec describes one widget inside a HanSpace 2.0 cockpit column.
+type LayoutWidgetSpec struct {
+	Type         string         `json:"type"`
+	HeightWeight float64        `json:"height_weight,omitempty"`
+	Title        string         `json:"title,omitempty"`
+	Params       map[string]any `json:"params,omitempty"`
+}
+
+// LayoutColumnSpec describes one vertical column of the HanSpace 2.0 cockpit.
+type LayoutColumnSpec struct {
+	Weight  float64            `json:"weight"`
+	Widgets []LayoutWidgetSpec `json:"widgets"`
+}
+
+// LayoutThemeSpec configures cockpit frosted-glass theme values.
+type LayoutThemeSpec struct {
+	AccentHex      string  `json:"accent_hex"`
+	GlassAlpha     float64 `json:"glass_alpha"`
+	CornerRadiusDp int     `json:"corner_radius_dp"`
+	WallpaperMode  string  `json:"wallpaper_mode,omitempty"`
+	FloatingCards  *bool   `json:"floating_cards,omitempty"`
+}
+
+// CockpitLayoutSpec is the validated declarative JSON layout matching Android CockpitLayoutSpec.
+type CockpitLayoutSpec struct {
+	Version           int                `json:"version"`
+	PresetID          string             `json:"preset_id"`
+	Columns           []LayoutColumnSpec `json:"columns"`
+	Theme             LayoutThemeSpec    `json:"theme"`
+	FallbackTriggered bool               `json:"fallback_triggered,omitempty"`
+	ValidationError   string             `json:"validation_error,omitempty"`
+}
+
+// WhaleState tracks the toggleable DeepSeek whale-girl persona, wake word, and voice engine mode.
+type WhaleState struct {
+	PersonaEnabled      bool   `json:"persona_enabled"`
+	PersonaName         string `json:"persona_name"`
+	Emotion             string `json:"emotion"`
+	VoiceMode           string `json:"voice_mode"` // hybrid | realtime_ws
+	Speaking            bool   `json:"speaking"`
+	LastBubble          string `json:"last_bubble,omitempty"`
+	WakeWord            string `json:"wake_word"`
+	WakeEnabled         bool   `json:"wake_enabled"`
+	ContinuousDialogSec int    `json:"continuous_dialog_sec"`
+	NoWakeQuick         bool   `json:"nowake_quick"`
+}
+
+const (
+	maxLayoutJSONBytes     = 32768
+	maxLayoutUndoSteps     = 5
+	defaultWakeWord        = "你好大肥鱼"
+	defaultContinuousSec   = 15
+	defaultWallpaperPreset = "live_ocean"
+)
+
+var (
+	reAccentHex        = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+	reMirageID         = regexp.MustCompile(`^mirage:[A-Za-z0-9_-]{1,32}$`)
+	allowedWidgetTypes = map[string]bool{
+		"ai_pilot":          true,
+		"amap_nav":          true,
+		"music_lyrics":      true,
+		"vehicle_telemetry": true,
+		"ac_seat_quick":     true,
+		"trip_energy":       true,
+		"sentry_12v":        true,
+		"weather_lunar":     true,
+		"quick_apps":        true,
+		"custom_card":       true,
+		"spacer":            true,
+	}
+	allowedWallpaperModes = map[string]bool{
+		"":               true,
+		"live_ocean":     true,
+		"live_starlight": true,
+		"live_rain_neon": true,
+		"live_dawn":      true,
+		"video":          true,
+	}
+	allowedWhaleEmotions = map[string]bool{
+		"neutral":      true,
+		"smile":        true,
+		"happy":        true,
+		"shy_tsundere": true,
+		"thinking_up":  true,
+		"surprised":    true,
+		"sleepy":       true,
+		"alert":        true,
+	}
+	layoutPresetOrder = []string{
+		"default_three_col",
+		"nav_focus",
+		"pilot_companion",
+		"music_theater",
+		"ev_geek",
+		"parked_lounge",
+	}
+)
+
+func boolPtr(v bool) *bool { return &v }
+
+func isValidWallpaperMode(mode string) bool {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if allowedWallpaperModes[m] {
+		return true
+	}
+	return reMirageID.MatchString(m)
+}
+
+func normalizeWakeWordCSV(input string) string {
+	norm := strings.ReplaceAll(input, "，", ",")
+	parts := strings.Split(norm, ",")
+	kept := make([]string, 0, len(parts))
+	for _, p := range parts {
+		w := strings.TrimSpace(p)
+		n := len([]rune(w))
+		if n >= 2 && n <= 16 {
+			kept = append(kept, w)
+		}
+	}
+	if len(kept) == 0 {
+		return defaultWakeWord
+	}
+	return strings.Join(kept, ",")
+}
+
+func defaultLayoutTheme() LayoutThemeSpec {
+	return LayoutThemeSpec{
+		AccentHex:      "#38BDF8",
+		GlassAlpha:     0.72,
+		CornerRadiusDp: 20,
+		WallpaperMode:  "",
+		FloatingCards:  boolPtr(true),
+	}
+}
+
+func layoutPreset(id string) (CockpitLayoutSpec, bool) {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "default_three_col":
+		return CockpitLayoutSpec{
+			Version:  1,
+			PresetID: "default_three_col",
+			Theme:    defaultLayoutTheme(),
+			Columns: []LayoutColumnSpec{
+				{Weight: 0.28, Widgets: []LayoutWidgetSpec{{Type: "ai_pilot", HeightWeight: 1.0}}},
+				{Weight: 0.44, Widgets: []LayoutWidgetSpec{{Type: "amap_nav", HeightWeight: 1.0}}},
+				{Weight: 0.28, Widgets: []LayoutWidgetSpec{{Type: "music_lyrics", HeightWeight: 1.0}}},
+			},
+		}, true
+	case "nav_focus":
+		return CockpitLayoutSpec{
+			Version:  1,
+			PresetID: "nav_focus",
+			Theme:    defaultLayoutTheme(),
+			Columns: []LayoutColumnSpec{
+				{Weight: 0.22, Widgets: []LayoutWidgetSpec{{Type: "ai_pilot", HeightWeight: 1.0}}},
+				{Weight: 0.56, Widgets: []LayoutWidgetSpec{{Type: "amap_nav", HeightWeight: 1.0}}},
+				{Weight: 0.22, Widgets: []LayoutWidgetSpec{
+					{Type: "music_lyrics", HeightWeight: 0.55},
+					{Type: "vehicle_telemetry", HeightWeight: 0.45},
+				}},
+			},
+		}, true
+	case "pilot_companion":
+		return CockpitLayoutSpec{
+			Version:  1,
+			PresetID: "pilot_companion",
+			Theme:    defaultLayoutTheme(),
+			Columns: []LayoutColumnSpec{
+				{Weight: 0.40, Widgets: []LayoutWidgetSpec{{Type: "ai_pilot", HeightWeight: 1.0}}},
+				{Weight: 0.36, Widgets: []LayoutWidgetSpec{{Type: "amap_nav", HeightWeight: 1.0}}},
+				{Weight: 0.24, Widgets: []LayoutWidgetSpec{{Type: "music_lyrics", HeightWeight: 1.0}}},
+			},
+		}, true
+	case "music_theater":
+		return CockpitLayoutSpec{
+			Version:  1,
+			PresetID: "music_theater",
+			Theme:    defaultLayoutTheme(),
+			Columns: []LayoutColumnSpec{
+				{Weight: 0.24, Widgets: []LayoutWidgetSpec{{Type: "ai_pilot", HeightWeight: 1.0}}},
+				{Weight: 0.32, Widgets: []LayoutWidgetSpec{{Type: "amap_nav", HeightWeight: 1.0}}},
+				{Weight: 0.44, Widgets: []LayoutWidgetSpec{{Type: "music_lyrics", HeightWeight: 1.0}}},
+			},
+		}, true
+	case "ev_geek":
+		return CockpitLayoutSpec{
+			Version:  1,
+			PresetID: "ev_geek",
+			Theme:    defaultLayoutTheme(),
+			Columns: []LayoutColumnSpec{
+				{Weight: 0.28, Widgets: []LayoutWidgetSpec{
+					{Type: "ai_pilot", HeightWeight: 0.6},
+					{Type: "ac_seat_quick", HeightWeight: 0.4},
+				}},
+				{Weight: 0.40, Widgets: []LayoutWidgetSpec{{Type: "amap_nav", HeightWeight: 1.0}}},
+				{Weight: 0.32, Widgets: []LayoutWidgetSpec{
+					{Type: "vehicle_telemetry", HeightWeight: 0.36},
+					{Type: "trip_energy", HeightWeight: 0.34},
+					{Type: "sentry_12v", HeightWeight: 0.30},
+				}},
+			},
+		}, true
+	case "parked_lounge":
+		return CockpitLayoutSpec{
+			Version:  1,
+			PresetID: "parked_lounge",
+			Theme: LayoutThemeSpec{
+				AccentHex:      "#38BDF8",
+				GlassAlpha:     0.60,
+				CornerRadiusDp: 24,
+				WallpaperMode:  "live_ocean",
+				FloatingCards:  boolPtr(true),
+			},
+			Columns: []LayoutColumnSpec{
+				{Weight: 0.30, Widgets: []LayoutWidgetSpec{{Type: "ai_pilot", HeightWeight: 1.0}}},
+				{Weight: 0.40, Widgets: []LayoutWidgetSpec{{Type: "spacer", HeightWeight: 1.0}}},
+				{Weight: 0.30, Widgets: []LayoutWidgetSpec{
+					{Type: "weather_lunar", HeightWeight: 0.44},
+					{Type: "music_lyrics", HeightWeight: 0.56},
+				}},
+			},
+		}, true
+	default:
+		return CockpitLayoutSpec{}, false
+	}
+}
+
+func defaultThreeColLayout() CockpitLayoutSpec {
+	p, _ := layoutPreset("default_three_col")
+	return p
+}
+
+func fallbackLayout(reason string) CockpitLayoutSpec {
+	fb := defaultThreeColLayout()
+	fb.FallbackTriggered = true
+	fb.ValidationError = reason
+	return fb
+}
+
+func cloneLayout(in CockpitLayoutSpec) CockpitLayoutSpec {
+	cp := in
+	if in.Theme.FloatingCards != nil {
+		cp.Theme.FloatingCards = boolPtr(*in.Theme.FloatingCards)
+	}
+	cp.Columns = make([]LayoutColumnSpec, len(in.Columns))
+	for i, c := range in.Columns {
+		ws := make([]LayoutWidgetSpec, len(c.Widgets))
+		for j, w := range c.Widgets {
+			wc := w
+			if w.Params != nil {
+				p := make(map[string]any, len(w.Params))
+				for k, v := range w.Params {
+					p[k] = v
+				}
+				wc.Params = p
+			}
+			ws[j] = wc
+		}
+		cp.Columns[i] = LayoutColumnSpec{Weight: c.Weight, Widgets: ws}
+	}
+	return cp
+}
+
+func validateOrFallbackLayout(raw []byte) CockpitLayoutSpec {
+	if len(raw) == 0 {
+		return fallbackLayout("layout JSON is empty")
+	}
+	if len(raw) > maxLayoutJSONBytes {
+		return fallbackLayout(fmt.Sprintf("layout JSON exceeds %d bytes", maxLayoutJSONBytes))
+	}
+	var spec CockpitLayoutSpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return fallbackLayout("invalid layout JSON: " + err.Error())
+	}
+	if len(spec.Columns) < 1 || len(spec.Columns) > 4 {
+		return fallbackLayout(fmt.Sprintf("column count %d out of range [1..4]", len(spec.Columns)))
+	}
+	totalWeight := 0.0
+	for i := range spec.Columns {
+		col := &spec.Columns[i]
+		if len(col.Widgets) < 1 || len(col.Widgets) > 4 {
+			return fallbackLayout(fmt.Sprintf("column %d widget count %d out of range [1..4]", i, len(col.Widgets)))
+		}
+		if math.IsNaN(col.Weight) || math.IsInf(col.Weight, 0) || col.Weight < 0.15 {
+			col.Weight = 0.15
+		}
+		totalWeight += col.Weight
+		for j := range col.Widgets {
+			w := &col.Widgets[j]
+			if !allowedWidgetTypes[w.Type] {
+				return fallbackLayout(fmt.Sprintf("unknown widget type %q", w.Type))
+			}
+			if math.IsNaN(w.HeightWeight) || math.IsInf(w.HeightWeight, 0) || w.HeightWeight <= 0 {
+				w.HeightWeight = 1.0
+			}
+		}
+	}
+	if totalWeight > 0 {
+		for i := range spec.Columns {
+			spec.Columns[i].Weight = round2(spec.Columns[i].Weight / totalWeight)
+		}
+	}
+	if spec.Theme.AccentHex == "" {
+		spec.Theme.AccentHex = defaultLayoutTheme().AccentHex
+	}
+	if !reAccentHex.MatchString(spec.Theme.AccentHex) {
+		return fallbackLayout(fmt.Sprintf("invalid accent_hex %q", spec.Theme.AccentHex))
+	}
+	if spec.Theme.GlassAlpha == 0 {
+		spec.Theme.GlassAlpha = defaultLayoutTheme().GlassAlpha
+	}
+	spec.Theme.GlassAlpha = clampFloat(spec.Theme.GlassAlpha, 0.35, 0.95)
+	if spec.Theme.CornerRadiusDp == 0 {
+		spec.Theme.CornerRadiusDp = defaultLayoutTheme().CornerRadiusDp
+	}
+	spec.Theme.CornerRadiusDp = clampInt(spec.Theme.CornerRadiusDp, 8, 32)
+	if spec.Theme.WallpaperMode != "" && !isValidWallpaperMode(spec.Theme.WallpaperMode) {
+		return fallbackLayout(fmt.Sprintf("invalid wallpaper_mode %q", spec.Theme.WallpaperMode))
+	}
+	if spec.Theme.FloatingCards == nil {
+		spec.Theme.FloatingCards = boolPtr(true)
+	}
+	spec.Version = 1
+	if strings.TrimSpace(spec.PresetID) == "" {
+		spec.PresetID = "custom"
+	}
+	spec.FallbackTriggered = false
+	spec.ValidationError = ""
+	return spec
+}
+
+func composeLayoutFromArgs(base CockpitLayoutSpec, args map[string]any) CockpitLayoutSpec {
+	if rawLayout, ok := args["layout"]; ok && rawLayout != nil {
+		if s, isStr := rawLayout.(string); isStr {
+			return validateOrFallbackLayout([]byte(s))
+		}
+		b, err := json.Marshal(rawLayout)
+		if err != nil {
+			return fallbackLayout("marshal layout object: " + err.Error())
+		}
+		return validateOrFallbackLayout(b)
+	}
+	if rawJSON, ok := args["layout_json"].(string); ok && strings.TrimSpace(rawJSON) != "" {
+		return validateOrFallbackLayout([]byte(rawJSON))
+	}
+
+	next := cloneLayout(base)
+	next.PresetID = "custom"
+	if len(next.Columns) < 3 {
+		next = defaultThreeColLayout()
+		next.PresetID = "custom"
+	}
+	if w, ok := asNum(args["left_weight"]); ok {
+		next.Columns[0].Weight = w
+	}
+	if w, ok := asNum(args["center_weight"]); ok {
+		next.Columns[1].Weight = w
+	}
+	if w, ok := asNum(args["right_weight"]); ok {
+		next.Columns[2].Weight = w
+	}
+	if wt, ok := args["left_widget"].(string); ok && strings.TrimSpace(wt) != "" {
+		next.Columns[0].Widgets = []LayoutWidgetSpec{{Type: strings.TrimSpace(wt), HeightWeight: 1.0}}
+	}
+	if wt, ok := args["center_widget"].(string); ok && strings.TrimSpace(wt) != "" {
+		next.Columns[1].Widgets = []LayoutWidgetSpec{{Type: strings.TrimSpace(wt), HeightWeight: 1.0}}
+	}
+	if wt, ok := args["right_widget"].(string); ok && strings.TrimSpace(wt) != "" {
+		next.Columns[2].Widgets = []LayoutWidgetSpec{{Type: strings.TrimSpace(wt), HeightWeight: 1.0}}
+	}
+	if accent, ok := args["accent"].(string); ok && strings.TrimSpace(accent) != "" {
+		next.Theme.AccentHex = strings.TrimSpace(accent)
+	}
+	if accent, ok := args["accent_hex"].(string); ok && strings.TrimSpace(accent) != "" {
+		next.Theme.AccentHex = strings.TrimSpace(accent)
+	}
+	if alpha, ok := asNum(args["glass_alpha"]); ok {
+		next.Theme.GlassAlpha = alpha
+	}
+	if rad, ok := asNum(args["corner_radius_dp"]); ok {
+		next.Theme.CornerRadiusDp = int(math.Round(rad))
+	}
+	if wm, ok := args["wallpaper_mode"].(string); ok {
+		next.Theme.WallpaperMode = strings.ToLower(strings.TrimSpace(wm))
+	}
+	if fc, ok := asBool(args["floating_cards"]); ok {
+		next.Theme.FloatingCards = boolPtr(fc)
+	}
+	b, _ := json.Marshal(next)
+	return validateOrFallbackLayout(b)
+}
+
+func defaultWhaleState() WhaleState {
+	return WhaleState{
+		PersonaEnabled:      true,
+		PersonaName:         "DeepSeek 鲸鱼娘（大肥鱼）",
+		Emotion:             "smile",
+		VoiceMode:           "hybrid",
+		Speaking:            false,
+		LastBubble:          "主人，我在听呢～",
+		WakeWord:            defaultWakeWord,
+		WakeEnabled:         true,
+		ContinuousDialogSec: defaultContinuousSec,
+		NoWakeQuick:         true,
+	}
+}
+
 // Config configures a Bridge instance.
 type Config struct {
 	Trim             string
@@ -330,12 +757,18 @@ type Config struct {
 	Scrubber         *harness.SecretScrubber
 }
 
-// Bridge exposes the 20 BYD Han DM-i tools, SafetyGate enforcement, Android proxy client,
+// Bridge exposes the 23 BYD Han DM-i tools, SafetyGate enforcement, Android proxy client,
 // dsh-go/v1 HTTP server, /api/dsh/v1/* endpoints, and HTTP/stdio MCP JSON-RPC 2.0 server.
 type Bridge struct {
 	mu               sync.RWMutex
 	state            VehicleState
 	sentry           SentryState
+	layout           CockpitLayoutSpec
+	layoutUndo       []CockpitLayoutSpec
+	autoDriveLayout  bool
+	drivingPreset    string
+	wallpaperMode    string
+	whale            WhaleState
 	trips            []TripRecord
 	charges          []ChargeRecord
 	parkedDrains     []ParkedDrainRecord
@@ -374,6 +807,12 @@ func New(cfg Config) *Bridge {
 	b := &Bridge{
 		state:            st,
 		sentry:           SentryState{Events: []SentryEvent{}},
+		layout:           defaultThreeColLayout(),
+		layoutUndo:       []CockpitLayoutSpec{},
+		autoDriveLayout:  true,
+		drivingPreset:    "default_three_col",
+		wallpaperMode:    defaultWallpaperPreset,
+		whale:            defaultWhaleState(),
 		trips:            trips,
 		charges:          charges,
 		parkedDrains:     drains,
@@ -564,9 +1003,8 @@ func IsLoopbackHost(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// ExecuteTool executes one of the 16 tools.
-// When invoked outside Agent.Run (e.g., via HTTP /dsh-go/v1/invoke or MCP tools/call),
-// ExecuteToolGated applies SafetyGate enforcement first.
+// ExecuteToolGated applies SafetyGate enforcement before executing one of the 23 tools
+// (used when invoked outside Agent.Run, e.g., via HTTP /dsh-go/v1/invoke or MCP tools/call).
 func (b *Bridge) ExecuteToolGated(ctx context.Context, name string, args map[string]any) (map[string]any, harness.SafetyDecision, error) {
 	vctx := b.VehicleContext()
 	decision := b.safetyGate.Evaluate(ctx, name, args, vctx)
@@ -1246,6 +1684,324 @@ func (b *Bridge) execSimulatedTool(ctx context.Context, name string, args map[st
 			return nil, fmt.Errorf("unsupported byd_split_interconnect action %q", action)
 		}
 
+	case "cockpit_layout_compose":
+		action := strings.ToLower(strings.TrimSpace(toString(args["action"], "get")))
+		b.mu.Lock()
+		pushUndoLocked := func(prev CockpitLayoutSpec) {
+			b.layoutUndo = append(b.layoutUndo, cloneLayout(prev))
+			if len(b.layoutUndo) > maxLayoutUndoSteps {
+				b.layoutUndo = append([]CockpitLayoutSpec(nil), b.layoutUndo[len(b.layoutUndo)-maxLayoutUndoSteps:]...)
+			}
+		}
+		switch action {
+		case "list_presets":
+			presets := make([]map[string]any, 0, len(layoutPresetOrder))
+			for _, id := range layoutPresetOrder {
+				p, _ := layoutPreset(id)
+				presets = append(presets, map[string]any{"preset_id": id, "columns": p.Columns, "theme": p.Theme})
+			}
+			cur := cloneLayout(b.layout)
+			undoDepth := len(b.layoutUndo)
+			autoAdapt := b.autoDriveLayout
+			wm := b.wallpaperMode
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("共有 %d 个座舱布局预设：default_three_col、nav_focus、pilot_companion、music_theater、ev_geek、parked_lounge。", len(presets)),
+				"data":    map[string]any{"presets": presets, "current": cur, "undo_depth": undoDepth, "auto_drive_layout": autoAdapt, "wallpaper_mode": wm},
+			}, nil
+		case "get":
+			cur := cloneLayout(b.layout)
+			undoDepth := len(b.layoutUndo)
+			autoAdapt := b.autoDriveLayout
+			wm := b.wallpaperMode
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("当前座舱布局：%s（%d 栏，壁纸 %s，驾驶态自适应=%v，可撤销 %d 步）。", cur.PresetID, len(cur.Columns), wm, autoAdapt, undoDepth),
+				"data":    map[string]any{"layout": cur, "undo_depth": undoDepth, "auto_drive_layout": autoAdapt, "wallpaper_mode": wm},
+			}, nil
+		case "preset":
+			pid := strings.ToLower(strings.TrimSpace(toString(args["preset_id"], "default_three_col")))
+			preset, ok := layoutPreset(pid)
+			if !ok {
+				b.mu.Unlock()
+				return nil, fmt.Errorf("unknown layout preset %q", pid)
+			}
+			pushUndoLocked(b.layout)
+			b.layout = preset
+			if pid != "parked_lounge" {
+				b.drivingPreset = pid
+			}
+			cur := cloneLayout(b.layout)
+			undoDepth := len(b.layoutUndo)
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("已切换座舱布局预设：%s（可撤销 %d 步）。", cur.PresetID, undoDepth),
+				"data":    map[string]any{"layout": cur, "undo_depth": undoDepth},
+			}, nil
+		case "compose":
+			next := composeLayoutFromArgs(b.layout, args)
+			pushUndoLocked(b.layout)
+			b.layout = next
+			if next.Theme.WallpaperMode != "" {
+				b.wallpaperMode = next.Theme.WallpaperMode
+			}
+			cur := cloneLayout(b.layout)
+			undoDepth := len(b.layoutUndo)
+			b.mu.Unlock()
+			summary := fmt.Sprintf("已应用自定义座舱布局：%s（%d 栏）。", cur.PresetID, len(cur.Columns))
+			if cur.FallbackTriggered {
+				summary = fmt.Sprintf("布局校验未通过（%s），已自动回退至默认三栏。", cur.ValidationError)
+			}
+			return map[string]any{
+				"ok":      true,
+				"summary": summary,
+				"data":    map[string]any{"layout": cur, "fallback_triggered": cur.FallbackTriggered, "validation_error": cur.ValidationError, "undo_depth": undoDepth},
+			}, nil
+		case "auto_adapt":
+			if en, ok := asBool(args["enabled"]); ok {
+				b.autoDriveLayout = en
+			} else {
+				b.autoDriveLayout = !b.autoDriveLayout
+			}
+			resolvedID := b.drivingPreset
+			if b.autoDriveLayout && b.state.Gear == "P" && b.state.SpeedKmh <= 1.0 {
+				resolvedID = "parked_lounge"
+			}
+			resolved, ok := layoutPreset(resolvedID)
+			if !ok {
+				resolved = defaultThreeColLayout()
+			}
+			autoAdapt := b.autoDriveLayout
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("驾驶态自适应布局=%v（当前推荐：%s）。", autoAdapt, resolved.PresetID),
+				"data":    map[string]any{"auto_drive_layout": autoAdapt, "resolved_layout": resolved},
+			}, nil
+		case "set_wallpaper":
+			mode := strings.ToLower(strings.TrimSpace(toString(args["wallpaper_mode"], "")))
+			if mode == "" || !isValidWallpaperMode(mode) {
+				b.mu.Unlock()
+				return nil, fmt.Errorf("invalid wallpaper_mode %q (allowed: live_ocean, live_starlight, live_rain_neon, live_dawn, video, mirage:<id>)", mode)
+			}
+			b.wallpaperMode = mode
+			b.layout.Theme.WallpaperMode = mode
+			cur := cloneLayout(b.layout)
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("已切换座舱动态壁纸为：%s。", mode),
+				"data":    map[string]any{"wallpaper_mode": mode, "layout": cur},
+			}, nil
+		case "undo":
+			if len(b.layoutUndo) == 0 {
+				cur := cloneLayout(b.layout)
+				b.mu.Unlock()
+				return map[string]any{
+					"ok":      false,
+					"summary": "暂无可撤销的座舱布局记录。",
+					"data":    map[string]any{"layout": cur, "undo_depth": 0},
+				}, nil
+			}
+			lastIdx := len(b.layoutUndo) - 1
+			b.layout = b.layoutUndo[lastIdx]
+			b.layoutUndo = b.layoutUndo[:lastIdx]
+			cur := cloneLayout(b.layout)
+			undoDepth := len(b.layoutUndo)
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("已撤销并恢复上一步座舱布局：%s（剩余 %d 步可撤销）。", cur.PresetID, undoDepth),
+				"data":    map[string]any{"layout": cur, "undo_depth": undoDepth},
+			}, nil
+		case "reset":
+			pushUndoLocked(b.layout)
+			b.layout = defaultThreeColLayout()
+			b.drivingPreset = "default_three_col"
+			cur := cloneLayout(b.layout)
+			undoDepth := len(b.layoutUndo)
+			b.mu.Unlock()
+			return map[string]any{
+				"ok":      true,
+				"summary": "已恢复默认三栏座舱布局（default_three_col）。",
+				"data":    map[string]any{"layout": cur, "undo_depth": undoDepth},
+			}, nil
+		default:
+			b.mu.Unlock()
+			return nil, fmt.Errorf("unsupported cockpit_layout_compose action %q", action)
+		}
+
+	case "whale_persona_voice":
+		action := strings.ToLower(strings.TrimSpace(toString(args["action"], "status")))
+		b.mu.Lock()
+		switch action {
+		case "status", "get_wake_config":
+			// read-only
+		case "set_persona":
+			if en, ok := asBool(args["enabled"]); ok {
+				b.whale.PersonaEnabled = en
+			} else {
+				b.whale.PersonaEnabled = !b.whale.PersonaEnabled
+			}
+			if b.whale.PersonaEnabled {
+				b.whale.Emotion = "happy"
+				b.whale.LastBubble = "主人，大肥鱼回来啦～不对，我才不胖！"
+			} else {
+				b.whale.Emotion = "neutral"
+				b.whale.LastBubble = "已切换为专业车载助手模式。"
+			}
+		case "set_emotion":
+			em := strings.ToLower(strings.TrimSpace(toString(args["emotion"], "smile")))
+			if !allowedWhaleEmotions[em] {
+				b.mu.Unlock()
+				return nil, fmt.Errorf("unsupported whale emotion %q", em)
+			}
+			b.whale.Emotion = em
+			if em == "shy_tsundere" {
+				b.whale.LastBubble = "呜哇！别戳大肥鱼啦…不对，我才不胖！"
+			}
+		case "voice_mode":
+			mode := strings.ToLower(strings.TrimSpace(toString(args["mode"], "hybrid")))
+			if mode != "hybrid" && mode != "realtime_ws" {
+				b.mu.Unlock()
+				return nil, fmt.Errorf("unsupported voice mode %q (expected hybrid or realtime_ws)", mode)
+			}
+			b.whale.VoiceMode = mode
+		case "stop_speech":
+			b.whale.Speaking = false
+			b.whale.LastBubble = "好哒，先安静啦～"
+		case "set_wake_word":
+			if rawWW, ok := args["wake_word"].(string); ok && strings.TrimSpace(rawWW) != "" {
+				b.whale.WakeWord = normalizeWakeWordCSV(rawWW)
+			}
+			if en, ok := asBool(args["wake_enabled"]); ok {
+				b.whale.WakeEnabled = en
+			}
+			if sec, ok := asNum(args["continuous_dialog_sec"]); ok {
+				b.whale.ContinuousDialogSec = clampInt(int(math.Round(sec)), 5, 60)
+			}
+			if nq, ok := asBool(args["nowake_quick"]); ok {
+				b.whale.NoWakeQuick = nq
+			}
+			b.whale.LastBubble = fmt.Sprintf("唤醒词已更新为「%s」～", b.whale.WakeWord)
+		default:
+			b.mu.Unlock()
+			return nil, fmt.Errorf("unsupported whale_persona_voice action %q", action)
+		}
+		ws := b.whale
+		b.mu.Unlock()
+		return map[string]any{
+			"ok":      true,
+			"summary": fmt.Sprintf("鲸鱼娘人设=%v，唤醒词=%s（启用=%v），表情=%s，语音模式=%s，连续对话=%ds。", ws.PersonaEnabled, ws.WakeWord, ws.WakeEnabled, ws.Emotion, ws.VoiceMode, ws.ContinuousDialogSec),
+			"data":    ws,
+		}, nil
+
+	case "byd_xiaodi_cabin_system":
+		action := strings.ToLower(strings.TrimSpace(toString(args["action"], "")))
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		switch action {
+		case "ambient_light":
+			if on, ok := asBool(args["on"]); ok {
+				b.state.AmbientLightOn = on
+			}
+			if br, ok := asNum(args["brightness"]); ok {
+				b.state.AmbientLightBrightness = clampInt(int(math.Round(br)), 0, 100)
+			}
+			if col := strings.TrimSpace(toString(args["color"], "")); col != "" {
+				b.state.AmbientLightColor = col
+			}
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{
+				"ok":      true,
+				"summary": fmt.Sprintf("氛围灯已更新：开启=%v，颜色=%s，亮度=%d%%。", b.state.AmbientLightOn, b.state.AmbientLightColor, b.state.AmbientLightBrightness),
+				"data":    map[string]any{"ambient_light_on": b.state.AmbientLightOn, "ambient_light_color": b.state.AmbientLightColor, "ambient_light_brightness": b.state.AmbientLightBrightness},
+			}, nil
+		case "cabin_light":
+			on := true
+			if v, ok := asBool(args["on"]); ok {
+				on = v
+			}
+			b.state.CabinLightOn = on
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": fmt.Sprintf("车内阅读灯已%s。", onOffLabel(on)), "data": map[string]any{"cabin_light_on": on}}, nil
+		case "trunk_open":
+			b.state.TrunkOpen = true
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "后备箱已打开（仿真）。", "data": map[string]any{"trunk_open": true}}, nil
+		case "trunk_close":
+			b.state.TrunkOpen = false
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "后备箱已关闭（仿真）。", "data": map[string]any{"trunk_open": false}}, nil
+		case "mirror_fold":
+			b.state.MirrorsFolded = true
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "外后视镜已折叠（仿真）。", "data": map[string]any{"mirrors_folded": true}}, nil
+		case "mirror_unfold":
+			b.state.MirrorsFolded = false
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "外后视镜已展开（仿真）。", "data": map[string]any{"mirrors_folded": false}}, nil
+		case "screen_brightness":
+			br := clampInt(int(math.Round(toFloat(args["brightness"], 75))), 5, 100)
+			b.state.ScreenBrightnessPct = br
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": fmt.Sprintf("屏幕亮度已调至 %d%%。", br), "data": map[string]any{"screen_brightness_pct": br}}, nil
+		case "screen_rotate":
+			orient := strings.ToLower(strings.TrimSpace(toString(args["orientation"], "toggle")))
+			if orient == "toggle" {
+				if b.state.ScreenOrientation == "landscape" {
+					orient = "portrait"
+				} else {
+					orient = "landscape"
+				}
+			} else if orient != "landscape" && orient != "portrait" {
+				return nil, fmt.Errorf("invalid orientation %q", orient)
+			}
+			b.state.ScreenOrientation = orient
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": fmt.Sprintf("DiLink 旋转屏已切换至：%s。", orient), "data": map[string]any{"screen_orientation": orient}}, nil
+		case "screen_off":
+			b.state.ScreenOn = false
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "屏幕已进入息屏保护（仿真）。", "data": map[string]any{"screen_on": false}}, nil
+		case "screen_on":
+			b.state.ScreenOn = true
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "屏幕已点亮（仿真）。", "data": map[string]any{"screen_on": true}}, nil
+		case "dashcam_photo":
+			return map[string]any{"ok": true, "summary": "已触发原车行车记录仪抓拍（仿真）。", "data": map[string]any{"mode": "photo", "simulated": true}}, nil
+		case "dashcam_lock":
+			return map[string]any{"ok": true, "summary": "已触发行车记录仪紧急录影锁存（仿真）。", "data": map[string]any{"mode": "lock_video", "simulated": true}}, nil
+		case "open_radio":
+			b.state.ActiveApp = "com.byd.radio"
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "已打开车载收音机（仿真）。", "data": map[string]any{"active_app": b.state.ActiveApp}}, nil
+		case "dial_phone":
+			phone := strings.TrimSpace(toString(args["phone_number"], ""))
+			contact := strings.TrimSpace(toString(args["contact_name"], ""))
+			target := phone
+			if target == "" {
+				target = contact
+			}
+			return map[string]any{"ok": true, "summary": fmt.Sprintf("已准备拨号界面（ACTION_DIAL，不会静默呼出）：%s。", target), "data": map[string]any{"intent": "ACTION_DIAL", "target": target}}, nil
+		case "set_volume":
+			vol := clampInt(int(math.Round(toFloat(args["volume_pct"], float64(b.state.VolumePct)))), 0, 100)
+			b.state.VolumePct = vol
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": fmt.Sprintf("媒体音量已调至 %d%%。", vol), "data": map[string]any{"volume_pct": vol}}, nil
+		case "go_home":
+			b.state.ActiveApp = "com.stradaos.launcher"
+			b.state.UpdatedAt = time.Now().UTC()
+			return map[string]any{"ok": true, "summary": "已返回 HanSpace 桌面（仿真）。", "data": map[string]any{"active_app": b.state.ActiveApp}}, nil
+		case "handoff_xiaodi":
+			return map[string]any{"ok": true, "summary": "已请求转交比亚迪原厂小迪语音助手（com.byd.autovoice，仿真）。", "data": map[string]any{"handoff": true, "pkg": "com.byd.autovoice"}}, nil
+		default:
+			return nil, fmt.Errorf("unsupported byd_xiaodi_cabin_system action %q", action)
+		}
+
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -1448,6 +2204,7 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc("GET /dsh-go/v1/views/byd.han.dmi/cockpit", b.handleCockpitView)
 	mux.HandleFunc("GET /dsh-go/v1/views/byd.han.dmi/trips", b.handleTripsView)
 	mux.HandleFunc("GET /dsh-go/v1/views/byd.han.dmi/sentry", b.handleSentryView)
+	mux.HandleFunc("GET /dsh-go/v1/views/byd.han.dmi/layout", b.handleLayoutView)
 	mux.HandleFunc("POST /dsh-go/v1/invoke", b.handleInvoke)
 	mux.HandleFunc("GET /api/dsh/v1/sessions", b.handleSessions)
 	mux.HandleFunc("POST /api/dsh/v1/prompt", b.handlePrompt)
@@ -1496,7 +2253,7 @@ func (b *Bridge) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"protocol":     "dsh-go/v1",
 		"plugin":       "byd.han.dmi",
-		"version":      "1.1.0",
+		"version":      "1.3.0",
 		"mode":         b.Mode(),
 		"trim":         b.State().Trim,
 		"provider":     provider,
@@ -1529,6 +2286,11 @@ func (b *Bridge) handleContributions(w http.ResponseWriter, _ *http.Request) {
 				"title":    "哨兵守卫与遥测",
 				"endpoint": "/dsh-go/v1/views/byd.han.dmi/sentry",
 			},
+			{
+				"id":       "byd.han.dmi/layout",
+				"title":    "HanSpace 动态布局与鲸鱼娘",
+				"endpoint": "/dsh-go/v1/views/byd.han.dmi/layout",
+			},
 		},
 		"actions": []map[string]any{
 			{"id": "scene.cool", "label": "极速降温", "tool": "dshgo_scene_macro", "args": map[string]any{"scene": "cool"}},
@@ -1536,8 +2298,98 @@ func (b *Bridge) handleContributions(w http.ResponseWriter, _ *http.Request) {
 			{"id": "scene.ventilate", "label": "微开换气", "tool": "dshgo_scene_macro", "args": map[string]any{"scene": "ventilate"}},
 			{"id": "scene.commute", "label": "通勤纯电", "tool": "dshgo_scene_macro", "args": map[string]any{"scene": "commute"}},
 			{"id": "vehicle.status", "label": "刷新状态", "tool": "byd_query_vehicle_status", "args": map[string]any{"scope": "all"}},
+			{"id": "layout_reset", "label": "恢复三栏", "tool": "cockpit_layout_compose", "args": map[string]any{"action": "reset"}},
+			{"id": "layout_nav_focus", "label": "导航优先", "tool": "cockpit_layout_compose", "args": map[string]any{"action": "preset", "preset_id": "nav_focus"}},
+			{"id": "layout_ev_geek", "label": "极客三电", "tool": "cockpit_layout_compose", "args": map[string]any{"action": "preset", "preset_id": "ev_geek"}},
+			{"id": "toggle_whale_persona", "label": "切换鲸鱼娘人设", "tool": "whale_persona_voice", "args": map[string]any{"action": "set_persona"}},
 		},
 	})
+}
+
+func (b *Bridge) handleLayoutView(w http.ResponseWriter, r *http.Request) {
+	layoutRes, _, err := b.ExecuteToolGated(r.Context(), "cockpit_layout_compose", map[string]any{"action": "get"})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": b.scrubber.Scrub(err.Error())})
+		return
+	}
+	whaleRes, _, wErr := b.ExecuteToolGated(r.Context(), "whale_persona_voice", map[string]any{"action": "status"})
+	if wErr != nil {
+		whaleRes = map[string]any{}
+	}
+	lData, _ := layoutRes["data"].(map[string]any)
+	wData := whaleRes["data"]
+	presetID := "default_three_col"
+	colCount := 3
+	accent := "#38BDF8"
+	if spec, ok := lData["layout"].(CockpitLayoutSpec); ok {
+		presetID = spec.PresetID
+		colCount = len(spec.Columns)
+		accent = spec.Theme.AccentHex
+	} else if specMap, ok := lData["layout"].(map[string]any); ok {
+		presetID = toString(specMap["preset_id"], presetID)
+		if cols, ok := specMap["columns"].([]any); ok {
+			colCount = len(cols)
+		}
+		if theme, ok := specMap["theme"].(map[string]any); ok {
+			accent = toString(theme["accent_hex"], accent)
+		}
+	}
+	undoDepth := int(toFloat(lData["undo_depth"], 0))
+	persona := "专业模式"
+	emotion := "neutral"
+	voiceMode := "hybrid"
+	if ws, ok := wData.(WhaleState); ok {
+		if ws.PersonaEnabled {
+			persona = "鲸鱼娘（大肥鱼）"
+		}
+		emotion = ws.Emotion
+		voiceMode = ws.VoiceMode
+	} else if wMap, ok := whaleRes["data"].(map[string]any); ok {
+		if en, _ := asBool(wMap["persona_enabled"]); en {
+			persona = "鲸鱼娘（大肥鱼）"
+		}
+		emotion = toString(wMap["emotion"], emotion)
+		voiceMode = toString(wMap["voice_mode"], voiceMode)
+	}
+	view := map[string]any{
+		"schemaVersion": "1",
+		"viewId":        "byd.han.dmi/layout",
+		"title":         "HanSpace 动态布局与鲸鱼娘",
+		"updatedAt":     time.Now().UTC().Format(time.RFC3339),
+		"root": map[string]any{
+			"type": "stack",
+			"children": []map[string]any{
+				{
+					"type": "row",
+					"children": []map[string]any{
+						{"type": "metric", "label": "当前预设", "value": presetID, "sub": fmt.Sprintf("%d 栏", colCount)},
+						{"type": "metric", "label": "可撤销步数", "value": fmt.Sprintf("%d / %d", undoDepth, maxLayoutUndoSteps), "sub": "回退安全网"},
+						{"type": "metric", "label": "人设模式", "value": persona, "sub": emotion},
+						{"type": "metric", "label": "语音通道", "value": voiceMode, "sub": "barge-in"},
+					},
+				},
+				{
+					"type": "keyValue",
+					"rows": []map[string]any{
+						{"key": "主题强调色", "value": accent},
+						{"key": "自由编排限速", "value": "≤ 40 km/h（预设/撤销不限速）"},
+						{"key": "可用预设", "value": strings.Join(layoutPresetOrder, ", ")},
+						{"key": "当前人设状态", "value": toString(whaleRes["summary"], "就绪")},
+					},
+				},
+				{
+					"type": "actions",
+					"items": []map[string]any{
+						{"id": "layout_reset", "label": "恢复三栏", "tool": "cockpit_layout_compose", "args": map[string]any{"action": "reset"}},
+						{"id": "layout_nav_focus", "label": "导航优先", "tool": "cockpit_layout_compose", "args": map[string]any{"action": "preset", "preset_id": "nav_focus"}},
+						{"id": "layout_ev_geek", "label": "极客三电", "tool": "cockpit_layout_compose", "args": map[string]any{"action": "preset", "preset_id": "ev_geek"}},
+						{"id": "toggle_whale_persona", "label": "切换鲸鱼娘", "tool": "whale_persona_voice", "args": map[string]any{"action": "set_persona"}},
+					},
+				},
+			},
+		},
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (b *Bridge) handleTripsView(w http.ResponseWriter, r *http.Request) {
@@ -1760,6 +2612,14 @@ func (b *Bridge) handleInvoke(w http.ResponseWriter, r *http.Request) {
 			tool, args = "dshgo_scene_macro", map[string]any{"scene": "commute"}
 		case "vehicle.status":
 			tool, args = "byd_query_vehicle_status", map[string]any{"scope": "all"}
+		case "layout_reset":
+			tool, args = "cockpit_layout_compose", map[string]any{"action": "reset"}
+		case "layout_nav_focus":
+			tool, args = "cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "nav_focus"}
+		case "layout_ev_geek":
+			tool, args = "cockpit_layout_compose", map[string]any{"action": "preset", "preset_id": "ev_geek"}
+		case "toggle_whale_persona":
+			tool, args = "whale_persona_voice", map[string]any{"action": "set_persona"}
 		}
 	}
 	if tool == "" {
@@ -1955,7 +2815,7 @@ func (b *Bridge) dispatchMCP(ctx context.Context, raw []byte) (rpcResponse, bool
 			Result: map[string]any{
 				"protocolVersion": "2024-11-05",
 				"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-				"serverInfo":      map[string]any{"name": "dshgo-car-agent", "version": "1.1.0"},
+				"serverInfo":      map[string]any{"name": "dshgo-car-agent", "version": "1.3.0"},
 			},
 		}, true
 
@@ -2047,6 +2907,9 @@ func buildToolSpecs() []harness.ToolSpec {
 		{Name: "byd_sentry_guardian", Description: "管理本地哨兵守卫与 12V 电瓶保护（<12.2V 或 SOC<20% 警告，<11.8V 或 SOC<15% 自动撤防）", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "events", "arm", "disarm"}}})},
 		{Name: "byd_telemetry_push", Description: "预览或向主机已配置渠道推送车况遥测（禁止传入原始 URL）", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"preview", "push"}}, "target": map[string]any{"type": "string", "enum": []string{"configured", "wecom", "dingtalk", "feishu", "home_assistant", "abrp"}}, "note": map[string]any{"type": "string"}})},
 		{Name: "byd_split_interconnect", Description: "检测/启动手机互联接收端（DiPlay/DiAuto/Android Auto/HiCar/CarLife/Carlink）或编排 DiLink 分屏（车速>30km/h 禁止分屏）", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"detect", "interconnect", "split_screen"}}, "protocol": map[string]any{"type": "string"}, "primary_pkg": map[string]any{"type": "string"}, "secondary_pkg": map[string]any{"type": "string"}})},
+		{Name: "cockpit_layout_compose", Description: "HanSpace 2.1 座舱动态布局编排（6 预设含 parked_lounge、11 组件含 spacer、驾驶态自适应、动态壁纸、5 步撤销；compose 限速 ≤40 km/h）", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"get", "list_presets", "preset", "compose", "auto_adapt", "set_wallpaper", "undo", "reset"}}, "preset_id": map[string]any{"type": "string", "enum": []string{"default_three_col", "nav_focus", "pilot_companion", "music_theater", "ev_geek", "parked_lounge"}}, "enabled": map[string]any{"type": "boolean"}, "wallpaper_mode": map[string]any{"type": "string"}, "floating_cards": map[string]any{"type": "boolean"}, "layout": map[string]any{"type": "object"}, "left_weight": map[string]any{"type": "number"}, "center_weight": map[string]any{"type": "number"}, "right_weight": map[string]any{"type": "number"}, "left_widget": map[string]any{"type": "string"}, "center_widget": map[string]any{"type": "string"}, "right_widget": map[string]any{"type": "string"}, "accent_hex": map[string]any{"type": "string"}, "glass_alpha": map[string]any{"type": "number"}, "corner_radius_dp": map[string]any{"type": "integer"}})},
+		{Name: "whale_persona_voice", Description: "DeepSeek 鲸鱼娘（大肥鱼）人设开关、表情状态、自定义唤醒词（默认 你好大肥鱼）、语音通道（hybrid/realtime_ws）与打断停止播报", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "set_persona", "set_emotion", "voice_mode", "stop_speech", "set_wake_word", "get_wake_config"}}, "enabled": map[string]any{"type": "boolean"}, "emotion": map[string]any{"type": "string", "enum": []string{"neutral", "smile", "happy", "shy_tsundere", "thinking_up", "surprised", "sleepy", "alert"}}, "mode": map[string]any{"type": "string", "enum": []string{"hybrid", "realtime_ws"}}, "wake_word": map[string]any{"type": "string"}, "wake_enabled": map[string]any{"type": "boolean"}, "continuous_dialog_sec": map[string]any{"type": "integer", "minimum": 5, "maximum": 60}, "nowake_quick": map[string]any{"type": "boolean"}})},
+		{Name: "byd_xiaodi_cabin_system", Description: "比亚迪原厂小迪对等车控与系统控制（氛围灯/阅读灯/后备箱/后视镜/屏幕亮度旋转息屏亮屏/行车记录仪/收音机/拨号/精确音量/转交小迪）；trunk_open/trunk_close 为高风险（≤3km/h+审批），mirror_fold/mirror_unfold 限速 ≤10km/h", Parameters: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"ambient_light", "cabin_light", "trunk_open", "trunk_close", "mirror_fold", "mirror_unfold", "screen_brightness", "screen_rotate", "screen_off", "screen_on", "dashcam_photo", "dashcam_lock", "open_radio", "dial_phone", "set_volume", "go_home", "handoff_xiaodi"}}, "on": map[string]any{"type": "boolean"}, "brightness": map[string]any{"type": "integer", "minimum": 0, "maximum": 100}, "color": map[string]any{"type": "string"}, "orientation": map[string]any{"type": "string", "enum": []string{"landscape", "portrait", "toggle"}}, "volume_pct": map[string]any{"type": "integer", "minimum": 0, "maximum": 100}, "phone_number": map[string]any{"type": "string"}, "contact_name": map[string]any{"type": "string"}}, "action")},
 	}
 }
 
@@ -2124,6 +2987,13 @@ func lockStatusLabel(locked bool) string {
 		return "已上锁"
 	}
 	return "已解锁"
+}
+
+func onOffLabel(on bool) string {
+	if on {
+		return "开启"
+	}
+	return "关闭"
 }
 
 // ValidateBridgeURL ensures an Android bridge URL is well-formed http/https.

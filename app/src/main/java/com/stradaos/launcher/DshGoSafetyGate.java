@@ -26,7 +26,10 @@ public final class DshGoSafetyGate {
 
     public static final long DEFAULT_APPROVAL_TIMEOUT_MS = 60_000L;
     public static final float HIGH_RISK_SPEED_LIMIT_KMH = 1.0f;
+    public static final float TRUNK_SPEED_LIMIT_KMH = 3.0f;
+    public static final float MIRROR_FOLD_SPEED_LIMIT_KMH = 10.0f;
     public static final float SPLIT_SCREEN_SPEED_LIMIT_KMH = 30.0f;
+    public static final float LAYOUT_COMPOSE_SPEED_LIMIT_KMH = 40.0f;
     public static final float WINDOW_DOWNGRADE_SPEED_KMH = 60.0f;
 
     private static final Set<String> SAFE_READ_TOOLS = new HashSet<String>(Arrays.asList(
@@ -127,6 +130,46 @@ public final class DshGoSafetyGate {
             }
             return Risk.HIGH_RISK;
         }
+        if ("cockpit_layout_compose".equals(name)) {
+            if (action.isEmpty() || "get".equals(action) || "list_presets".equals(action)) {
+                return Risk.SAFE_READ;
+            }
+            if ("preset".equals(action) || "compose".equals(action) || "undo".equals(action)
+                    || "reset".equals(action) || "auto_adapt".equals(action) || "set_wallpaper".equals(action)) {
+                return Risk.CABIN_ACTUATION;
+            }
+            return Risk.HIGH_RISK;
+        }
+        if ("whale_persona_voice".equals(name)) {
+            if (action.isEmpty() || "status".equals(action) || "get_wake_config".equals(action)) {
+                return Risk.SAFE_READ;
+            }
+            if ("set_persona".equals(action) || "set_emotion".equals(action)
+                    || "voice_mode".equals(action) || "stop_speech".equals(action)
+                    || "set_wake_word".equals(action)) {
+                return Risk.CABIN_ACTUATION;
+            }
+            return Risk.HIGH_RISK;
+        }
+        if ("byd_xiaodi_cabin_system".equals(name)) {
+            if ("trunk_open".equals(action) || "trunk_close".equals(action)) {
+                return Risk.HIGH_RISK;
+            }
+            if (action.isEmpty() || "status".equals(action)) {
+                return Risk.SAFE_READ;
+            }
+            if ("ambient_light".equals(action) || "cabin_light".equals(action)
+                    || "mirror_fold".equals(action) || "mirror_unfold".equals(action)
+                    || "screen_brightness".equals(action) || "screen_rotate".equals(action)
+                    || "screen_off".equals(action) || "screen_on".equals(action)
+                    || "dashcam_photo".equals(action) || "dashcam_lock".equals(action)
+                    || "open_radio".equals(action) || "dial_phone".equals(action)
+                    || "set_volume".equals(action) || "go_home".equals(action)
+                    || "handoff_xiaodi".equals(action)) {
+                return Risk.CABIN_ACTUATION;
+            }
+            return Risk.HIGH_RISK;
+        }
         if (SAFE_READ_TOOLS.contains(name)) return Risk.SAFE_READ;
         if (CABIN_TOOLS.contains(name)) return Risk.CABIN_ACTUATION;
         // Unknown tool names fail safe as HIGH_RISK.
@@ -146,7 +189,8 @@ public final class DshGoSafetyGate {
         }
 
         if (risk == Risk.HIGH_RISK) {
-            if (!Float.isNaN(speedKmh) && speedKmh > HIGH_RISK_SPEED_LIMIT_KMH) {
+            float limit = "byd_xiaodi_cabin_system".equals(toolName) ? TRUNK_SPEED_LIMIT_KMH : HIGH_RISK_SPEED_LIMIT_KMH;
+            if (!Float.isNaN(speedKmh) && speedKmh > limit) {
                 String msg = "车辆行驶中（" + formatSpeed(speedKmh) + " km/h），出于安全禁止执行高风险操作：" + toolName;
                 return new Decision(risk, false, false, msg, eff);
             }
@@ -162,6 +206,32 @@ public final class DshGoSafetyGate {
         }
 
         // CABIN_ACTUATION
+        if ("byd_xiaodi_cabin_system".equals(toolName)) {
+            String action = eff.optString("action", "").trim().toLowerCase(Locale.US);
+            if ("mirror_fold".equals(action) || "mirror_unfold".equals(action)) {
+                if (Float.isNaN(speedKmh) || Float.isInfinite(speedKmh) || speedKmh < 0f) {
+                    return new Decision(risk, false, false,
+                            "车速未知，禁止折叠/展开外后视镜，请确认车机连接正常并在停车或低速时操作", eff);
+                }
+                if (speedKmh > MIRROR_FOLD_SPEED_LIMIT_KMH) {
+                    return new Decision(risk, false, false,
+                            "车速超过 10 km/h 时禁止折叠/展开外后视镜，请低速或停车后再操作", eff);
+                }
+            }
+        }
+        if ("cockpit_layout_compose".equals(toolName)) {
+            String action = eff.optString("action", "").trim().toLowerCase(Locale.US);
+            if ("compose".equals(action)) {
+                if (Float.isNaN(speedKmh) || Float.isInfinite(speedKmh) || speedKmh < 0f) {
+                    return new Decision(risk, false, false,
+                            "车速未知，禁止动态编排座舱布局，请确认车机连接正常并在停车或低速时操作", eff);
+                }
+                if (speedKmh > LAYOUT_COMPOSE_SPEED_LIMIT_KMH) {
+                    return new Decision(risk, false, false,
+                            "车速超过 40 km/h 时禁止动态编排自定义布局，可随时切换预设或恢复三栏布局", eff);
+                }
+            }
+        }
         if ("byd_split_interconnect".equals(toolName)) {
             String action = eff.optString("action", "").trim().toLowerCase(Locale.US);
             if ("split_screen".equals(action)) {
@@ -201,6 +271,9 @@ public final class DshGoSafetyGate {
             base = "unlock".equals(action) ? "解锁全车门锁" : "锁定全车门锁";
         } else if ("obd_clear_dtc".equals(toolName) || "obd_diagnose_health".equals(toolName)) {
             base = "清除车辆 OBD 故障码";
+        } else if ("byd_xiaodi_cabin_system".equals(toolName)) {
+            String action = args.optString("action", "").toLowerCase(Locale.US);
+            base = "trunk_close".equals(action) ? "关闭电动后备箱" : "打开电动后备箱";
         } else {
             base = "执行高风险操作 " + toolName;
         }

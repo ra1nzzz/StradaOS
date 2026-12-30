@@ -373,6 +373,142 @@ public final class BydCarActions {
         }
     }
 
+    // ───────────────────────── 小迪同款车控 / 媒体 / 通话 / 亮度 ─────────────────────────
+
+    public static final String[] XIAODI_PKGS = {
+        "com.byd.autovoice",
+        "com.byd.aivoice",
+        "com.iflytek.cutefly.speechclient"
+    };
+
+    private static final String[] DASHCAM_PKGS = {
+        "com.byd.dvr",
+        "com.byd.dashcam",
+        "com.byd.avc"
+    };
+
+    private static final String[] RADIO_PKGS = {
+        "com.byd.radio",
+        "com.byd.fm",
+        "com.android.fmradio",
+        "com.byd.mediacenter"
+    };
+
+    /**
+     * 触发行车记录仪操作：mode = "photo"（抓拍）、"lock_video"（紧急录影锁定）、"open"（打开应用）。
+     */
+    public static boolean triggerDashcam(Context ctx, String mode) {
+        if (ctx == null) return false;
+        String m = mode != null ? mode.trim().toLowerCase(Locale.US) : "open";
+        if ("photo".equals(m) || "capture".equals(m)) {
+            try {
+                Intent b = new Intent("com.byd.dvr.action.CAPTURE_PHOTO");
+                b.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+                ctx.sendBroadcast(b);
+                return true;
+            } catch (Throwable ignored) { }
+        } else if ("lock_video".equals(m) || "lock".equals(m) || "emergency".equals(m)) {
+            try {
+                Intent b = new Intent("com.byd.dvr.action.LOCK_VIDEO");
+                b.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+                ctx.sendBroadcast(b);
+                return true;
+            } catch (Throwable ignored) { }
+        }
+        for (int i = 0; i < DASHCAM_PKGS.length; i++) {
+            if (launchPackage(ctx, DASHCAM_PKGS[i])) return true;
+        }
+        return false;
+    }
+
+    public static boolean launchRadio(Context ctx) {
+        if (ctx == null) return false;
+        for (int i = 0; i < RADIO_PKGS.length; i++) {
+            if (launchPackage(ctx, RADIO_PKGS[i])) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 仅使用 ACTION_DIAL 调起拨号盘，绝不直接静默拨出（不使用 ACTION_CALL）。
+     */
+    public static boolean openDialer(Context ctx, String phoneOrQuery) {
+        if (ctx == null) return false;
+        String raw = phoneOrQuery != null ? phoneOrQuery.trim() : "";
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if ((ch >= '0' && ch <= '9') || ch == '+' || ch == '*' || ch == '#') {
+                digits.append(ch);
+            }
+        }
+        try {
+            Intent i;
+            if (digits.length() > 0) {
+                i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + digits.toString()));
+            } else {
+                i = new Intent(Intent.ACTION_DIAL);
+            }
+            addNewTaskIfNeeded(ctx, i);
+            ctx.startActivity(i);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isStockXiaoDiInstalled(Context ctx) {
+        if (ctx == null) return false;
+        PackageManager pm = ctx.getPackageManager();
+        if (pm == null) return false;
+        for (int i = 0; i < XIAODI_PKGS.length; i++) {
+            try {
+                pm.getPackageInfo(XIAODI_PKGS[i], 0);
+                return true;
+            } catch (Throwable ignored) { }
+        }
+        return false;
+    }
+
+    public static boolean handoffToStockXiaoDi(Context ctx) {
+        if (ctx == null) return false;
+        for (int i = 0; i < XIAODI_PKGS.length; i++) {
+            if (launchPackage(ctx, XIAODI_PKGS[i])) return true;
+        }
+        try {
+            Intent b = new Intent("com.byd.action.AUTOVOICE_START");
+            b.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+            ctx.sendBroadcast(b);
+            return isStockXiaoDiInstalled(ctx);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 安全调节屏幕亮度（优先调整当前 Activity 窗口亮度，无需危险权限 WRITE_SETTINGS）。
+     *
+     * @param deltaOrAbsPct 目标百分比（absolute=true: 5..100）或增减步长（absolute=false: -100..100）
+     */
+    public static boolean adjustScreenBrightness(Activity act, Context ctx, int deltaOrAbsPct, boolean absolute) {
+        if (act != null && act.getWindow() != null) {
+            try {
+                android.view.WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+                float cur = lp.screenBrightness;
+                if (cur < 0f) cur = 0.6f;
+                float next = absolute
+                    ? (deltaOrAbsPct / 100.0f)
+                    : (cur + deltaOrAbsPct / 100.0f);
+                if (next < 0.05f) next = 0.05f;
+                if (next > 1.0f) next = 1.0f;
+                lp.screenBrightness = next;
+                act.getWindow().setAttributes(lp);
+                return true;
+            } catch (Throwable ignored) { }
+        }
+        return false;
+    }
+
     // ───────────────────────── Intent 启动工具 ─────────────────────────
 
     private static boolean startComponent(Context ctx, String pkg, String cls) {

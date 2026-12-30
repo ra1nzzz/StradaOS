@@ -2603,3 +2603,29 @@ ABRP	ABRP
 已保存遥测 Webhook URL	Telemetry webhook URL saved
 URL 不安全或格式无效（公网需 HTTPS，拒绝回环/169.254/含账号密码地址）	Unsafe or invalid URL (public HTTPS required; loopback/169.254/credentials rejected)
 行程哨兵与互联	Trips, Sentry & Link
+鲸鱼娘（大肥鱼）人设	Whale-Girl (Big Fat Fish) Persona
+开启后显示 DeepSeek 鲸鱼娘甜酷人设与表情；关闭切为专业模式	Shows DeepSeek whale-girl persona & expressions; off uses concise pro mode
+语音模式	Voice Mode
+混合本地语音（默认）/ Realtime WSS 端到端实时语音	Hybrid local voice (default) / Realtime WSS end-to-end voice
+混合语音	Hybrid
+Realtime WS	Realtime WS
+Realtime WSS 地址	Realtime WSS URL
+仅 Realtime WS 语音模式使用	Used only in Realtime WS voice mode
+Realtime API Key	Realtime API Key
+重置座舱布局（基础三栏）	Reset Cockpit Layout (Base 3-Col)
+恢复为左大肥鱼 / 中高德 / 右歌词 默认布局	Restores default Left AI / Center Map / Right Lyrics layout
+已恢复 HanSpace 基础三栏布局	HanSpace base 3-column layout restored
+HanSpace · 大肥鱼座舱	HanSpace · Whale Cockpit
+语音唤醒词（逗号分隔）	Wake Words (comma-separated)
+默认：你好大肥鱼（支持同音字纠错与一句话直达）	Default: 你好大肥鱼 (homophone & one-shot support)
+语音唤醒待命	Wake-Word Standby
+无系统语音识别时可通过胶囊模拟测试或方向盘语音键呼出	Use wake pill simulation or steering-wheel key if ASR is unavailable
+连续对话窗口（秒）	Continuous Dialog Window (s)
+唤醒后免重复唤醒词时长（0–120 秒）	Follow-up window without repeating wake word (0–120 s)
+驾驶态自适应布局	Driving-State Adaptive Layout
+P 挡自动切驻车休憩壁纸，D/R 挡自动切基础三栏	Auto-switches to Parked Lounge in P and 3-column in D/R
+HanSpace 壁纸选择器	HanSpace Wallpaper Picker
+4 款 60fps 动态壁纸 / 9 张高清静态图 / 本地图片与视频	4 live 60fps shaders / 9 HD stills / local image & video
+原车「你好小迪」联动状态	Stock XiaoDi Integration Status
+点击呼出	Tap to launch
+未安装	Not installed

@@ -24,7 +24,7 @@
 
 **Contenido:** [Qué trae](#-qué-trae) · [Temas](#-temas) · [StradaOS Link](#-stradaos-link-tu-celular-en-la-pantalla-del-carro) · [Instalación](#-instalación) · [Compatibilidad](#-compatibilidad) · [Preguntas](#-preguntas-frecuentes) · [Apoya](#-apoya-el-proyecto)
 
-> 🚗 **2022 款比亚迪汉 DM-i 中国版 & DSHGO 智能体运行时 v1.1.0：** [部署与配置指南](docs/BYD-HAN-DMI-2022-CN.md) · [16 组（28 仓库）车机开源项目横评报告](docs/CAR-PROJECTS-BENCHMARK-CN.md)（DiLink 4.0 合规授权、农历/酷我+LRC 歌词/扩展 HUD、行程账本与驻车掉电、12V 护电与本地哨兵、企微/钉钉/飞书/HA/ABRP 推送、分屏与互联中心、20 个 MCP 工具 / 3 个贡献视图）。
+> 🚗 **2022 款比亚迪汉 DM-i 中国版 & DSHGO 智能体运行时 v1.3.0（HanSpace 2.1）：** [部署与配置指南](docs/BYD-HAN-DMI-2022-CN.md) · [16 组（28 仓库）车机开源项目横评报告](docs/CAR-PROJECTS-BENCHMARK-CN.md)（DeepSeek 鲸鱼娘“大肥鱼”60fps 拟真虚拟人、`你好大肥鱼` 默认+自定义唤醒词并兼容原车“你好小迪”常用座舱/系统指令、内置动态/静态/视频壁纸、悬浮毛玻璃卡片与驻车/行车自适应布局 `parked_lounge` ↔ 基础三栏、DiLink 4.0 合规授权、农历/酷我+LRC 歌词/扩展 HUD、行程账本与 12V 护电哨兵、23 个 MCP 工具 / 4 个贡献视图 / 6 套预设 / 11 个组件）。
 
 ## ✨ Qué trae
 

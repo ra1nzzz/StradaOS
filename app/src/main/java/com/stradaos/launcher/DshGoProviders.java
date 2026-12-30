@@ -38,6 +38,17 @@ public final class DshGoProviders {
     public static final String PREF_LAN_ENABLED = "dshgo_lan_enabled";
     public static final String PREF_BRIDGE_PORT = "dshgo_bridge_port";
     public static final String PREF_BRIDGE_TOKEN = "dshgo_bridge_token";
+    public static final String PREF_WHALE_PERSONA = "byd_whale_persona";
+    public static final String PREF_VOICE_MODE = "dshgo_voice_mode";
+    public static final String PREF_REALTIME_URL = "dshgo_realtime_url";
+    public static final String PREF_REALTIME_KEY = "dshgo_realtime_key";
+    public static final String PREF_WAKE_WORD = "dshgo_wake_word";
+    public static final String PREF_WAKE_ENABLED = "dshgo_wake_enabled";
+    public static final String PREF_CONTINUOUS_DIALOG_SEC = "dshgo_continuous_dialog_sec";
+    public static final String PREF_NOWAKE_QUICK = "dshgo_nowake_quick";
+    public static final String PREF_AUTO_DRIVE_LAYOUT = "byd_auto_drive_layout";
+
+    public static final String DEFAULT_REALTIME_URL = "wss://api.stepfun.com/v1/realtime?model=step-1o-audio";
 
     public static final String MODE_EMBEDDED = "embedded";
     public static final String MODE_OFFLINE = "offline";
@@ -79,6 +90,15 @@ public final class DshGoProviders {
         public boolean lanEnabled;
         public int bridgePort;
         public String bridgeToken;
+        public boolean whalePersona;
+        public String voiceMode;
+        public String realtimeWsUrl;
+        public String realtimeApiKey;
+        public String wakeWord;
+        public boolean wakeEnabled;
+        public int continuousDialogSec;
+        public boolean noWakeQuick;
+        public boolean autoDriveLayout;
 
         public Config() {
             this.providerId = "deepseek";
@@ -91,6 +111,15 @@ public final class DshGoProviders {
             this.lanEnabled = false;
             this.bridgePort = DEFAULT_BRIDGE_PORT;
             this.bridgeToken = "";
+            this.whalePersona = true;
+            this.voiceMode = DshGoVoiceEngine.MODE_HYBRID;
+            this.realtimeWsUrl = DEFAULT_REALTIME_URL;
+            this.realtimeApiKey = "";
+            this.wakeWord = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
+            this.wakeEnabled = true;
+            this.continuousDialogSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
+            this.noWakeQuick = true;
+            this.autoDriveLayout = true;
         }
 
         public Config(String providerId, String baseUrl, String model, String apiKey, String mode) {
@@ -114,6 +143,15 @@ public final class DshGoProviders {
             c.lanEnabled = this.lanEnabled;
             c.bridgePort = this.bridgePort;
             c.bridgeToken = this.bridgeToken;
+            c.whalePersona = this.whalePersona;
+            c.voiceMode = this.voiceMode;
+            c.realtimeWsUrl = this.realtimeWsUrl;
+            c.realtimeApiKey = this.realtimeApiKey;
+            c.wakeWord = this.wakeWord;
+            c.wakeEnabled = this.wakeEnabled;
+            c.continuousDialogSec = this.continuousDialogSec;
+            c.noWakeQuick = this.noWakeQuick;
+            c.autoDriveLayout = this.autoDriveLayout;
             return c;
         }
 
@@ -251,6 +289,19 @@ public final class DshGoProviders {
         int port = p.getInt(PREF_BRIDGE_PORT, DEFAULT_BRIDGE_PORT);
         c.bridgePort = (port >= 1024 && port <= 65535) ? port : DEFAULT_BRIDGE_PORT;
         c.bridgeToken = p.getString(PREF_BRIDGE_TOKEN, "").trim();
+        c.whalePersona = p.getBoolean(PREF_WHALE_PERSONA, true);
+        String vm = p.getString(PREF_VOICE_MODE, DshGoVoiceEngine.MODE_HYBRID);
+        c.voiceMode = DshGoVoiceEngine.MODE_REALTIME_WS.equals(vm) ? DshGoVoiceEngine.MODE_REALTIME_WS : DshGoVoiceEngine.MODE_HYBRID;
+        String rtUrl = p.getString(PREF_REALTIME_URL, "");
+        c.realtimeWsUrl = nonEmpty(rtUrl) ? rtUrl.trim() : DEFAULT_REALTIME_URL;
+        c.realtimeApiKey = p.getString(PREF_REALTIME_KEY, "").trim();
+        c.wakeWord = DshGoWakeWordMatcher.normalizeWakeWordCsvString(
+                p.getString(PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD));
+        c.wakeEnabled = p.getBoolean(PREF_WAKE_ENABLED, true);
+        int cd = p.getInt(PREF_CONTINUOUS_DIALOG_SEC, DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC);
+        c.continuousDialogSec = Math.max(0, Math.min(120, cd));
+        c.noWakeQuick = p.getBoolean(PREF_NOWAKE_QUICK, true);
+        c.autoDriveLayout = p.getBoolean(PREF_AUTO_DRIVE_LAYOUT, true);
         return c;
     }
 
@@ -267,6 +318,16 @@ public final class DshGoProviders {
         e.putBoolean(PREF_LAN_ENABLED, cfg.lanEnabled);
         e.putInt(PREF_BRIDGE_PORT, (cfg.bridgePort >= 1024 && cfg.bridgePort <= 65535) ? cfg.bridgePort : DEFAULT_BRIDGE_PORT);
         if (cfg.bridgeToken != null) e.putString(PREF_BRIDGE_TOKEN, cfg.bridgeToken.trim());
+        e.putBoolean(PREF_WHALE_PERSONA, cfg.whalePersona);
+        e.putString(PREF_VOICE_MODE, DshGoVoiceEngine.MODE_REALTIME_WS.equals(cfg.voiceMode)
+                ? DshGoVoiceEngine.MODE_REALTIME_WS : DshGoVoiceEngine.MODE_HYBRID);
+        e.putString(PREF_REALTIME_URL, nonEmpty(cfg.realtimeWsUrl) ? cfg.realtimeWsUrl.trim() : DEFAULT_REALTIME_URL);
+        e.putString(PREF_REALTIME_KEY, cfg.realtimeApiKey != null ? cfg.realtimeApiKey.trim() : "");
+        e.putString(PREF_WAKE_WORD, DshGoWakeWordMatcher.normalizeWakeWordCsvString(cfg.wakeWord));
+        e.putBoolean(PREF_WAKE_ENABLED, cfg.wakeEnabled);
+        e.putInt(PREF_CONTINUOUS_DIALOG_SEC, Math.max(0, Math.min(120, cfg.continuousDialogSec)));
+        e.putBoolean(PREF_NOWAKE_QUICK, cfg.noWakeQuick);
+        e.putBoolean(PREF_AUTO_DRIVE_LAYOUT, cfg.autoDriveLayout);
         e.apply();
     }
 

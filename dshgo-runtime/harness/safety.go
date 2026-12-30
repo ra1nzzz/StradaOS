@@ -67,10 +67,13 @@ type SafetyDecision struct {
 }
 
 const (
-	DefaultHighRiskSpeedLimitKmh    = 1.0
-	DefaultVentilateSpeedLimitKmh   = 60.0
-	DefaultSplitScreenSpeedLimitKmh = 30.0
-	DefaultApprovalTimeout          = 60 * time.Second
+	DefaultHighRiskSpeedLimitKmh      = 1.0
+	DefaultTrunkSpeedLimitKmh         = 3.0
+	DefaultMirrorFoldSpeedLimitKmh    = 10.0
+	DefaultVentilateSpeedLimitKmh     = 60.0
+	DefaultSplitScreenSpeedLimitKmh   = 30.0
+	DefaultLayoutComposeSpeedLimitKmh = 40.0
+	DefaultApprovalTimeout            = 60 * time.Second
 )
 
 var defaultToolTiers = map[string]RiskTier{
@@ -83,6 +86,9 @@ var defaultToolTiers = map[string]RiskTier{
 	"byd_sentry_guardian":          SafeRead,
 	"byd_telemetry_push":           SafeRead,
 	"byd_split_interconnect":       SafeRead,
+	"cockpit_layout_compose":       SafeRead,
+	"whale_persona_voice":          SafeRead,
+	"byd_xiaodi_cabin_system":      CabinActuation,
 	"byd_control_ac":               CabinActuation,
 	"byd_control_seat_comfort":     CabinActuation,
 	"byd_control_windows_sunroof":  CabinActuation,
@@ -188,6 +194,33 @@ func (g *SafetyGate) Evaluate(ctx context.Context, toolName string, args map[str
 		default: // interconnect, split_screen, or unknown action
 			tier = CabinActuation
 		}
+	case "cockpit_layout_compose":
+		switch action {
+		case "", "get", "list_presets":
+			tier = SafeRead
+		default: // preset, compose, undo, reset, auto_adapt, set_wallpaper, or unknown action
+			tier = CabinActuation
+		}
+	case "whale_persona_voice":
+		switch action {
+		case "", "status", "get_wake_config":
+			tier = SafeRead
+		default: // set_persona, set_emotion, voice_mode, stop_speech, set_wake_word, or unknown action
+			tier = CabinActuation
+		}
+	case "byd_xiaodi_cabin_system":
+		switch action {
+		case "trunk_open", "trunk_close":
+			tier = HighRisk
+		case "mirror_fold", "mirror_unfold",
+			"ambient_light", "cabin_light",
+			"screen_brightness", "screen_rotate", "screen_off", "screen_on",
+			"dashcam_photo", "dashcam_lock", "open_radio", "dial_phone",
+			"set_volume", "go_home", "handoff_xiaodi":
+			tier = CabinActuation
+		default: // unknown action fails closed as HighRisk
+			tier = HighRisk
+		}
 	}
 
 	decision := SafetyDecision{
@@ -218,6 +251,30 @@ func (g *SafetyGate) Evaluate(ctx context.Context, toolName string, args map[str
 				return decision
 			}
 		}
+		if toolName == "cockpit_layout_compose" && action == "compose" {
+			if speedUnknown {
+				decision.Allowed = false
+				decision.Reason = "车速未知，禁止自由编排座舱布局（fail-closed）；预设切换/撤销/恢复默认三栏不受限制"
+				return decision
+			}
+			if vctx.SpeedKmh > DefaultLayoutComposeSpeedLimitKmh {
+				decision.Allowed = false
+				decision.Reason = "车速超过 40 km/h 时禁止自由编排座舱布局，请使用预设切换、撤销或恢复默认三栏"
+				return decision
+			}
+		}
+		if toolName == "byd_xiaodi_cabin_system" && (action == "mirror_fold" || action == "mirror_unfold") {
+			if speedUnknown {
+				decision.Allowed = false
+				decision.Reason = "车速未知，禁止折叠或展开外后视镜（fail-closed），请停车或确认车速 ≤10 km/h 后操作"
+				return decision
+			}
+			if vctx.SpeedKmh > DefaultMirrorFoldSpeedLimitKmh {
+				decision.Allowed = false
+				decision.Reason = fmt.Sprintf("车速超过 10 km/h（当前 %.1f km/h）时禁止折叠/展开外后视镜，请停车或低速时操作", vctx.SpeedKmh)
+				return decision
+			}
+		}
 		return decision
 
 	case HighRisk:
@@ -227,6 +284,11 @@ func (g *SafetyGate) Evaluate(ctx context.Context, toolName string, args map[str
 		approvalFn := g.approvalFn
 		g.mu.RUnlock()
 
+		// Trunk open/close parity with Android DshGoSafetyGate: parked P / <= 3.0 km/h + explicit confirm.
+		if toolName == "byd_xiaodi_cabin_system" && (action == "trunk_open" || action == "trunk_close") {
+			limit = DefaultTrunkSpeedLimitKmh
+		}
+
 		if speedUnknown {
 			decision.Allowed = false
 			decision.Reason = fmt.Sprintf("高风险操作 %s 已拒绝：无法获取有效车速（fail-closed），请确认车机连接正常并在驻车状态下重试", toolName)
@@ -234,7 +296,7 @@ func (g *SafetyGate) Evaluate(ctx context.Context, toolName string, args map[str
 		}
 		if vctx.SpeedKmh > limit {
 			decision.Allowed = false
-			decision.Reason = fmt.Sprintf("高风险操作 %s 已拒绝：当前车速 %.1f km/h > %.1f km/h，请在驻车状态（P挡/车速≤1 km/h）下执行", toolName, vctx.SpeedKmh, limit)
+			decision.Reason = fmt.Sprintf("高风险操作 %s 已拒绝：当前车速 %.1f km/h > %.1f km/h，请在驻车状态（P挡/车速≤%.1f km/h）下执行", toolName, vctx.SpeedKmh, limit, limit)
 			return decision
 		}
 
