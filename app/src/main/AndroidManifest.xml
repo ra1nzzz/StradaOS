@@ -66,14 +66,12 @@
         android:hardwareAccelerated="true" android:largeHeap="true"
         android:usesCleartextTraffic="true">
         <activity android:name="com.stradaos.launcher.Main" android:label="${appLabel}"
-            android:launchMode="singleTask" android:stateNotNeeded="true" android:clearTaskOnLaunch="true"
-            android:excludeFromRecents="true" android:screenOrientation="unspecified"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="false" android:screenOrientation="unspecified"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
             android:windowSoftInputMode="adjustNothing">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.HOME"/>
-                <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
             <!-- 2.51: «Volver a StradaOS» de stradaos.org/probar (anuncio visto en el navegador de la misma pantalla) -->
@@ -84,26 +82,9 @@
                 <data android:scheme="stradaos" android:host="probar"/>
             </intent-filter>
         </activity>
-        <activity android:name="com.stradaos.launcher.FakeHome" android:enabled="false" android:exported="true"
-            android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.HOME"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-            </intent-filter>
-        </activity>
         <!-- 2.53: marca para saber el número de la ventana de Waze o Maps (MapWin.mark); no se ve nunca -->
         <activity android:name="com.stradaos.launcher.MapMark" android:exported="false" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay"/>
-        <!-- 2.56 (#155), Android 8+: «Agregar a la pantalla de inicio» de otras apps. En su propia tarea: Android borra la tarea
-             donde se abra esta pantalla y no debe ser la del inicio -->
-        <activity android:name="com.stradaos.launcher.PinActivity" android:exported="true" android:excludeFromRecents="true"
-            android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay">
-            <intent-filter>
-                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-            </intent-filter>
-        </activity>
         <activity android:name="com.stradaos.launcher.ObdActivity" android:label="@string/obd_label"
             android:excludeFromRecents="true" android:screenOrientation="unspecified"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"/>

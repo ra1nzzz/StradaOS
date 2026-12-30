@@ -10,6 +10,7 @@ def ksPath = System.getenv('STRADAOS_KEYSTORE')
 // «StradaOS Play Prueba»). Sin -Pplay todo queda exactamente como antes: GitHub, F-Droid y todos los workflows no cambian.
 // Play pide targetSdk 36 y la librería de cobro de Google (minSdk 23); las pantallas Android 4.x siguen con la versión de GitHub.
 def play = project.hasProperty('play')
+def homeMode = project.hasProperty('home')
 
 // 2.51: llave de la prueba de temas con anuncio. Sale de la contraseña de la llave de publicación con HMAC (la misma
 // cuenta que hace worker.yml para el servicio de Cloudflare), así no se escribe en ningún archivo del repositorio.
@@ -78,6 +79,9 @@ android {
         if (play) {
             release.manifest.srcFile 'src/play/AndroidManifest.xml'
             debug.manifest.srcFile 'src/play/AndroidManifest.xml'
+        } else if (homeMode) {
+            release.manifest.srcFile 'src/home/AndroidManifest.xml'
+            debug.manifest.srcFile 'src/home/AndroidManifest.xml'
         }
     }
 

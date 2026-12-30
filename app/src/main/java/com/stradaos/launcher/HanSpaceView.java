@@ -58,6 +58,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         void onPickCustomAvatarImage();
         void onScreenControl(String action, int value, String orientation);
         void onOpenSetupWizard();
+        void onReturnFactoryHome();
     }
 
     private static final long MANUAL_OVERRIDE_GRACE_MS = 90_000L;
@@ -657,7 +658,8 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             "壁纸选择器（4 动态 + 9 高清 + 视频）",
             "使用向导与一键 ADB 授权",
             demoLabel,
-            "展开完整 DSHGO 智能副驾面板"
+            "展开完整 DSHGO 智能副驾面板",
+            "返回比亚迪原车桌面"
         };
         new AlertDialog.Builder(getContext())
             .setTitle("HanSpace 控制中心")
@@ -670,7 +672,8 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                     else if (w == 4) openWallpaperPicker();
                     else if (w == 5) { if (host != null) host.onOpenSetupWizard(); }
                     else if (w == 6) cycleDemoMode();
-                    else if (host != null) host.onOpenDshGoPanel();
+                    else if (w == 7) { if (host != null) host.onOpenDshGoPanel(); }
+                    else if (host != null) host.onReturnFactoryHome();
                 }
             })
             .setNegativeButton("取消", null)

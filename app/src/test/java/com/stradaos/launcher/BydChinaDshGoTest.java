@@ -1525,6 +1525,46 @@ public class BydChinaDshGoTest {
         assertFalse(HanSpaceView.shouldExpandOnNavTransition(true, false));
     }
 
+    @Test
+    public void testBydDiLinkNoHomeCategoryInstallCompatibility() throws Exception {
+        File mainManifest = new File("src/main/AndroidManifest.xml");
+        if (!mainManifest.exists()) mainManifest = new File("app/src/main/AndroidManifest.xml");
+        File homeManifest = new File("src/home/AndroidManifest.xml");
+        if (!homeManifest.exists()) homeManifest = new File("app/src/home/AndroidManifest.xml");
+        File playManifest = new File("src/play/AndroidManifest.xml");
+        if (!playManifest.exists()) playManifest = new File("app/src/play/AndroidManifest.xml");
+
+        assertTrue("main manifest must exist", mainManifest.exists());
+        assertTrue("home overlay manifest must exist", homeManifest.exists());
+        assertTrue("play overlay manifest must exist", playManifest.exists());
+
+        String mainXml = readFileUtf8(mainManifest);
+        String homeXml = readFileUtf8(homeManifest);
+        String playXml = readFileUtf8(playManifest);
+
+        // Default BYD build must NOT contain CATEGORY_HOME, FakeHome, or PinActivity
+        assertFalse("main manifest must omit CATEGORY_HOME for BYD DiLink", mainXml.contains("android.intent.category.HOME"));
+        assertFalse("main manifest must omit FakeHome for BYD DiLink", mainXml.contains("com.stradaos.launcher.FakeHome"));
+        assertFalse("main manifest must omit CONFIRM_PIN_SHORTCUT", mainXml.contains("CONFIRM_PIN_SHORTCUT"));
+        assertTrue("main Activity must be visible in recents", mainXml.contains("android:excludeFromRecents=\"false\""));
+        assertTrue("main manifest must keep LAUNCHER", mainXml.contains("android.intent.category.LAUNCHER"));
+        assertTrue("main manifest must keep BootReceiver", mainXml.contains("com.stradaos.launcher.BootReceiver"));
+        assertTrue("main manifest must keep NotifArt", mainXml.contains("com.stradaos.launcher.NotifArt"));
+        assertEquals("main manifest must keep 26 BYDAUTO permissions",
+            26, mainXml.split("android\\.permission\\.BYDAUTO_", -1).length - 1);
+
+        // Optional -Phome and -Pplay overlays keep HOME and FakeHome
+        assertTrue("home overlay must include CATEGORY_HOME", homeXml.contains("android.intent.category.HOME"));
+        assertTrue("home overlay must include FakeHome", homeXml.contains("com.stradaos.launcher.FakeHome"));
+        assertTrue("play overlay must include CATEGORY_HOME", playXml.contains("android.intent.category.HOME"));
+        assertTrue("play overlay must include FakeHome", playXml.contains("com.stradaos.launcher.FakeHome"));
+
+        // Coexistence ADB script keeps Accessibility guard + compatibility lines
+        String adbScript = BydCarActions.buildLauncherAndXiaoDiAdbScript("com.stradaos.launcher.debug");
+        assertTrue(adbScript.contains("enabled_accessibility_services"));
+        assertTrue(adbScript.contains("com.stradaos.launcher.NotifArt"));
+    }
+
     private static void assertPngMagic(java.io.File f) throws Exception {
         java.io.FileInputStream fis = new java.io.FileInputStream(f);
         try {

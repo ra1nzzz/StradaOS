@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
@@ -692,11 +693,47 @@ public final class BydCarActions {
         return sb.toString();
     }
 
-    /** 可选默认桌面与原厂小迪语音共存/恢复脚本（全部注释化，按需取消注释执行）。 */
+    public static boolean hasHomeCategory(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            i.setPackage(ctx.getPackageName());
+            PackageManager pm = ctx.getPackageManager();
+            if (pm == null) return false;
+            List<ResolveInfo> list = pm.queryIntentActivities(i, 0);
+            return list != null && !list.isEmpty();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isAccessibilityGuardEnabled(Context ctx) {
+        if (ctx == null) return false;
+        if (NotifArt.running) return true;
+        try {
+            String flat = Settings.Secure.getString(
+                ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (flat == null || flat.length() == 0) return false;
+            String pkgPrefix = ctx.getPackageName() + "/";
+            String[] parts = flat.split(":");
+            for (int i = 0; i < parts.length; i++) {
+                String entry = parts[i];
+                if (entry.startsWith(pkgPrefix) && entry.contains("NotifArt")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    /** 可选比亚迪共存模式 HOME 守护、通用版默认桌面与原厂小迪语音共存/恢复脚本（全部注释化，按需取消注释执行）。 */
     public static String buildLauncherAndXiaoDiAdbScript(String packageName) {
         String pkg = normalizePkg(packageName);
         StringBuilder sb = new StringBuilder();
-        sb.append("# [可选] 设为默认主屏幕桌面\n");
+        sb.append("# [推荐] 比亚迪共存模式：开启汉Space无障碍HOME键守护\n");
+        sb.append("# adb shell settings put secure enabled_accessibility_services ").append(pkg).append("/com.stradaos.launcher.NotifArt\n");
+        sb.append("# adb shell settings put secure accessibility_enabled 1\n\n");
+        sb.append("# [仅 -Phome 通用桌面版可用；比亚迪专享包已移除 CATEGORY_HOME 以通过车机安装校验]\n");
         sb.append("# adb shell cmd package set-home-activity ").append(pkg).append("/com.stradaos.launcher.Main\n\n");
         sb.append("# [可选] 临时停用原厂小迪语音（避免抢占麦克风，可随时恢复）\n");
         sb.append("# adb shell pm disable-user --user 0 com.byd.autovoice\n\n");

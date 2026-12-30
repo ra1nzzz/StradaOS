@@ -5254,6 +5254,9 @@ public class Main extends Activity {
             seedLastLocation();
         }
 
+        if (!BydCarActions.hasHomeCategory(this) && !prefs.contains("boot_open")) {
+            prefs.edit().putBoolean("boot_open", true).apply();
+        }
         hanSpaceView = new HanSpaceView(this, s, vertical, LIGHT, RED);
         hanSpaceView.setHost(new HanSpaceView.Host() {
             public void onOpenSettings() { openSettings(); }
@@ -5309,6 +5312,9 @@ public class Main extends Activity {
             }
             public void onOpenSetupWizard() {
                 showBydPermissionWizard();
+            }
+            public void onReturnFactoryHome() {
+                openFactoryLauncher();
             }
         });
         hanSpaceView.attachMapView(liveMap);
@@ -19602,10 +19608,19 @@ public class Main extends Activity {
             showSettings(settingsCat);
         }});
         LinearLayout hm = section(body, "Al encender");
-        final boolean def = isDefaultHome();
-        row(hm, "Launcher predeterminado", "La que aparece al encender y al tocar Inicio", def ? "StradaOS ✓" : "Otra · toca para cambiar", new Runnable() { public void run() {
-            if (isDefaultHome()) homeHelp(); else makeDefaultHome();
-        }});
+        if (!BydCarActions.hasHomeCategory(this)) {
+            boolean bOn = prefs.getBoolean("boot_open", false);
+            boolean gOn = prefs.getBoolean("home_guard", false) && BydCarActions.isAccessibilityGuardEnabled(this);
+            String st = "自启" + (bOn ? "✓" : "○") + " · HOME守护" + (gOn ? "✓" : "○");
+            row(hm, "比亚迪专享共存模式", "免桌面类安装限制 · 开机自启 + 无障碍 HOME 键守护", st, new Runnable() { public void run() {
+                showBydPermissionWizard();
+            }});
+        } else {
+            final boolean def = isDefaultHome();
+            row(hm, "Launcher predeterminado", "La que aparece al encender y al tocar Inicio", def ? "StradaOS ✓" : "Otra · toca para cambiar", new Runnable() { public void run() {
+                if (isDefaultHome()) homeHelp(); else makeDefaultHome();
+            }});
+        }
         // 2.47 (Keishan_k, A18 con Android 13): desde Android 10, abrirse solo necesita «Mostrar sobre otras apps»
         final boolean needOverlay = !Canal.PLAY && SDK >= 29 && !Modern.canOverlay(this);
         toggle(hm, "Abrir StradaOS al encender", !Canal.PLAY && SDK >= 29
@@ -20830,7 +20845,10 @@ public class Main extends Activity {
         NotifArt.refresh();
         try { pm.clearPackagePreferredActivities(getPackageName()); } catch (Throwable ignored) { }
         goHome(home);
-        for (Class<?> c : new Class<?>[]{BootReceiver.class, FakeHome.class, Main.class}) {
+        Class<?>[] selfComponents = BydCarActions.hasHomeCategory(this)
+            ? new Class<?>[]{BootReceiver.class, FakeHome.class, Main.class}
+            : new Class<?>[]{BootReceiver.class, Main.class};
+        for (Class<?> c : selfComponents) {
             try {
                 pm.setComponentEnabledSetting(new ComponentName(this, c), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
             } catch (Throwable ignored) { }
@@ -20857,6 +20875,7 @@ public class Main extends Activity {
 
     /** Aviso: StradaOS no es la pantalla de inicio (por eso al encender aparece el menú de fábrica). */
     private boolean askDefaultHome(final Runnable after) {
+        if (!BydCarActions.hasHomeCategory(this)) return false;
         if (isDefaultHome()) return false;
         homeAsked = true;
         new TB(this, dlg())
@@ -20872,6 +20891,11 @@ public class Main extends Activity {
 
     /** Android 10+: ventana del sistema para elegir la app de inicio. Android 4–9: lista «¿Qué app usar?». */
     private void makeDefaultHome() {
+        if (!BydCarActions.hasHomeCategory(this)) {
+            homeFixing = false;
+            showBydPermissionWizard();
+            return;
+        }
         homeFixing = true;
         if (SDK >= 29) {
             try { if (Modern.requestHomeRole(this, REQ_HOME)) return; } catch (Throwable ignored) { }

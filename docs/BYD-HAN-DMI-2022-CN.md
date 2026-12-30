@@ -227,5 +227,13 @@ export DEEPSEEK_API_KEY="sk-your-key"
   - **`chibi`（Q 版大肥鱼 · 15 套动态精灵）**：`assets/whale_sprites/manifest.json` + 15 张 RGBA 精灵表，支持 `idle/working/celebrate/error/disappointed/joy/eat/play/drag/walk/sleep/wake/welcome/think/wait`，点击右上角调色盘图标一键在「立绘 ↔ Q 版」间切换；长按支持导入自定义透明 PNG（`custom`）、投喂/玩耍互动与完整面板。
   - **MIT 署名**：`whale_sprites/` 资源附带 `app/src/main/assets/whale_sprites/NOTICE.txt`，严格遵循原项目 MIT 许可署名要求。
 
+---
 
+## 十一、比亚迪车机「不支持桌面类应用」免拦截共存方案
 
+- **根因**：比亚迪 DiLink 3.0/4.0/5.0 安装器会扫描 APK 的 `AndroidManifest.xml` 中全部 `<activity>`（即使 `android:enabled="false"`）；只要包含 `<category android:name="android.intent.category.HOME"/>`（如 `Main` 或 `FakeHome`），车机即拦截并提示「不支持桌面类应用」。
+- **默认比亚迪共存模式（无 `-Phome` / `-Pplay`）**：
+  - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 移除 `CATEGORY_HOME`、`FakeHome` 与 `PinActivity`，仅保留 `MAIN` + `LAUNCHER`，并将 `Main` 的 `android:excludeFromRecents` 设为 `false` 以便在车机多任务/分屏中切换。
+  - 通过 **`BootReceiver`** 开机自启（首启默认开启 `boot_open`）+ **`NotifArt`** 无障碍服务（「汉Space 桌面守护与媒体辅助」）监听 `TYPE_WINDOW_STATE_CHANGED`，在按 HOME 键弹回原车桌面时自动切回汉Space。
+  - 从顶栏右上角 `•••` 控制中心点击「返回比亚迪原车桌面」时，会设置 `NotifArt.factoryAllowed = true` 并无缝放行回到原车桌面。
+- **可选通用桌面版**：`./gradlew assembleDebug -Phome` 会合并 [src/home/AndroidManifest.xml](app/src/home/AndroidManifest.xml) 恢复 `CATEGORY_HOME`、`FakeHome` 与 `PinActivity`；Google Play 版（`-Pplay`）同样保留于 [src/play/AndroidManifest.xml](app/src/play/AndroidManifest.xml)。

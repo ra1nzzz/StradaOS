@@ -240,6 +240,81 @@ public final class BydSetupWizardDialog {
         sum.addView(quick, topLp(8));
         body.addView(sum);
 
+        final SharedPreferences sp = act.getSharedPreferences("launcher", Context.MODE_PRIVATE);
+        final boolean bootOn = sp.getBoolean("boot_open", false);
+        final boolean guardPref = sp.getBoolean("home_guard", false);
+        final boolean accOn = BydCarActions.isAccessibilityGuardEnabled(act);
+        final boolean guardActive = guardPref && accOn;
+
+        LinearLayout coexist = card("比亚迪 DiLink 免桌面限制 · 共存桌面配置");
+        TextView coDesc = tv(
+            "本包已移除桌面类标记 (CATEGORY_HOME)，可在比亚迪车机直接安装不报「不支持桌面类应用」。开启以下两项即可获得原生桌面体验：",
+            12, fgSoft, false);
+        coDesc.setSingleLine(false);
+        coDesc.setLineSpacing(px(3), 1f);
+        coexist.addView(coDesc, topLp(5));
+
+        LinearLayout bootRow = new LinearLayout(act);
+        bootRow.setOrientation(LinearLayout.HORIZONTAL);
+        bootRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bootInfo = new LinearLayout(act);
+        bootInfo.setOrientation(LinearLayout.VERTICAL);
+        bootInfo.addView(tv((bootOn ? "✓ 已开启 · " : "○ 已关闭 · ") + "开机自动启动汉Space",
+            12, bootOn ? good : warn, true));
+        TextView bootSub = tv("需同时开启车机「自启动管理」与「悬浮窗权限」", 11, fgMuted, false);
+        bootSub.setSingleLine(false);
+        bootInfo.addView(bootSub, topLp(2));
+        bootRow.addView(bootInfo, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView bootBtn = pill(bootOn ? "关闭" : "开启", bootOn ? bgBtn : accent,
+            bootOn ? fgText : 0xFFFFFFFF, 12);
+        bootBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                sp.edit().putBoolean("boot_open", !bootOn).apply();
+                renderTab();
+            }
+        });
+        bootRow.addView(bootBtn, lp(px(72), px(34), px(10), 0));
+        coexist.addView(bootRow, topLp(10));
+
+        LinearLayout guardRow = new LinearLayout(act);
+        guardRow.setOrientation(LinearLayout.HORIZONTAL);
+        guardRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout guardInfo = new LinearLayout(act);
+        guardInfo.setOrientation(LinearLayout.VERTICAL);
+        guardInfo.addView(tv((guardActive ? "✓ 已开启 · " : "○ 未就绪 · ") + "按 HOME 键自动返回汉Space",
+            12, guardActive ? good : warn, true));
+        TextView guardSub = tv(accOn
+            ? "无障碍已就绪；点击开关可启用或暂停 HOME 键守护"
+            : "需在无障碍设置中开启「汉Space 桌面守护与媒体辅助」",
+            11, fgMuted, false);
+        guardSub.setSingleLine(false);
+        guardInfo.addView(guardSub, topLp(2));
+        guardRow.addView(guardInfo, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView guardBtn = pill(guardActive ? "关闭" : (accOn ? "开启" : "去开启"),
+            guardActive ? bgBtn : accent, guardActive ? fgText : 0xFFFFFFFF, 12);
+        guardBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (guardActive) {
+                    sp.edit().putBoolean("home_guard", false).apply();
+                    NotifArt.refresh();
+                    renderTab();
+                } else {
+                    sp.edit().putBoolean("home_guard", true).apply();
+                    NotifArt.refresh();
+                    if (!BydCarActions.isAccessibilityGuardEnabled(act)) {
+                        Toast.makeText(act, "请在无障碍中开启「汉Space 桌面守护与媒体辅助」", Toast.LENGTH_LONG).show();
+                        BydCarActions.openAccessibilitySettings(act);
+                    } else {
+                        renderTab();
+                    }
+                }
+            }
+        });
+        guardRow.addView(guardBtn, lp(px(72), px(34), px(10), 0));
+        coexist.addView(guardRow, topLp(10));
+
+        body.addView(coexist, topLp(10));
+
         for (int i = 0; i < items.size(); i++) {
             final BydCarActions.PermissionItem it = items.get(i);
             LinearLayout row = new LinearLayout(act);
@@ -431,10 +506,17 @@ public final class BydSetupWizardDialog {
 
     private void buildGuideTab() {
         body.addView(guideCard(
+            "0. 比亚迪车机共存桌面与返回原车桌面",
+            "本包已移除桌面类声明 (CATEGORY_HOME)，可直接安装不报「不支持桌面类应用」。\n"
+                + "请在「权限体检与开启」中开启【开机自动启动汉Space】和【按 HOME 键自动返回汉Space】（无障碍服务），"
+                + "并在车机「自启动管理」允许汉Space自启。\n"
+                + "随时可点击顶栏右上角「•••」控制中心 →「返回比亚迪原车桌面」无缝切回原厂桌面。"
+        ));
+        body.addView(guideCard(
             "1. 驻车壁纸 ↔ 行车三栏自适应",
             "挂 P 挡停稳时自动切换「驻车休憩」布局（全屏深海动态壁纸 + 大肥鱼 + 音乐歌词），"
                 + "挂 D 挡行车时平滑恢复「三栏驾驶座舱」。无实车信号时可点顶栏「仿真」按键体验。"
-        ));
+        ), topLp(10));
         body.addView(guideCard(
             "2. 动态壁纸与视频壁纸切换",
             "可直接对大肥鱼说「换深海壁纸」「星海壁纸」「雨夜霓虹」「晨曦流云」「视频壁纸」，"
