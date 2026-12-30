@@ -77,9 +77,26 @@ public final class DshGoOfflineIntent {
             return call("obd_diagnose_health", obj("action", "read"), "故障诊断");
         }
 
+        // 3b. BYDMate clean-room parity voice shortcuts (HUD / cluster / blind-spot / capsule / diagnostics / fuel).
+        if (containsAny(lower, "打开hud", "开启hud", "抬头显示", "关闭hud", "关掉hud")) {
+            return call("byd_xiaodi_cabin_system", obj("action", isOff ? "hud_off" : "hud_on"), isOff ? "关闭 W-HUD" : "开启 W-HUD");
+        }
+        if (containsAny(lower, "投射到仪表", "投屏到仪表", "仪表投射", "仪表导航")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "cluster_project"), "投射到仪表盘");
+        }
+        if (containsAny(lower, "盲区影像", "盲区辅助", "转向盲区")) {
+            return call("byd_xiaodi_cabin_system", obj("action", isOff ? "blindspot_off" : "blindspot_on"), isOff ? "关闭盲区辅助" : "开启盲区辅助");
+        }
+        if (containsAny(lower, "悬浮窗", "车况胶囊", "悬浮胶囊")) {
+            return call("byd_xiaodi_cabin_system", obj("action", isOff ? "capsule_off" : "capsule_on"), isOff ? "关闭悬浮胶囊" : "开启悬浮胶囊");
+        }
+        if (containsAny(lower, "全车模块诊断", "模块诊断", "ecu诊断", "扫故障码")) {
+            return call("byd_xiaodi_cabin_system", obj("action", "module_diag"), "P挡模块只读诊断");
+        }
+
         // 4. Maintenance / energy advisor / trip ledger / sentry / telemetry / weather / cabin air.
         if (containsAny(lower, "最近行程", "行程记录", "行程统计", "能耗趋势", "电耗趋势", "7日能耗", "七日能耗",
-                "充电记录", "实际续航", "真实续航", "预估续航", "驻车掉电", "掉电统计",
+                "充电记录", "实际续航", "真实续航", "预估续航", "驻车掉电", "掉电统计", "油耗统计", "油耗",
                 "trip stats", "trip ledger", "projected range", "vampire drain", "charge history")) {
             String scope = containsAny(lower, "充电记录", "charge history") ? "charges"
                     : containsAny(lower, "掉电", "vampire drain") ? "drains"

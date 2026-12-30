@@ -55,6 +55,28 @@ public class MediaWatcher {
 
     static void kick(Context c) { if (instance != null) instance.start(); }
 
+    public static boolean hasNotificationAccess(Context c) {
+        if (c == null) return false;
+        try {
+            String flat = android.provider.Settings.Secure.getString(
+                c.getContentResolver(), "enabled_notification_listeners");
+            return flat != null && flat.contains(c.getPackageName());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean seekActiveTo(long posMs) {
+        MediaWatcher w = instance;
+        if (w == null || w.current == null) return false;
+        try {
+            w.current.getTransportControls().seekTo(Math.max(0L, posMs));
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public boolean start() {
         try {
             msm = (MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);

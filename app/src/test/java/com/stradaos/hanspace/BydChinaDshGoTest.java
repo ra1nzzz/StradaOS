@@ -1603,8 +1603,8 @@ public class BydChinaDshGoTest {
         assertFalse("values-zh/strings.xml must not contain 桌面", zhXml.contains("桌面"));
 
         String gradle = readFileUtf8(buildGradle);
-        assertTrue(gradle.contains("versionCode 97"));
-        assertTrue(gradle.contains("versionName '3.0.0'"));
+        assertTrue(gradle.contains("versionCode 98"));
+        assertTrue(gradle.contains("versionName '3.1.0'"));
         assertTrue(gradle.contains("'com.stradaos.hanspace'"));
 
         // Pure mergeAccessibilityServiceList tests
@@ -1615,6 +1615,147 @@ public class BydChinaDshGoTest {
         assertEquals("com.foo/.A:" + c, BydAdbKeeper.mergeAccessibilityServiceList("com.foo/.A", c));
         assertEquals("com.foo/.A:" + c + ":com.bar/.B",
             BydAdbKeeper.mergeAccessibilityServiceList("com.foo/.A:" + c + ":com.bar/.B", c));
+    }
+
+    public static final class DummyAcTarget {
+        public int setOk() { return 0; }
+        public int setFail() { return -2147482648; }
+        public int setDenied() { throw new SecurityException("requires BYDAUTO_AC_SET"); }
+    }
+
+    @Test
+    public void testHanSpace31BydMateParityAcFixAndPurge() throws Exception {
+        // 1. I18n reduced to zh/en defaulting to zh
+        assertEquals(2, I18n.CODES.length);
+        assertEquals("zh", I18n.CODES[0]);
+        assertEquals("en", I18n.CODES[1]);
+        assertEquals("zh", I18n.lang);
+
+        // 2. Manifest & purged assets checks
+        File mainManifest = new File("src/main/AndroidManifest.xml");
+        if (!mainManifest.exists()) mainManifest = new File("app/src/main/AndroidManifest.xml");
+        File resBase = mainManifest.getParentFile();
+        String mainXml = readFileUtf8(mainManifest);
+        assertTrue(mainXml.contains("HanFloatingCapsuleService"));
+        assertFalse(mainXml.contains("ObdActivity"));
+        assertFalse(mainXml.contains("ObdService"));
+        assertFalse(mainXml.contains("MapMark"));
+        assertFalse(mainXml.contains("stradaos://probar"));
+        assertFalse(mainXml.contains("CHANGE_WIFI_MULTICAST_STATE"));
+        assertFalse(mainXml.contains("REQUEST_DELETE_PACKAGES"));
+        assertFalse(mainXml.contains("android.intent.category.HOME"));
+
+        assertFalse(new File(resBase, "assets/carbono").exists());
+        assertFalse(new File(resBase, "assets/faro").exists());
+        assertFalse(new File(resBase, "assets/logo.png").exists());
+        assertFalse(new File(resBase, "assets/obd/dtc_es.tsv").exists());
+        assertFalse(new File(resBase, "assets/i18n/ru.txt").exists());
+        assertFalse(new File(resBase, "res/values-ru").exists());
+
+        // 3. BydReflect.callCommand return codes + permissionDenied preservation
+        BydReflect.clearCaches();
+        DummyAcTarget dummy = new DummyAcTarget();
+        String devKey = "DummyAcTestKey";
+        assertTrue(BydReflect.callCommand(dummy, devKey, "setOk", new Class<?>[0]));
+        assertFalse(BydReflect.callCommand(dummy, devKey, "setFail", new Class<?>[0]));
+        assertTrue("negative code must appear in lastError",
+            BydReflect.lastError(devKey).contains("-2147482648"));
+        BydReflect.clearCaches();
+        assertFalse(BydReflect.callCommand(dummy, devKey, "setDenied", new Class<?>[0]));
+        assertTrue(BydReflect.isPermissionDenied(devKey));
+        // Calling a missing fallback method must NOT overwrite permissionDenied or original error
+        assertFalse(BydReflect.callCommand(dummy, devKey, "nonExistentOverload", new Class<?>[0]));
+        assertTrue("permissionDenied must survive missing fallback", BydReflect.isPermissionDenied(devKey));
+        assertFalse("missing fallback must not overwrite SecurityException with 未找到方法",
+            BydReflect.lastError(devKey).contains("未找到方法"));
+
+        // 4. BydAutoServiceClient pure helpers
+        assertEquals(1, BydAutoServiceClient.seatUiToAutoserviceVal(0));
+        assertEquals(2, BydAutoServiceClient.seatUiToAutoserviceVal(1));
+        assertEquals(4, BydAutoServiceClient.seatUiToAutoserviceVal(2));
+        assertEquals(0, BydAutoServiceClient.seatRawToUiLevel(0));
+        assertEquals(1, BydAutoServiceClient.seatRawToUiLevel(2));
+        assertEquals(2, BydAutoServiceClient.seatRawToUiLevel(3));
+        assertEquals("P", BydAutoServiceClient.decodeGear(1));
+        assertEquals("R", BydAutoServiceClient.decodeGear(2));
+        assertEquals("D", BydAutoServiceClient.decodeGear(4));
+        assertNotNull(BydAutoServiceClient.describeAcReturnCode(-2147482648));
+        assertEquals("2d4e", BydAutoServiceClient.formatUtf16LeHex("中").toLowerCase(java.util.Locale.US));
+        BydAutoServiceClient.BatchData bd = BydAutoServiceClient.parseBatchResponse("OK 3 0,78 0,65535 1,0", 3);
+        assertNotNull(bd);
+        assertEquals(3, bd.statuses.length);
+        assertEquals(Integer.valueOf(78), bd.validPercent(0));
+        assertNull(bd.validPercent(1));
+        assertTrue(bd.statuses[2] != 0);
+
+        // 5. BydEnergyDataSync pure DM-i math & insights
+        assertEquals(3.5, BydEnergyDataSync.computeFuelLiters(10.0, 13.5).doubleValue(), 0.001);
+        assertNull("negative delta rejected", BydEnergyDataSync.computeFuelLiters(10.0, 9.0));
+        assertNull(">60L spike rejected", BydEnergyDataSync.computeFuelLiters(10.0, 80.0));
+        assertEquals(12.0, BydEnergyDataSync.computeHevKm(100.0, 112.0, 20.0).doubleValue(), 0.001);
+        assertEquals(5.0, BydEnergyDataSync.computeLitersPer100km(5.0, 100.0).doubleValue(), 0.001);
+        BydHal.Snapshot pSnap = snapOf("242", 80, 160, 1000, 800, 200, 0f, "P", "EV", 12.6f, 0f, false, true, 250, 20, 24, 1000L);
+        List<BydEnergyDataSync.EnergyRecord> recs = new java.util.ArrayList<BydEnergyDataSync.EnergyRecord>();
+        recs.add(new BydEnergyDataSync.EnergyRecord(1L, 0L, 1800L, 1800L, 25.0, 4.2));
+        List<String> insights = BydEnergyDataSync.buildLocalInsights(pSnap, recs, 0.6f, 7.8f);
+        assertFalse(insights.isEmpty());
+        assertTrue(insights.size() <= 5);
+
+        // 6. BydBlindSpotController 1200ms blink debouncer (1=off, 2=left, 4=right, 6=hazard)
+        BydBlindSpotController.TurnSignalDebouncer deb = new BydBlindSpotController.TurnSignalDebouncer(1200L);
+        assertEquals(BydBlindSpotController.SIDE_LEFT, deb.onRawSignal(2, 1000L));
+        assertEquals("dark phase within 1200ms holds left",
+            BydBlindSpotController.SIDE_LEFT, deb.onRawSignal(1, 1800L));
+        assertEquals("expired dark phase clears to off",
+            BydBlindSpotController.SIDE_OFF, deb.onRawSignal(1, 3100L));
+        assertEquals(BydBlindSpotController.SIDE_LEFT, deb.onRawSignal(2, 3200L));
+        assertEquals("switching sides is immediate",
+            BydBlindSpotController.SIDE_RIGHT, deb.onRawSignal(4, 3300L));
+        assertEquals("hazard cancels blind-spot card",
+            BydBlindSpotController.SIDE_OFF, deb.onRawSignal(6, 3400L));
+
+        // 7. BydClusterHudBridge display picker & HUD helpers
+        List<BydClusterHudBridge.DisplayCandidate> displays = new java.util.ArrayList<BydClusterHudBridge.DisplayCandidate>();
+        displays.add(new BydClusterHudBridge.DisplayCandidate(0, "Built-in Screen", 1000, false));
+        displays.add(new BydClusterHudBridge.DisplayCandidate(2, "App Virtual", 10123, true));
+        displays.add(new BydClusterHudBridge.DisplayCandidate(3, "xdja_cluster_display", 1000, true));
+        BydClusterHudBridge.DisplayCandidate picked = BydClusterHudBridge.pickClusterDisplay(displays);
+        assertNotNull(picked);
+        assertEquals(3, picked.displayId);
+        assertEquals(BydClusterHudBridge.TURN_LEFT, BydClusterHudBridge.mapArrowToTurnKind("←"));
+        assertEquals(BydClusterHudBridge.TURN_RIGHT, BydClusterHudBridge.mapArrowToTurnKind("右转"));
+        assertEquals(BydClusterHudBridge.TURN_UTURN, BydClusterHudBridge.mapArrowToTurnKind("掉头"));
+        assertEquals(1200, BydClusterHudBridge.parseDistanceMeters("1.2 km"));
+        assertEquals(350, BydClusterHudBridge.parseDistanceMeters("350 米"));
+
+        // 8. BydDiagnosticsManager P-gear stationary safety gate
+        assertNull(BydDiagnosticsManager.checkScanSafety(pSnap));
+        BydHal.Snapshot dSnap = snapOf("242", 80, 160, 1000, 800, 200, 0f, "D", "EV", 12.6f, 0f, false, true, 250, 20, 24, 1000L);
+        assertNotNull(BydDiagnosticsManager.checkScanSafety(dSnap));
+        BydHal.Snapshot rollingP = snapOf("242", 80, 160, 1000, 800, 200, 3.0f, "P", "EV", 12.6f, 0f, false, true, 250, 20, 24, 1000L);
+        assertNotNull(BydDiagnosticsManager.checkScanSafety(rollingP));
+
+        // 9. BydAutomationEngine templates, condition evaluator & speed safety gates
+        List<BydAutomationEngine.Rule> tpls = BydAutomationEngine.defaultTemplates();
+        assertEquals(6, tpls.size());
+        for (int i = 0; i < tpls.size(); i++) assertFalse("template must default disabled", tpls.get(i).enabled);
+        assertNotNull(BydAutomationEngine.checkSafetyGate(BydAutomationEngine.ACT_WINDOWS_VENT, Float.valueOf(125f)));
+        assertNull(BydAutomationEngine.checkSafetyGate(BydAutomationEngine.ACT_WINDOWS_VENT, Float.valueOf(60f)));
+        assertNotNull(BydAutomationEngine.checkSafetyGate(BydAutomationEngine.ACT_SUNROOF_OPEN_VENT, Float.valueOf(85f)));
+        assertNotNull(BydAutomationEngine.checkSafetyGate(BydAutomationEngine.ACT_DOOR_UNLOCK, Float.valueOf(35f)));
+        assertNotNull(BydAutomationEngine.checkSafetyGate(BydAutomationEngine.ACT_DOOR_UNLOCK, null));
+        assertNotNull(BydAutomationEngine.checkSafetyGate(BydAutomationEngine.ACT_WINDOWS_VENT, Float.valueOf(Float.NaN)));
+        assertNull(BydAutomationEngine.checkSafetyGate(BydAutomationEngine.ACT_AC_ON_22, null));
+        BydAutomationEngine.Rule socRule = new BydAutomationEngine.Rule("r1", "low soc", true,
+            BydAutomationEngine.TRG_SOC_LT, "90", BydAutomationEngine.ACT_AC_RECIRC_ON, "", 60, false);
+        assertTrue(BydAutomationEngine.evaluateCondition(socRule, pSnap));
+
+        // 10. DshGoOfflineIntent new BYDMate parity commands
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("打开HUD").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("打开盲区辅助").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("打开悬浮窗").toolName);
+        assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("执行全车模块诊断").toolName);
+        assertEquals("byd_trip_energy_ledger", DshGoOfflineIntent.match("查看油耗统计").toolName);
     }
 
     private static void assertPngMagic(java.io.File f) throws Exception {

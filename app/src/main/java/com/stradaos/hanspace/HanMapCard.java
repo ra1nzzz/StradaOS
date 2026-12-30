@@ -50,6 +50,12 @@ public class HanMapCard extends FrameLayout {
     private LinearLayout idleSearchPill;
     private HanDockIcons.IconView searchIc;
     private TextView searchTv;
+    private LinearLayout quickDestRow;
+    private TextView[] quickDestBtns;
+
+    private LinearLayout rightCtrlCol;
+    private TextView[] rightCtrlBtns;
+    private String lastHudPushKey = "";
 
     private FrameLayout retractedWrap;
     private LinearLayout retractedBar;
@@ -80,7 +86,12 @@ public class HanMapCard extends FrameLayout {
     private void buildOverlays(Cristal.Stage stage) {
         Context c = getContext();
 
-        // ── Top-Center Floating Turn HUD / Search Card ──
+        // ── Top-Center Floating Turn HUD / Search Card + Quick Dest Pills ──
+        LinearLayout topStack = new LinearLayout(c);
+        topStack.setOrientation(LinearLayout.VERTICAL);
+        topStack.setGravity(Gravity.CENTER_HORIZONTAL);
+        topStack.setClickable(false);
+
         hudCardWrap = stage != null
             ? new Cristal.Glass(c, k, 24f, light, HanSpace.glassVeil(light), stage)
             : new FrameLayout(c);
@@ -146,9 +157,57 @@ public class HanMapCard extends FrameLayout {
         idleSearchPill.addView(searchTv, sLp);
         hudCardWrap.addView(idleSearchPill, new LayoutParams(-2, -2, Gravity.CENTER));
 
+        topStack.addView(hudCardWrap, new LinearLayout.LayoutParams(-2, -2));
+
+        quickDestRow = new LinearLayout(c);
+        quickDestRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickDestRow.setGravity(Gravity.CENTER);
+        String[] qLabels = {"🏠 回家", "🏢 公司", "⚡ 快充"};
+        quickDestBtns = new TextView[qLabels.length];
+        for (int i = 0; i < qLabels.length; i++) {
+            final int idx = i;
+            TextView qb = tv(qLabels[i], 11, HanSpace.textPrimary(light), true);
+            qb.setGravity(Gravity.CENTER);
+            qb.setSingleLine(true);
+            qb.setPadding(px(12), px(6), px(12), px(6));
+            qb.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) { handleQuickDest(idx); }
+            });
+            quickDestBtns[i] = qb;
+            LinearLayout.LayoutParams qblp = new LinearLayout.LayoutParams(-2, px(30));
+            if (i > 0) qblp.leftMargin = px(6);
+            quickDestRow.addView(qb, qblp);
+        }
+        LinearLayout.LayoutParams qrlp = new LinearLayout.LayoutParams(-2, -2);
+        qrlp.topMargin = px(6);
+        topStack.addView(quickDestRow, qrlp);
+
         LayoutParams topLp = new LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         topLp.topMargin = px(8);
-        addView(hudCardWrap, topLp);
+        addView(topStack, topLp);
+
+        // ── Slim Right-Edge Floating Map Controls ──
+        rightCtrlCol = new LinearLayout(c);
+        rightCtrlCol.setOrientation(LinearLayout.VERTICAL);
+        rightCtrlCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        String[] rLabels = {"+", "−", "⌖", retractedMode ? "还原" : "全屏", "高德"};
+        rightCtrlBtns = new TextView[rLabels.length];
+        for (int i = 0; i < rLabels.length; i++) {
+            final int idx = i;
+            TextView rb = tv(rLabels[i], i >= 3 ? 10.5f : 15f, HanSpace.textPrimary(light), true);
+            rb.setGravity(Gravity.CENTER);
+            rb.setSingleLine(true);
+            rb.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) { handleRightCtrl(idx); }
+            });
+            rightCtrlBtns[i] = rb;
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(px(38), px(34));
+            if (i > 0) rlp.topMargin = px(4);
+            rightCtrlCol.addView(rb, rlp);
+        }
+        LayoutParams rcLp = new LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
+        rcLp.rightMargin = px(8);
+        addView(rightCtrlCol, rcLp);
 
         // ── Retracted-Mode Floating Controls Capsule (hidden until side cards retract) ──
         retractedWrap = stage != null
@@ -198,6 +257,9 @@ public class HanMapCard extends FrameLayout {
 
     public void setRetractedControlsVisible(final boolean visible, boolean animate) {
         this.retractedMode = visible;
+        if (rightCtrlBtns != null && rightCtrlBtns.length > 3 && rightCtrlBtns[3] != null) {
+            rightCtrlBtns[3].setText(visible ? "还原" : "全屏");
+        }
         if (retractedWrap == null) return;
         retractedWrap.animate().cancel();
         if (!animate) {
@@ -220,8 +282,8 @@ public class HanMapCard extends FrameLayout {
         }
     }
 
-    public void updateHud(String arrow, String dist, String street, String eta, int speedLimit) {
-        boolean active = (street != null && street.trim().length() > 0)
+    public void updateHud(final String arrow, final String dist, final String street, String eta, int speedLimit) {
+        final boolean active = (street != null && street.trim().length() > 0)
             || (dist != null && dist.trim().length() > 0)
             || (eta != null && eta.trim().length() > 0);
         hasHud = active;
@@ -232,13 +294,15 @@ public class HanMapCard extends FrameLayout {
             hudEtaTv.setText(eta != null ? eta : "");
             hudRow.setVisibility(VISIBLE);
             idleSearchPill.setVisibility(GONE);
-            LayoutParams lp = (LayoutParams) hudCardWrap.getLayoutParams();
+            if (quickDestRow != null) quickDestRow.setVisibility(GONE);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) hudCardWrap.getLayoutParams();
             lp.width = Math.min(px(330), Math.max(px(230), getWidth() > 0 ? getWidth() - px(24) : px(280)));
             hudCardWrap.setLayoutParams(lp);
         } else {
             hudRow.setVisibility(GONE);
             idleSearchPill.setVisibility(VISIBLE);
-            LayoutParams lp = (LayoutParams) hudCardWrap.getLayoutParams();
+            if (quickDestRow != null) quickDestRow.setVisibility(VISIBLE);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) hudCardWrap.getLayoutParams();
             lp.width = -2;
             hudCardWrap.setLayoutParams(lp);
         }
@@ -249,6 +313,28 @@ public class HanMapCard extends FrameLayout {
             speedLimitTv.setVisibility(GONE);
         }
         applyTopStyle();
+        forwardHudAsync(active, arrow, dist, street);
+    }
+
+    private void forwardHudAsync(final boolean active, final String arrow, final String dist, final String street) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        if (appCtx == null) return;
+        try {
+            if (!BydClusterHudBridge.isHudSyncEnabled(appCtx)) return;
+        } catch (Throwable ignored) {
+            return;
+        }
+        String key = active + "|" + (arrow != null ? arrow : "") + "|" + (dist != null ? dist : "") + "|" + (street != null ? street : "");
+        if (key.equals(lastHudPushKey)) return;
+        lastHudPushKey = key;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    if (active) BydClusterHudBridge.pushHudGuidance(appCtx, arrow, dist, street);
+                    else BydClusterHudBridge.clearHud(appCtx);
+                } catch (Throwable ignored) { }
+            }
+        }, "HanHudSync").start();
     }
 
     public void setLightMode(boolean light) {
@@ -266,6 +352,39 @@ public class HanMapCard extends FrameLayout {
     public void setAccentColor(int accent) {
         this.accent = accent | 0xFF000000;
         applyPalette();
+    }
+
+    private void handleQuickDest(int idx) {
+        Context c = getContext();
+        if (idx == 0) {
+            if (!ChinaCarNav.navigateHome(c)) {
+                Toast.makeText(c, "请先在高德设置「家」或搜索目的地", Toast.LENGTH_SHORT).show();
+                if (host != null) host.onOpenNavSearch();
+            }
+        } else if (idx == 1) {
+            if (!ChinaCarNav.navigateCompany(c)) {
+                Toast.makeText(c, "请先在高德设置「公司」或搜索目的地", Toast.LENGTH_SHORT).show();
+                if (host != null) host.onOpenNavSearch();
+            }
+        } else if (idx == 2) {
+            if (!ChinaCarNav.navigateChargingStation(c) && !ChinaCarNav.navigateKeyword(c, "充电站") && host != null) {
+                host.onOpenNavSearch();
+            }
+        }
+    }
+
+    private void handleRightCtrl(int idx) {
+        if (idx == 0) {
+            if (host != null) host.onZoomMap(1);
+        } else if (idx == 1) {
+            if (host != null) host.onZoomMap(-1);
+        } else if (idx == 2) {
+            if (host != null) host.onRecenterMap();
+        } else if (idx == 3) {
+            if (host != null) host.onRequestRetractToggle(!retractedMode);
+        } else if (idx == 4) {
+            if (host != null) host.onOpenAmapApp();
+        }
     }
 
     private void handleRetractedAction(int idx) {
@@ -293,8 +412,26 @@ public class HanMapCard extends FrameLayout {
 
     private void applyPalette() {
         applyTopStyle();
+        int glassBg = light ? 0xDDF2F6FC : 0xB80E1E38;
+        int rim = HanSpace.glassRim(light);
+        if (quickDestBtns != null) {
+            for (int i = 0; i < quickDestBtns.length; i++) {
+                boolean isCharge = i == 2;
+                quickDestBtns[i].setBackground(round(
+                    isCharge ? HanSpace.blendAlpha(accent, light ? 0.22f : 0.34f) : glassBg, 15, rim));
+                quickDestBtns[i].setTextColor(HanSpace.textPrimary(light));
+            }
+        }
+        if (rightCtrlBtns != null) {
+            for (int i = 0; i < rightCtrlBtns.length; i++) {
+                boolean isAmap = i == 4;
+                rightCtrlBtns[i].setBackground(round(
+                    isAmap ? HanSpace.blendAlpha(accent, light ? 0.22f : 0.38f) : glassBg, 12, rim));
+                rightCtrlBtns[i].setTextColor(HanSpace.textPrimary(light));
+            }
+        }
         if (retractedWrap != null && !(retractedWrap instanceof Cristal.Glass)) {
-            retractedWrap.setBackground(round(HanSpace.glassVeil(light), 22, HanSpace.glassRim(light)));
+            retractedWrap.setBackground(round(HanSpace.glassVeil(light), 22, rim));
         }
         if (retractedBtns != null) {
             for (int i = 0; i < retractedBtns.length; i++) {
@@ -303,7 +440,7 @@ public class HanMapCard extends FrameLayout {
                 int bg = isExpand ? accent
                     : isCharge ? HanSpace.blendAlpha(accent, light ? 0.18f : 0.28f)
                     : HanSpace.blendAlpha(light ? 0xFF0F235E : 0xFFFFFFFF, light ? 0.08f : 0.10f);
-                int stroke = isExpand ? 0x00000000 : HanSpace.glassRim(light);
+                int stroke = isExpand ? 0x00000000 : rim;
                 retractedBtns[i].setBackground(round(bg, 14, stroke));
                 retractedBtns[i].setTextColor(isExpand ? 0xFFFFFFFF : HanSpace.textPrimary(light));
             }

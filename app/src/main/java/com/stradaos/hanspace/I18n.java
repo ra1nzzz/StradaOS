@@ -21,13 +21,13 @@ import java.util.regex.Pattern;
  * tabla. En la traducción, {1}, {2}… permiten cambiar el orden. Si un texto no está en la tabla queda en español.
  */
 public class I18n {
-    static final String[] CODES = {"es", "en", "pt", "it", "de", "ms", "ar", "tr", "fr", "zh", "hu", "pl", "ru"};
-    static final String[] NAMES = {"Español", "English", "Português", "Italiano", "Deutsch", "Melayu", "العربية", "Türkçe", "Français", "中文", "Magyar", "Polski", "Русский"};
+    static final String[] CODES = {"zh", "en"};
+    static final String[] NAMES = {"简体中文", "English"};
 
-    static String lang = "es";
-    static Locale loc = new Locale("es", "CO");
-    /** Locale de los números: en árabe se usan dígitos latinos (0-9), no ٠-٩. */
-    static Locale num = loc;
+    static String lang = "zh";
+    static Locale loc = Locale.SIMPLIFIED_CHINESE;
+    /** Locale de los números: siempre dígitos latinos (0-9). */
+    static Locale num = Locale.US;
     private static final HashMap<String, String> map = new HashMap<String, String>();
     private static final List<Pat> pats = new ArrayList<Pat>();
     private static final HashMap<String, String> cache = new HashMap<String, String>();
@@ -42,21 +42,20 @@ public class I18n {
         int lit;   // letras fijas: se prueban primero los patrones más específicos
     }
 
-    /** Idioma guardado («auto», «es», «en», «pt», «it», «de», «ms», «ar», «tr», «fr», «zh», «hu»). Instalaciones anteriores a los idiomas siguen en español. */
+    /** 语言偏好（默认简体中文 zh，仅保留 zh / en）。 */
     static String pref(SharedPreferences p) {
         String v = p.getString("lang", null);
-        if (v == null) {
-            v = p.getBoolean("setup_done", false) ? "es" : "auto";
+        if (v == null || (!"en".equals(v) && !"zh".equals(v) && !"auto".equals(v))) {
+            v = "zh";
             p.edit().putString("lang", v).apply();
         }
         return v;
     }
 
-    /** Idioma del sistema si es uno de los disponibles; si no, inglés. */
+    /** 系统语言：仅英文返回 en，其余默认简体中文 zh。 */
     static String system() {
         String l = Locale.getDefault().getLanguage();
-        for (String c : CODES) if (c.equals(l)) return l;
-        return "en";
+        return "en".equals(l) ? "en" : "zh";
     }
 
     static void init(Context c, SharedPreferences p) {
@@ -65,22 +64,15 @@ public class I18n {
     }
 
     static synchronized void set(Context c, String code) {
-        if (code == null) code = "es";
+        if (!"en".equals(code)) code = "zh";
         lang = code;
         audit = c != null && c.getPackageName().endsWith(".debug");
         missed.clear();
-        loc = "en".equals(code) ? Locale.US : "pt".equals(code) ? new Locale("pt", "BR")
-            : "it".equals(code) ? Locale.ITALY : "de".equals(code) ? Locale.GERMANY
-            : "ms".equals(code) ? new Locale("ms", "MY") : "ar".equals(code) ? new Locale("ar")
-            : "tr".equals(code) ? new Locale("tr", "TR") : "fr".equals(code) ? Locale.FRANCE
-            : "zh".equals(code) ? Locale.SIMPLIFIED_CHINESE : "hu".equals(code) ? new Locale("hu", "HU")
-            : "pl".equals(code) ? new Locale("pl", "PL") : "ru".equals(code) ? new Locale("ru", "RU")
-            : new Locale("es", "CO");
-        num = "ar".equals(code) ? Locale.US : loc;
+        loc = "en".equals(code) ? Locale.US : Locale.SIMPLIFIED_CHINESE;
+        num = Locale.US;
         map.clear();
         pats.clear();
         cache.clear();
-        if ("es".equals(code)) return;
         try {
             BufferedReader r = new BufferedReader(new InputStreamReader(c.getAssets().open("i18n/" + code + ".txt"), "UTF-8"));
             String line;

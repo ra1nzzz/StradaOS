@@ -13,12 +13,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
-    <!-- 2.44: recibir el aviso de StradaOS Link por difusión en la red local -->
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-permission android:name="android.permission.GET_TASKS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-    <!-- Android 9+: «Desinstalar» desde el cajón (abre la confirmación de Android) -->
-    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- 2.47: «Abrir StradaOS al encender» en Android 10+ (sin «Mostrar sobre otras apps», Android no deja abrirse solo) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
@@ -75,22 +71,9 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- 2.51: «Volver a StradaOS» de stradaos.org/probar (anuncio visto en el navegador de la misma pantalla) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="stradaos" android:host="probar"/>
-            </intent-filter>
         </activity>
-        <!-- 2.53: marca para saber el número de la ventana de Waze o Maps (MapWin.mark); no se ve nunca -->
-        <activity android:name="com.stradaos.hanspace.MapMark" android:exported="false" android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.NoDisplay"/>
-        <activity android:name="com.stradaos.hanspace.ObdActivity" android:label="@string/obd_label"
-            android:excludeFromRecents="true" android:screenOrientation="unspecified"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"/>
-        <service android:name="com.stradaos.hanspace.ObdService" android:exported="false"/>
         <service android:name="com.stradaos.hanspace.DshGoService" android:exported="false"/>
+        <service android:name="com.stradaos.hanspace.HanFloatingCapsuleService" android:exported="false"/>
         <receiver android:name="com.stradaos.hanspace.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

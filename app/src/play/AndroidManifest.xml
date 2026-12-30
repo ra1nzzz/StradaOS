@@ -166,7 +166,6 @@
         </activity>
         <receiver android:name="com.stradaos.hanspace.BootReceiver" android:exported="true"/>
         <service android:name="com.stradaos.hanspace.MediaListener" android:exported="true"/>
-        <service android:name="com.stradaos.hanspace.ObdService" android:foregroundServiceType="connectedDevice"/>
         <!-- Play pide que la accesibilidad sea solo para personas con discapacidad: la carátula de Open Headunit
              (NotifArt) no va en Play; la música de cualquier app sigue por el acceso a notificaciones (MediaListener). -->
         <service android:name="com.stradaos.hanspace.NotifArt" tools:node="remove"/>

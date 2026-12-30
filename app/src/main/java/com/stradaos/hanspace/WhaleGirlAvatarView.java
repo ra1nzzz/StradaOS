@@ -588,25 +588,36 @@ public class WhaleGirlAvatarView extends View {
         float sp = Math.max(11f * density, Math.min(14.5f * density, w * 0.042f));
         textPaint.setTextSize(sp);
 
-        String line1 = txt;
-        String line2 = "";
-        float maxTextW = w * 0.80f;
-        if (textPaint.measureText(txt) > maxTextW && txt.length() > 10) {
-            int split = Math.min(txt.length() - 2, Math.max(8, txt.length() / 2 + 1));
-            line1 = txt.substring(0, split);
-            line2 = txt.substring(split);
+        String[] lines = new String[3];
+        int lineCount = 0;
+        float maxTextW = Math.max(40f * density, w * 0.80f);
+        String rem = txt.trim();
+        while (rem.length() > 0 && lineCount < 3) {
+            int count = textPaint.breakText(rem, true, maxTextW, null);
+            if (count <= 0) count = Math.min(rem.length(), 1);
+            if (lineCount == 2 && count < rem.length()) {
+                int cut = Math.max(1, count - 1);
+                lines[lineCount++] = rem.substring(0, cut) + "…";
+                break;
+            }
+            lines[lineCount++] = rem.substring(0, count);
+            rem = rem.substring(count).trim();
         }
+        if (lineCount == 0) return;
 
-        float w1 = textPaint.measureText(line1);
-        float w2 = line2.length() > 0 ? textPaint.measureText(line2) : 0f;
+        float maxLineW = 0f;
+        for (int i = 0; i < lineCount; i++) {
+            float lw = textPaint.measureText(lines[i]);
+            if (lw > maxLineW) maxLineW = lw;
+        }
         float padX = 14f * density;
-        float bw = Math.min(w - 16f * density, Math.max(w1, w2) + padX * 2f);
-        float bh = line2.length() > 0 ? (sp * 2.95f) : (sp * 2.15f);
+        float bw = Math.min(w - 16f * density, maxLineW + padX * 2f);
+        float bh = lineCount == 1 ? (sp * 2.15f) : (lineCount == 2 ? (sp * 2.95f) : (sp * 3.80f));
         float bx = (w - bw) * 0.5f;
         float by = 8f * density;
 
         bubbleRect.set(bx, by, bx + bw, by + bh);
-        float rad = bh * 0.44f;
+        float rad = lineCount >= 3 ? (16f * density) : (bh * 0.44f);
         bubblePaint.setColor(0xD80E2042);
         c.drawRoundRect(bubbleRect, rad, rad, bubblePaint);
 
@@ -622,11 +633,15 @@ public class WhaleGirlAvatarView extends View {
         c.drawRoundRect(bubbleRect, rad, rad, bubbleStroke);
 
         textPaint.setColor(0xFFF4F9FF);
-        if (line2.length() > 0) {
-            c.drawText(line1, w * 0.5f, by + bh * 0.42f, textPaint);
-            c.drawText(line2, w * 0.5f, by + bh * 0.78f, textPaint);
+        if (lineCount == 1) {
+            c.drawText(lines[0], w * 0.5f, by + bh * 0.62f, textPaint);
+        } else if (lineCount == 2) {
+            c.drawText(lines[0], w * 0.5f, by + bh * 0.42f, textPaint);
+            c.drawText(lines[1], w * 0.5f, by + bh * 0.78f, textPaint);
         } else {
-            c.drawText(line1, w * 0.5f, by + bh * 0.62f, textPaint);
+            c.drawText(lines[0], w * 0.5f, by + bh * 0.28f, textPaint);
+            c.drawText(lines[1], w * 0.5f, by + bh * 0.55f, textPaint);
+            c.drawText(lines[2], w * 0.5f, by + bh * 0.82f, textPaint);
         }
     }
 

@@ -196,6 +196,10 @@ public class Main extends Activity {
 
     // ───────────────────────── ciclo de vida ─────────────────────────
 
+    private boolean isBydEdition() {
+        return !BydCarActions.hasHomeCategory(this);
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -208,8 +212,11 @@ public class Main extends Activity {
         prefs = getSharedPreferences("launcher", MODE_PRIVATE);
         I18n.init(this, prefs);
         Mirage.init(this, prefs);
-        Trial.refresh(this, false);              // 2.51: interruptor de la prueba de temas (prueba.json)
-        if (Trial.theme(this) != null) h.postDelayed(trialTick, 15000);
+        boolean bydEdition = isBydEdition();
+        if (!bydEdition) {
+            Trial.refresh(this, false);
+            if (Trial.theme(this) != null) h.postDelayed(trialTick, 15000);
+        }
         LiveMapView.headingUp = prefs.getBoolean("map_heading", false);
         LiveMapView.carLow = prefs.getInt("map_car_pos", 0) == 1;
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
@@ -228,8 +235,9 @@ public class Main extends Activity {
         testHook(getIntent());
         applyTheme();
         applyAccent();
-        // escáner OBD-II: si está encendido y elegido, el monitor arranca con StradaOS (alertas aunque no se mire)
-        obdEnsure("al abrir StradaOS", false);
+        if (!bydEdition) {
+            obdEnsure("al abrir StradaOS", false);
+        }
 
         root = new FrameLayout(this) {
             @Override
@@ -246,8 +254,6 @@ public class Main extends Activity {
         };
         root.setBackgroundColor(BG);
         setContentView(root);
-        // Versión Play (targetSdk 36): desde Android 15 la ventana va siempre de borde a borde; el inicio no se mete
-        // debajo de la barra de navegación (si no se ocultó) ni del recorte de la cámara
         if (Canal.PLAY && SDK >= 35) try { Bars.edgeToEdge(this); } catch (Throwable ignored) { }
         try {
             Location ll = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
@@ -263,10 +269,11 @@ public class Main extends Activity {
         startOdo();
         try { BydAdbKeeper.applyOnBootOrLaunch(this); } catch (Throwable ignored) { }
         if ("internal".equals(prefs.getString("nav_app", null)) && Nav.restore(this)) LiveMapView.headingUp = true;
-        // mapa sin conexión: aviso al terminar la descarga y, si quedó a medias (se apagó el carro), continuarla
-        MapDownload.onFinish = new Runnable() { public void run() { onMapDownloadFinished(); } };
-        if (MapDownload.paused(this) && !prefs.getBoolean("map_dl_user_paused", false)) {
-            h.postDelayed(new Runnable() { public void run() { if (!isFinishing()) MapDownload.resume(Main.this); } }, 20000);
+        if (!bydEdition) {
+            MapDownload.onFinish = new Runnable() { public void run() { onMapDownloadFinished(); } };
+            if (MapDownload.paused(this) && !prefs.getBoolean("map_dl_user_paused", false)) {
+                h.postDelayed(new Runnable() { public void run() { if (!isFinishing()) MapDownload.resume(Main.this); } }, 20000);
+            }
         }
 
         IntentFilter f = new IntentFilter();
@@ -279,10 +286,12 @@ public class Main extends Activity {
             getContentResolver().registerContentObserver(
                 android.provider.Settings.System.getUriFor(android.provider.Settings.System.SCREEN_BRIGHTNESS), false, brightObs);
         } catch (Throwable ignored) { }
-        try {
-            getContentResolver().registerContentObserver(android.provider.Settings.System.getUriFor(Fyt.CAR_MODE), false, lightsObs);
-        } catch (Throwable ignored) { }
-        startFyt();
+        if (!bydEdition) {
+            try {
+                getContentResolver().registerContentObserver(android.provider.Settings.System.getUriFor(Fyt.CAR_MODE), false, lightsObs);
+            } catch (Throwable ignored) { }
+            startFyt();
+        }
         DshGoCarBinder.bind(this);
         startByd();
         if (prefs.getBoolean("dshgo_enabled", false) || bydOn()) DshGoService.ensureStarted(this);
@@ -318,42 +327,48 @@ public class Main extends Activity {
         bt = new BtBridge(this, new BtBridge.Listener() {
             public void onBtState(NowPlaying.Track t) { showTrack(t); }
         });
-        try {
-            hcn = new Hcn(this, new NowPlaying.Listener() {
-                public void onTrack(NowPlaying.Track t) { showTrack(t); }
-            });
-            hcn.start();   // en cualquier otra pantalla no hace nada
-        } catch (Throwable e) { hcn = null; }
-        clwBt = BtBridge.available(this);
+        if (!bydEdition) {
+            try {
+                hcn = new Hcn(this, new NowPlaying.Listener() {
+                    public void onTrack(NowPlaying.Track t) { showTrack(t); }
+                });
+                hcn.start();
+            } catch (Throwable e) { hcn = null; }
+        }
+        clwBt = !bydEdition && BtBridge.available(this);
         prefs.registerOnSharedPreferenceChangeListener(backupWatch);
         try {
             IntentFilter sf = new IntentFilter(Intent.ACTION_SCREEN_OFF);
             sf.addAction(Intent.ACTION_SCREEN_ON);
             registerReceiver(screenReceiver, sf);
         } catch (Throwable ignored) { }
-        maybeWelcomeAtBoot();
+        if (!bydEdition) {
+            maybeWelcomeAtBoot();
+        }
         maybeBootApp();
         Dlg.open = 0;
         Dlg.onChange = new Runnable() { public void run() { winCheck(); } };
-        if (MapWin.possible()) {
+        if (!bydEdition && MapWin.possible()) {
             root.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
                 public void onGlobalLayout() { winCheck(); }
             });
             winBoot(1500);
         }
-        bt.onPhoneStarted = new Runnable() { public void run() { onPhoneStartedBt(); } };
-        bt.onLost = new Runnable() { public void run() { btRouted = false; } };
-        h.postDelayed(btTicker, 3000);
-        try {
-            IntentFilter bf = new IntentFilter("android.bluetooth.device.action.ACL_CONNECTED");
-            bf.addAction("android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED");
-            registerReceiver(btConnReceiver, bf);
-        } catch (Throwable ignored) { }
-        try {
-            IntentFilter of = new IntentFilter("android.bluetooth.adapter.action.STATE_CHANGED");
-            of.addAction("android.bluetooth.device.action.ACL_CONNECTED");
-            registerReceiver(obdBtReceiver, of);
-        } catch (Throwable ignored) { }
+        if (!bydEdition) {
+            bt.onPhoneStarted = new Runnable() { public void run() { onPhoneStartedBt(); } };
+            bt.onLost = new Runnable() { public void run() { btRouted = false; } };
+            h.postDelayed(btTicker, 3000);
+            try {
+                IntentFilter bf = new IntentFilter("android.bluetooth.device.action.ACL_CONNECTED");
+                bf.addAction("android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED");
+                registerReceiver(btConnReceiver, bf);
+            } catch (Throwable ignored) { }
+            try {
+                IntentFilter of = new IntentFilter("android.bluetooth.adapter.action.STATE_CHANGED");
+                of.addAction("android.bluetooth.device.action.ACL_CONNECTED");
+                registerReceiver(obdBtReceiver, of);
+            } catch (Throwable ignored) { }
+        }
     }
 
     // ───────────────────────── audio Bluetooth ─────────────────────────
@@ -546,9 +561,15 @@ public class Main extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (Trial.theme(this) != null) { h.removeCallbacks(trialTick); h.post(trialTick); }   // 2.51
-        if (pinAsk != null) h.post(new Runnable() { public void run() { askPin(); } });   // 2.56
-        trialPollNow();   // 2.51: volvió del navegador o del celular con la prueba pedida
+        boolean bydEdition = isBydEdition();
+        if (bydEdition) {
+            try { HanFloatingCapsuleService.hide(this); } catch (Throwable ignored) { }
+        }
+        if (!bydEdition) {
+            if (Trial.theme(this) != null) { h.removeCallbacks(trialTick); h.post(trialTick); }
+            if (pinAsk != null) h.post(new Runnable() { public void run() { askPin(); } });
+            trialPollNow();
+        }
         resumed = true;
         front = true;
         if (winHeld) {
@@ -556,9 +577,11 @@ public class Main extends Activity {
             if (winShown && SDK < 29 && SystemClock.elapsedRealtime() - winTouchAt > 1200) { h.removeCallbacks(winClosed); h.postDelayed(winClosed, 900); }
         }
         if (videoCard != null) videoCard.onResume();
-        Obd.addListener(obdWatch);
-        obdEnsure("de vuelta en StradaOS", true);
-        try { odoFromObd(); } catch (Throwable ignored) { }   // lo recorrido con el escáner mientras StradaOS estaba detrás
+        if (!bydEdition) {
+            Obd.addListener(obdWatch);
+            obdEnsure("de vuelta en StradaOS", true);
+            try { odoFromObd(); } catch (Throwable ignored) { }
+        }
         if (homeFixing && SDK < 29) h.postDelayed(new Runnable() { public void run() { homeResult(); } }, 700);
         immersive();
         if (SDK >= 23 && !askedPerms) {
@@ -768,6 +791,9 @@ public class Main extends Activity {
         resumed = false;
         front = false;
         if (videoCard != null) videoCard.onPause();
+        if (isBydEdition() && !isFinishing()) {
+            try { HanFloatingCapsuleService.showIfAllowed(this); } catch (Throwable ignored) { }
+        }
         Obd.removeListener(obdWatch);
         if (obdDlg != null) obdDlg.stopDiscovery();
         h.removeCallbacks(idleRun);
@@ -1675,6 +1701,12 @@ public class Main extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        if (event != null && event.getRepeatCount() == 0
+                && keyCode == android.view.KeyEvent.KEYCODE_VOLUME_MUTE
+                && BydAutomationEngine.isVolumeKnobPauseEnabled(this)) {
+            sendMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            return true;
+        }
         if (prefs != null && event != null && event.getRepeatCount() == 0
                 && prefs.getBoolean(BydCabinAutomation.PREF_SW_VOICE_ASSIST, bydOn())) {
             // 231=KEYCODE_VOICE_ASSIST (API 23+), 219=KEYCODE_ASSIST (API 16+), 84=KEYCODE_SEARCH,
@@ -4196,7 +4228,18 @@ public class Main extends Activity {
         // #37: la pantalla no recuerda ninguna ubicación buena (o solo el 0,0): se usa la última que guardó StradaOS.
         // Solo ubica el mapa; no pasa por la navegación para no recalcular con una posición vieja.
         Location sv = savedLoc();
-        if (sv == null) return;
+        if (sv == null) {
+            if (isBydEdition()) {
+                double defLat = 22.5431, defLon = 114.0579;
+                if (Double.isNaN(wLat) || Double.isNaN(wLon)) { wLat = defLat; wLon = defLon; }
+                if (liveMap != null && !liveMap.hasFix()) {
+                    liveMap.setPosition(defLat, defLon, Float.NaN, 0);
+                    liveMap.setVisibility(View.VISIBLE);
+                    updateMapTag();
+                }
+            }
+            return;
+        }
         if (Double.isNaN(wLat) || Double.isNaN(wLon)) { wLat = sv.getLatitude(); wLon = sv.getLongitude(); }
         if (liveMap != null && !liveMap.hasFix()) {
             liveMap.setPosition(sv.getLatitude(), sv.getLongitude(), Float.NaN, 0);
@@ -5234,7 +5277,7 @@ public class Main extends Activity {
             if (!prefs.contains("map_tilt")) LiveMapView.tilt3d = true;
             liveMap = new LiveMapView(this, s, 0);
             liveMap.soft = false;
-            liveMap.setOwnButtons(true);
+            liveMap.setOwnButtons(false);
             liveMap.setDragExplores(true);
             liveMap.exploreListener = new LiveMapView.Listener() {
                 public void onExplore(boolean on) {
@@ -5260,11 +5303,20 @@ public class Main extends Activity {
         }
         hanSpaceView = new HanSpaceView(this, s, vertical, LIGHT, RED);
         hanSpaceView.setHost(new HanSpaceView.Host() {
-            public void onOpenSettings() { openSettings(); }
-            public void onOpenApps() { openDrawer(); }
+            public void onOpenSettings() {
+                if (hanSpaceView != null) hanSpaceView.openSettingsSheet(0);
+                else openSettings();
+            }
+            public void onOpenApps() {
+                if (hanSpaceView != null) hanSpaceView.openAppCenterSheet();
+                else openDrawer();
+            }
             public void onOpenBydCockpit() { openBydCockpit(); }
             public void onOpenDshGoPanel() { openDshGoPanel(); }
-            public void onOpenNavSearch() { openNavSearch(); }
+            public void onOpenNavSearch() {
+                if (hanSpaceView != null) hanSpaceView.openNavSheet();
+                else openNavSearch();
+            }
             public void onOpenAmapApp() {
                 String p = firstInstalled(NAV_PKGS);
                 if (p != null) launchPkg(p);
@@ -5316,6 +5368,9 @@ public class Main extends Activity {
             }
             public void onReturnFactoryHome() {
                 openFactoryLauncher();
+            }
+            public void onRunInternalSearch(String query) {
+                openNavSearch();
             }
         });
         hanSpaceView.attachMapView(liveMap);

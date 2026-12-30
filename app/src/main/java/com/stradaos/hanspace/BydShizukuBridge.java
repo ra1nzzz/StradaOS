@@ -275,6 +275,21 @@ public final class BydShizukuBridge {
         }
     }
 
+    public static boolean isReady(Context ctx) {
+        return isBinderAlive() && isPermissionGranted();
+    }
+
+    public static IRemoteProcess openInteractiveProcess(String cmd) {
+        if (!isPermissionGranted()) return null;
+        IShizukuService svc = service;
+        if (svc == null) return null;
+        try {
+            return svc.newProcess(new String[]{"sh", "-c", cmd}, null, null);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     public static ShellResult execShell(String cmd) {
         if (!isPermissionGranted()) {
             return new ShellResult(-1, "Shizuku 未就绪或未授权");

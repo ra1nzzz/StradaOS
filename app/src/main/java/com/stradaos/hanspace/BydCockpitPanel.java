@@ -48,6 +48,12 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         void onClosed();
     }
 
+    private static final int ACCENT = 0xFF0A84FF;
+    private static final int PANEL_DARK = 0xEE0B172B;
+    private static final int PANEL_LIGHT = 0xF4EEF4FC;
+    private static final int RIM_DARK = 0x4088CCFF;
+    private static final int RIM_LIGHT = 0x220F235E;
+
     private static final String[] TABS = {
         "三电与胎压",
         "空调座椅绿净",
@@ -110,9 +116,9 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(px(18), px(14), px(18), px(14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor((Main.CARD & 0x00FFFFFF) | (Main.LIGHT ? 0xF2000000 : 0xEC000000));
+        bg.setColor(Main.LIGHT ? PANEL_LIGHT : PANEL_DARK);
         bg.setCornerRadius(px(24));
-        bg.setStroke(Math.max(1, px(1)), Main.LIGHT ? 0x16000000 : 0x22FFFFFF);
+        bg.setStroke(Math.max(1, px(1)), Main.LIGHT ? RIM_LIGHT : RIM_DARK);
         sheet.setBackground(bg);
         sheet.setClickable(true);
         addView(sheet, buildSheetLayoutParams());
@@ -401,6 +407,10 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             modeBadge.setText("演示沙盒");
             modeBadge.setBackground(round(ObdDialogs.AMBER, 12));
             modeBadge.setTextColor(0xFF1A1400);
+        } else if (s.shizukuAutoserviceActive) {
+            modeBadge.setText("Shizuku 直连");
+            modeBadge.setBackground(round(ObdDialogs.GOOD, 12));
+            modeBadge.setTextColor(0xFFFFFFFF);
         } else if (s.hardwareDetected && s.deniedDeviceCount == 0) {
             modeBadge.setText("真机已连接");
             modeBadge.setBackground(round(ObdDialogs.GOOD, 12));
@@ -419,7 +429,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     private void updateTabStyles() {
         for (int i = 0; i < tabViews.length; i++) {
             boolean sel = i == activeTab;
-            tabViews[i].setBackground(round(sel ? Main.RED : 0x00000000, 10));
+            tabViews[i].setBackground(round(sel ? ACCENT : 0x00000000, 10));
             tabViews[i].setTextColor(sel ? 0xFFFFFFFF : Main.SOFT);
         }
     }
@@ -468,7 +478,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         // 行驶状态与双里程
         LinearLayout driveCard = card("行驶状态与 DM-i 双里程");
         LinearLayout dr = new LinearLayout(getContext());
-        dr.addView(chipInfo("挡位", s.gear != null ? s.gear : "—", Main.RED), new LinearLayout.LayoutParams(0, -2, 1));
+        dr.addView(chipInfo("挡位", s.gear != null ? s.gear : "—", ACCENT), new LinearLayout.LayoutParams(0, -2, 1));
         dr.addView(chipInfo("车速", s.speedKmh != null ? String.format(Locale.US, "%.0f km/h", s.speedKmh) : "—", Main.TEXT), weightLp(1, 8));
         dr.addView(chipInfo("总里程", fmtInt(s.totalOdoKm, " km"), Main.TEXT), weightLp(1, 8));
         dr.addView(chipInfo("HEV/EV", (s.hevOdoKm != null ? s.hevOdoKm : "—") + "/" + (s.evOdoKm != null ? s.evOdoKm : "—"), Main.SOFT), weightLp(1, 8));
@@ -534,6 +544,30 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         advMsg.setLineSpacing(px(3), 1f);
         advCard.addView(advMsg, topLp(6));
         content.addView(advCard, topLp(10));
+
+        // 刀片电池 BMS 与 DM-i 动力深度遥测
+        LinearLayout bmsCard = card("刀片电池 BMS 与 DM-i 动力深度遥测");
+        String cellStr = (s.cellMaxMv != null && s.cellMinMv != null)
+            ? (s.cellMaxMv + "/" + s.cellMinMv + "mV (Δ" + (s.cellMaxMv.intValue() - s.cellMinMv.intValue()) + ")")
+            : "—";
+        String bTempStr = (s.batTempMaxC != null || s.batTempMinC != null)
+            ? ((s.batTempMinC != null ? s.batTempMinC : "—") + "~" + (s.batTempMaxC != null ? s.batTempMaxC : "—") + "°C")
+            : "—";
+        String fuelStr = (s.fuelPct != null ? s.fuelPct + "%" : "—")
+            + (s.fuelTotalL != null ? String.format(Locale.US, " / 累计 %.1fL", s.fuelTotalL.floatValue()) : "");
+        String ambStr = (s.cabinTempC != null ? "内" + s.cabinTempC + "°" : "内—")
+            + " / " + (s.outsideTempC != null ? "外" + s.outsideTempC + "°" : "外—");
+        LinearLayout br1 = new LinearLayout(getContext());
+        br1.addView(chipInfo("剩余电量", s.remainKwh != null ? String.format(Locale.US, "%.1f kWh", s.remainKwh.floatValue()) : "—", ACCENT), new LinearLayout.LayoutParams(0, -2, 1));
+        br1.addView(chipInfo("SOH 估算", s.sohEstPct != null ? s.sohEstPct + "%" : "—", ObdDialogs.GOOD), weightLp(1, 8));
+        br1.addView(chipInfo("电芯极值", cellStr, Main.TEXT), weightLp(1, 8));
+        LinearLayout br2 = new LinearLayout(getContext());
+        br2.addView(chipInfo("电池温度", bTempStr, Main.TEXT), new LinearLayout.LayoutParams(0, -2, 1));
+        br2.addView(chipInfo("油量/累计", fuelStr, Main.TEXT), weightLp(1, 8));
+        br2.addView(chipInfo("发动机/温区", (s.engineRpm != null ? s.engineRpm + " rpm" : "0 rpm") + " · " + ambStr, Main.SOFT), weightLp(1, 8));
+        bmsCard.addView(br1, topLp(8));
+        bmsCard.addView(br2, topLp(8));
+        content.addView(bmsCard, topLp(10));
 
         // 四轮胎压图卡
         LinearLayout tyreCard = card("四轮胎压监测 · " + BydHanDmiProfile.TYRE_SPEC + "（冷态目标 2.5 bar / 250 kPa）");
@@ -1229,7 +1263,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
 
     private View seatBtn(String label, final int level, final boolean heating, final int seat) {
         String lvTxt = level == 0 ? "关" : level == 1 ? "低" : "高";
-        int bg = level == 0 ? Main.BTN : (heating ? Main.RED : 0xFF1F7AE0);
+        int bg = level == 0 ? Main.BTN : (heating ? 0xFFE06C3A : ACCENT);
         int fg = level == 0 ? Main.TEXT : 0xFFFFFFFF;
         TextView b = pill(label + "：" + lvTxt, bg, fg);
         b.setOnClickListener(new OnClickListener() {
@@ -1359,7 +1393,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     }
 
     private TextView toggleBtn(String text, boolean active, OnClickListener listener) {
-        TextView b = pill(text, active ? Main.RED : Main.BTN, active ? 0xFFFFFFFF : Main.TEXT);
+        TextView b = pill(text, active ? ACCENT : Main.BTN, active ? 0xFFFFFFFF : Main.TEXT);
         b.setOnClickListener(listener);
         return b;
     }

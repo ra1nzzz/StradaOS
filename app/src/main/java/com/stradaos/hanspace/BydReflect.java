@@ -202,18 +202,71 @@ public final class BydReflect {
                                    Class<?>[] paramTypes, Object... args) {
         if (target == null || methodName == null) return false;
         String clsName = target.getClass().getName();
+        String key = deviceKey != null ? deviceKey : clsName;
         Method m = findMethod(target.getClass(), methodName, paramTypes);
         if (m == null) {
-            recordStatus(deviceKey != null ? deviceKey : clsName, clsName, true, false,
-                "未找到方法: " + methodName);
+            // Do not overwrite an earlier real permission/invocation error with "未找到方法"
+            DeviceStatus prev = STATUS_MAP.get(key);
+            if (prev == null || (!prev.permissionDenied && (prev.lastError == null || prev.lastError.length() == 0))) {
+                recordStatus(key, clsName, true, false, "未找到方法: " + methodName);
+            }
             return false;
         }
         try {
             m.invoke(target, args);
-            recordStatus(deviceKey != null ? deviceKey : clsName, clsName, true, false, "");
+            recordStatus(key, clsName, true, false, "");
             return true;
         } catch (Throwable t) {
-            handleError(deviceKey != null ? deviceKey : clsName, clsName, true, t);
+            handleError(key, clsName, true, t);
+            return false;
+        }
+    }
+
+    /**
+     * Calls a BYD SDK setter method that returns an int status code (0 or 5 = accepted;
+     * negative values = AC_COMMAND_FAILED/BUSY/TIMEOUT/INVALID_VALUE).
+     * Void-returning methods are treated as accepted when no exception is thrown.
+     */
+    public static boolean callCommand(Object target, String deviceKey, String methodName,
+                                      Class<?>[] paramTypes, Object... args) {
+        if (target == null || methodName == null) return false;
+        String clsName = target.getClass().getName();
+        String key = deviceKey != null ? deviceKey : clsName;
+        Method m = findMethod(target.getClass(), methodName, paramTypes);
+        if (m == null) {
+            DeviceStatus prev = STATUS_MAP.get(key);
+            if (prev == null || (!prev.permissionDenied && (prev.lastError == null || prev.lastError.length() == 0))) {
+                recordStatus(key, clsName, true, false, "未找到方法: " + methodName);
+            }
+            return false;
+        }
+        try {
+            Object val = m.invoke(target, args);
+            if (val instanceof Number) {
+                int code = ((Number) val).intValue();
+                if (code == 0 || code == 5) {
+                    recordStatus(key, clsName, true, false, "");
+                    return true;
+                }
+                if (code == 1 && !"ac.BYDAutoAcDevice".equals(key)) {
+                    recordStatus(key, clsName, true, false, "");
+                    return true;
+                }
+                String desc = "ac.BYDAutoAcDevice".equals(key)
+                    ? BydAutoServiceClient.describeAcReturnCode(code)
+                    : ("返回码 " + code);
+                recordStatus(key, clsName, true, false, methodName + " 执行失败：" + desc);
+                return false;
+            }
+            if (val instanceof Boolean) {
+                boolean ok = ((Boolean) val).booleanValue();
+                recordStatus(key, clsName, true, false, ok ? "" : (methodName + " 返回 false"));
+                return ok;
+            }
+            recordStatus(key, clsName, true, false, "");
+            return true;
+        } catch (Throwable t) {
+            handleError(key, clsName, true, t);
             return false;
         }
     }

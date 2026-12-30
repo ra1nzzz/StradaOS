@@ -1108,6 +1108,37 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             put(o, "message", ok ? "已为您转交给原车「你好小迪」。" : "当前环境未检测到原车「你好小迪」语音组件。");
             return o;
         }
+        if ("hud_on".equals(action) || "hud_off".equals(action)) {
+            boolean on = "hud_on".equals(action);
+            BydClusterHudBridge.setHudSyncEnabled(app, on);
+            return opToJson(BydClusterHudBridge.setHudMasterSwitch(app, on));
+        }
+        if ("cluster_project".equals(action)) {
+            String pkg = args.optString("pkg", "com.autonavi.amapauto");
+            return opToJson(BydClusterHudBridge.projectAppToCluster(app, pkg));
+        }
+        if ("blindspot_on".equals(action) || "blindspot_off".equals(action)) {
+            boolean on = "blindspot_on".equals(action);
+            BydBlindSpotController.setEnabled(app, on);
+            put(o, "ok", true);
+            put(o, "message", on ? "已开启转向灯盲区辅助提示。" : "已关闭转向灯盲区辅助提示。");
+            return o;
+        }
+        if ("capsule_on".equals(action) || "capsule_off".equals(action)) {
+            boolean on = "capsule_on".equals(action);
+            HanFloatingCapsuleService.setEnabled(app, on);
+            put(o, "ok", true);
+            put(o, "message", on ? "已开启后台悬浮车况胶囊（切出汉Space 时自动显示）。" : "已关闭后台悬浮车况胶囊。");
+            return o;
+        }
+        if ("module_diag".equals(action)) {
+            BydDiagnosticsManager.ScanReport rep = BydDiagnosticsManager.runManualScan(app);
+            put(o, "ok", rep.ok);
+            put(o, "message", rep.ok
+                ? ("模块诊断完成：" + rep.respondingCount + "/" + rep.totalCount + " 响应正常。" + (rep.alerts.isEmpty() ? "" : " " + rep.alerts.get(0)))
+                : rep.blockedReason);
+            return o;
+        }
         BydHal.Snapshot s = snap();
         put(o, "ok", true);
         put(o, "ambient_light_on", s.ambientLightOn);

@@ -47,7 +47,8 @@ public final class HanDockIcons {
         ARROW_STRAIGHT,
         ARROW_LEFT,
         ARROW_RIGHT,
-        ARROW_UTURN
+        ARROW_UTURN,
+        BOLT
     }
 
     private HanDockIcons() { }
@@ -393,6 +394,16 @@ public final class HanDockIcons {
                 p.moveTo(5.2f, 13.2f);
                 p.lineTo(8.5f, 16.8f);
                 p.lineTo(11.8f, 13.2f);
+                c.drawPath(p, st);
+                break;
+            case BOLT:
+                p.moveTo(13.5f, 3.5f);
+                p.lineTo(6.5f, 13f);
+                p.lineTo(12f, 13f);
+                p.lineTo(10.5f, 20.5f);
+                p.lineTo(17.5f, 11f);
+                p.lineTo(12f, 11f);
+                p.close();
                 c.drawPath(p, st);
                 break;
             default:

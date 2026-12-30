@@ -147,6 +147,43 @@ public final class BydHal {
         public final Boolean trunkOpen;
         public final Boolean mirrorsFolded;
 
+        // HanSpace 3.1 (BYDMate clean-room parity) 扩展字段（可空，向后兼容）
+        public Integer fuelPct;
+        public Float fuelTotalL;
+        public Integer engineRpm;
+        public Integer cellMaxMv;
+        public Integer cellMinMv;
+        public Integer batTempMaxC;
+        public Integer batTempMinC;
+        public Float remainKwh;
+        public Integer sohEstPct;
+        public Integer cabinTempC;
+        public Integer outsideTempC;
+        public Integer turnSignal; // 1=off, 2=left, 4=right, 6=hazard
+        public boolean shizukuAutoserviceActive;
+
+        public Snapshot withExtended(Integer fuelPct, Float fuelTotalL, Integer engineRpm,
+                                     Integer cellMaxMv, Integer cellMinMv,
+                                     Integer batTempMaxC, Integer batTempMinC,
+                                     Float remainKwh, Integer sohEstPct,
+                                     Integer cabinTempC, Integer outsideTempC,
+                                     Integer turnSignal, boolean shizukuAutoserviceActive) {
+            this.fuelPct = fuelPct;
+            this.fuelTotalL = fuelTotalL;
+            this.engineRpm = engineRpm;
+            this.cellMaxMv = cellMaxMv;
+            this.cellMinMv = cellMinMv;
+            this.batTempMaxC = batTempMaxC;
+            this.batTempMinC = batTempMinC;
+            this.remainKwh = remainKwh;
+            this.sohEstPct = sohEstPct;
+            this.cabinTempC = cabinTempC;
+            this.outsideTempC = outsideTempC;
+            this.turnSignal = turnSignal;
+            this.shizukuAutoserviceActive = shizukuAutoserviceActive;
+            return this;
+        }
+
         public Snapshot(boolean hardwareDetected, boolean demoMode, String trim, String vin,
                         Integer socPct, Integer sohPct, Integer evRangeKm, Integer fuelRangeKm,
                         Integer totalOdoKm, Integer evOdoKm, Integer hevOdoKm, Float speedKmh,
@@ -328,6 +365,17 @@ public final class BydHal {
         boolean cabinLightOn = false;
         boolean trunkOpen = false;
         boolean mirrorsFolded = false;
+        int fuelPct = 68;
+        float fuelTotalL = 214.6f;
+        int engineRpm = 0;
+        int cellMaxMv = 3318;
+        int cellMinMv = 3307;
+        int batTempMaxC = 28;
+        int batTempMinC = 25;
+        float remainKwh = 14.3f;
+        int cabinTempC = 23;
+        int outsideTempC = 24;
+        int turnSignal = 1; // 1=off, 2=left, 4=right, 6=hazard
     }
 
     private static final Object LOCK = new Object();
@@ -461,6 +509,12 @@ public final class BydHal {
             try {
                 BydSentryTelemetry.getInstance(c).onSnapshot(c, s, s.timestampMs);
             } catch (Throwable ignored) { }
+            try {
+                BydBlindSpotController.onSnapshot(c, s);
+            } catch (Throwable ignored) { }
+            try {
+                BydAutomationEngine.getInstance(c).onSnapshot(c, s);
+            } catch (Throwable ignored) { }
         }
         lastSnapshot = s;
         return s;
@@ -535,81 +589,109 @@ public final class BydHal {
     // ───────────────────────── 空调控制 ─────────────────────────
 
     public static OpResult setAcPower(Context c, boolean on) {
+        String okMsg = on ? "空调已开启" : "空调已关闭";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.acOn = on; }
-            return finishDemo(c, on ? "空调已开启（演示）" : "空调已关闭（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_POWER, on ? 1 : 0, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, on ? "start" : "stop",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, on ? "start" : "stop",
             new Class<?>[]{int.class}, Integer.valueOf(SOURCE_APP));
-        return fromReflect(DEV_AC, ok, on ? "空调已开启" : "空调已关闭");
+        if (!ok && !BydReflect.isPermissionDenied(DEV_AC)) {
+            ok = BydReflect.callCommand(dev, DEV_AC, on ? "start" : "stop",
+                new Class<?>[]{int.class}, Integer.valueOf(0));
+        }
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     public static OpResult setRearAcPower(Context c, boolean on) {
+        String okMsg = on ? "后排空调已开启" : "后排空调已关闭";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.rearAcOn = on; }
-            return finishDemo(c, on ? "后排空调已开启（演示）" : "后排空调已关闭（演示）");
+            return finishDemo(c, okMsg + "（演示）");
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, on ? "startRearAc" : "stopRearAc",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, on ? "startRearAc" : "stopRearAc",
             new Class<?>[]{int.class}, Integer.valueOf(SOURCE_APP));
-        return fromReflect(DEV_AC, ok, on ? "后排空调已开启" : "后排空调已关闭");
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     public static OpResult setAcControlMode(Context c, int mode) {
         int m = mode == 0 ? 0 : 1;
+        String okMsg = m == 0 ? "空调自动模式" : "空调手动模式";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.acControlMode = m; }
-            return finishDemo(c, m == 0 ? "空调切至自动模式（演示）" : "空调切至手动模式（演示）");
+            return finishDemo(c, (m == 0 ? "空调切至自动模式" : "空调切至手动模式") + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_CTRL_MODE, m, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, "setAcControlMode",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcControlMode",
             new Class<?>[]{int.class, int.class}, Integer.valueOf(SOURCE_APP), Integer.valueOf(m));
-        return fromReflect(DEV_AC, ok, m == 0 ? "空调自动模式" : "空调手动模式");
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     public static OpResult setAcTemp(Context c, int zone, int tempC) {
         int t = clamp(tempC, BydHanDmiProfile.AC_MIN_TEMP_C, BydHanDmiProfile.AC_MAX_TEMP_C);
         int z = zone == 2 ? 2 : 1;
+        String okMsg = (z == 2 ? "副驾温度 " : "主驾温度 ") + t + "°C";
         if (isDemoMode(c)) {
             synchronized (LOCK) {
                 if (z == 2) DEMO.acTempRightC = t;
                 else DEMO.acTempLeftC = t;
                 DEMO.acOn = true;
             }
-            return finishDemo(c, (z == 2 ? "副驾温度 " : "主驾温度 ") + t + "°C（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            int fid = z == 2 ? BydAutoServiceClient.FID_W_AC_TEMP_DEPUTY : BydAutoServiceClient.FID_W_AC_TEMP_MAIN;
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, fid, t, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, "setAcTemperature",
+        // Official BYDAutoAcDevice signature strictly takes 4 ints: (zone, value, source, unit).
+        // Do NOT fall back to a bogus 3-int overload (which overwrote SecurityException with "未找到方法").
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcTemperature",
             new Class<?>[]{int.class, int.class, int.class, int.class},
             Integer.valueOf(z), Integer.valueOf(t), Integer.valueOf(SOURCE_APP), Integer.valueOf(1));
-        if (!ok) {
-            ok = BydReflect.callVoid(dev, DEV_AC, "setAcTemperature",
-                new Class<?>[]{int.class, int.class, int.class},
-                Integer.valueOf(z), Integer.valueOf(t), Integer.valueOf(SOURCE_APP));
-        }
-        return fromReflect(DEV_AC, ok, (z == 2 ? "副驾温度 " : "主驾温度 ") + t + "°C");
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     public static OpResult setAcWindLevel(Context c, int level) {
         int lv = clamp(level, BydHanDmiProfile.AC_MIN_WIND, BydHanDmiProfile.AC_MAX_WIND);
+        String okMsg = "风量 " + lv + " 档";
         if (isDemoMode(c)) {
             synchronized (LOCK) {
                 DEMO.acWindLevel = lv;
                 DEMO.acControlMode = 1;
                 DEMO.acOn = true;
             }
-            return finishDemo(c, "风量 " + lv + " 档（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            // Bypasses BYD SDK's broken setAcWindLevel() on DiLink 4.0 by writing fid 501219340 directly
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_WIND_LEVEL, lv, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, "setAcWindLevel",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcWindLevel",
             new Class<?>[]{int.class, int.class}, Integer.valueOf(SOURCE_APP), Integer.valueOf(lv));
-        return fromReflect(DEV_AC, ok, "风量 " + lv + " 档");
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     public static OpResult setAcWindMode(Context c, int mode) {
@@ -618,54 +700,78 @@ public final class BydHal {
             synchronized (LOCK) { DEMO.acWindMode = m; }
             return finishDemo(c, "吹风模式已切换（演示）");
         }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_WIND_MODE, m, "吹风模式已切换 (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
+        }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, "setAcWindMode",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcWindMode",
             new Class<?>[]{int.class, int.class}, Integer.valueOf(SOURCE_APP), Integer.valueOf(m));
         return fromReflect(DEV_AC, ok, "吹风模式已切换");
     }
 
     public static OpResult setAcCycle(Context c, boolean recirculate) {
         int mode = recirculate ? 1 : 0;
+        String okMsg = recirculate ? "已切换内循环" : "已切换外循环";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.acCycleMode = mode; }
-            return finishDemo(c, recirculate ? "已切换内循环（演示）" : "已切换外循环（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_CYCLE_MODE, mode, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, "setAcCycleMode",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcCycleMode",
             new Class<?>[]{int.class, int.class}, Integer.valueOf(SOURCE_APP), Integer.valueOf(mode));
-        return fromReflect(DEV_AC, ok, recirculate ? "已切换内循环" : "已切换外循环");
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     public static OpResult setAcDefrost(Context c, boolean front, boolean on) {
         int area = front ? 1 : 2;
         int state = on ? 1 : 0;
+        String okMsg = (front ? "前除霜" : "后除霜") + (on ? "已开启" : "已关闭");
         if (isDemoMode(c)) {
             synchronized (LOCK) {
                 if (front) DEMO.acDefrostFront = on;
                 else DEMO.acDefrostRear = on;
             }
-            return finishDemo(c, (front ? "前除霜" : "后除霜") + (on ? "已开启（演示）" : "已关闭（演示）"));
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            int fid = front ? BydAutoServiceClient.FID_W_AC_DEFROST_FRONT : BydAutoServiceClient.FID_W_AC_DEFROST_REAR;
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, fid, state, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, "setAcDefrostState",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcDefrostState",
             new Class<?>[]{int.class, int.class, int.class},
             Integer.valueOf(SOURCE_APP), Integer.valueOf(area), Integer.valueOf(state));
-        return fromReflect(DEV_AC, ok, (front ? "前除霜" : "后除霜") + (on ? "已开启" : "已关闭"));
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     public static OpResult setAcVentilation(Context c, boolean on) {
+        String okMsg = on ? "空调通风已开启" : "空调通风已关闭";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.acVentilation = on; }
-            return finishDemo(c, on ? "空调通风已开启（演示）" : "空调通风已关闭（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_FLOW_ONLY, on ? 1 : 0, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        boolean ok = BydReflect.callVoid(dev, DEV_AC, "setAcVentilationState",
+        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcVentilationState",
             new Class<?>[]{int.class, int.class}, Integer.valueOf(SOURCE_APP), Integer.valueOf(on ? 1 : 0));
-        return fromReflect(DEV_AC, ok, on ? "空调通风已开启" : "空调通风已关闭");
+        return fromReflect(DEV_AC, ok, okMsg);
     }
 
     // ───────────────────────── 座椅、方向盘与绿净 ─────────────────────────
@@ -704,30 +810,45 @@ public final class BydHal {
             }
             return finishDemo(c, label + "（演示）");
         }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            int fid;
+            if (s == 1) fid = heating ? BydAutoServiceClient.FID_W_SEAT_HEAT_D : BydAutoServiceClient.FID_W_SEAT_VENT_D;
+            else fid = heating ? BydAutoServiceClient.FID_W_SEAT_HEAT_P : BydAutoServiceClient.FID_W_SEAT_VENT_P;
+            int val = BydAutoServiceClient.seatUiToAutoserviceVal(lv);
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_BODYWORK, fid, val, label + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
+        }
         Object dev = BydReflect.getDeviceInstance(c, DEV_SETTING);
         if (dev == null) return devUnavailable(DEV_SETTING, "车辆设置");
         int sdkLv = uiToSdkSeatLevel(lv);
         String method = heating ? "setSeatHeatingState" : "setSeatVentilatingState";
-        boolean ok = BydReflect.callVoid(dev, DEV_SETTING, method,
+        boolean ok = BydReflect.callCommand(dev, DEV_SETTING, method,
             new Class<?>[]{int.class, int.class}, Integer.valueOf(s), Integer.valueOf(sdkLv));
         if (ok && lv > 0) {
             String oppMethod = heating ? "setSeatVentilatingState" : "setSeatHeatingState";
-            BydReflect.callVoid(dev, DEV_SETTING, oppMethod,
+            BydReflect.callCommand(dev, DEV_SETTING, oppMethod,
                 new Class<?>[]{int.class, int.class}, Integer.valueOf(s), Integer.valueOf(uiToSdkSeatLevel(SEAT_OFF)));
         }
         return fromReflect(DEV_SETTING, ok, label);
     }
 
     public static OpResult setSteeringHeat(Context c, boolean on) {
+        String okMsg = on ? "方向盘加热已开启" : "方向盘加热已关闭";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.steeringHeat = on; }
-            return finishDemo(c, on ? "方向盘加热已开启（演示）" : "方向盘加热已关闭（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_STEERING_HEAT, on ? 2 : 1, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_SETTING);
         if (dev == null) return devUnavailable(DEV_SETTING, "车辆设置");
-        boolean ok = BydReflect.callVoid(dev, DEV_SETTING, "setSteeringWheelHeatingState",
+        boolean ok = BydReflect.callCommand(dev, DEV_SETTING, "setSteeringWheelHeatingState",
             new Class<?>[]{int.class}, Integer.valueOf(on ? 1 : 0));
-        return fromReflect(DEV_SETTING, ok, on ? "方向盘加热已开启" : "方向盘加热已关闭");
+        return fromReflect(DEV_SETTING, ok, okMsg);
     }
 
     public static OpResult setAirPurifier(Context c, boolean on) {
@@ -742,12 +863,12 @@ public final class BydHal {
         boolean anyOk = false;
         Object setting = BydReflect.getDeviceInstance(c, DEV_SETTING);
         if (setting != null) {
-            anyOk |= BydReflect.callVoid(setting, DEV_SETTING, "setPM25Power",
+            anyOk |= BydReflect.callCommand(setting, DEV_SETTING, "setPM25Power",
                 new Class<?>[]{int.class}, Integer.valueOf(on ? 1 : 0));
         }
         Object pm = BydReflect.getDeviceInstance(c, DEV_PM2P5);
         if (pm != null) {
-            anyOk |= BydReflect.callVoid(pm, DEV_PM2P5, "setPM2p5AnionDetectState",
+            anyOk |= BydReflect.callCommand(pm, DEV_PM2P5, "setPM2p5AnionDetectState",
                 new Class<?>[]{int.class}, Integer.valueOf(on ? 1 : 0));
             BydReflect.callVoid(pm, DEV_PM2P5, "syncPM2p5AllStatus", new Class<?>[0]);
         }
@@ -764,13 +885,26 @@ public final class BydHal {
             synchronized (LOCK) { DEMO.windowState = a; }
             return finishDemo(c, msg + "（演示）");
         }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            int val = a == WIN_CLOSE ? 2 : a == WIN_VENT ? 5 : 1;
+            int[] fids = {
+                BydAutoServiceClient.FID_W_WIN_FL, BydAutoServiceClient.FID_W_WIN_FR,
+                BydAutoServiceClient.FID_W_WIN_RL, BydAutoServiceClient.FID_W_WIN_RR
+            };
+            boolean any = false;
+            for (int i = 0; i < fids.length; i++) {
+                BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                    c, BydAutoServiceClient.DEV_BODYWORK, fids[i], val, msg);
+                if (wr.ok) any = true;
+            }
+            if (any) return OpResult.ok(msg + " (Shizuku)");
+        }
         Object dev = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
         if (dev == null) return devUnavailable(DEV_BODYWORK, "车身控制");
-        // SDK 常见约定：setAllWindowState(int state) 或 setBodyWindowCtrlState(int area, int cmd)
-        boolean ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setAllWindowState",
+        boolean ok = BydReflect.callCommand(dev, DEV_BODYWORK, "setAllWindowState",
             new Class<?>[]{int.class}, Integer.valueOf(a));
-        if (!ok) {
-            ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setBodyWindowCtrlState",
+        if (!ok && !BydReflect.isPermissionDenied(DEV_BODYWORK)) {
+            ok = BydReflect.callCommand(dev, DEV_BODYWORK, "setBodyWindowCtrlState",
                 new Class<?>[]{int.class, int.class}, Integer.valueOf(0), Integer.valueOf(a));
         }
         return fromReflect(DEV_BODYWORK, ok, msg);
@@ -785,9 +919,15 @@ public final class BydHal {
             }
             return finishDemo(c, "天窗开度 " + p + "%（演示）");
         }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            int cmd = p <= 0 ? 2 : p <= 20 ? 5 : p <= 60 ? 3 : 1;
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_BODYWORK, BydAutoServiceClient.FID_W_SUNROOF, cmd, "天窗开度 " + p + "% (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
+        }
         Object dev = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
         if (dev == null) return devUnavailable(DEV_BODYWORK, "车身控制");
-        boolean ok = BydReflect.callVoid(dev, DEV_BODYWORK, "voiceCtlMoonRoof",
+        boolean ok = BydReflect.callCommand(dev, DEV_BODYWORK, "voiceCtlMoonRoof",
             new Class<?>[]{int.class}, Integer.valueOf(p));
         return fromReflect(DEV_BODYWORK, ok, "天窗开度 " + p + "%");
     }
@@ -798,9 +938,15 @@ public final class BydHal {
             synchronized (LOCK) { DEMO.sunshadePct = p; }
             return finishDemo(c, "遮阳帘开度 " + p + "%（演示）");
         }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            int cmd = p <= 0 ? 2 : p <= 60 ? 3 : 1;
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_BODYWORK, BydAutoServiceClient.FID_W_SUNSHADE, cmd, "遮阳帘开度 " + p + "% (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
+        }
         Object dev = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
         if (dev == null) return devUnavailable(DEV_BODYWORK, "车身控制");
-        boolean ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setSunshadeState",
+        boolean ok = BydReflect.callCommand(dev, DEV_BODYWORK, "setSunshadeState",
             new Class<?>[]{int.class}, Integer.valueOf(p));
         return fromReflect(DEV_BODYWORK, ok, "遮阳帘开度 " + p + "%");
     }
@@ -813,6 +959,11 @@ public final class BydHal {
             }
             return finishDemo(c, msg + "（演示）");
         }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_BODYWORK, BydAutoServiceClient.FID_W_DOOR_LOCK, lock ? 2 : 1, msg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
+        }
         Object dev = BydReflect.getDeviceInstance(c, DEV_DOOR_LOCK);
         if (dev == null) return devUnavailable(DEV_DOOR_LOCK, "门锁控制");
         boolean ok = BydReflect.callVoid(dev, DEV_DOOR_LOCK, "postEvent",
@@ -822,15 +973,21 @@ public final class BydHal {
     }
 
     public static OpResult setDrl(Context c, boolean on) {
+        String okMsg = on ? "日行灯已开启" : "日行灯已关闭";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.drlOn = on; }
-            return finishDemo(c, on ? "日行灯已开启（演示）" : "日行灯已关闭（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_LIGHT, BydAutoServiceClient.FID_W_DRL, on ? 1 : 2, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_LIGHT);
         if (dev == null) return devUnavailable(DEV_LIGHT, "灯光控制");
-        boolean ok = BydReflect.callVoid(dev, DEV_LIGHT, "setDayTimeLightState",
+        boolean ok = BydReflect.callCommand(dev, DEV_LIGHT, "setDayTimeLightState",
             new Class<?>[]{int.class}, Integer.valueOf(on ? 1 : 0));
-        return fromReflect(DEV_LIGHT, ok, on ? "日行灯已开启" : "日行灯已关闭");
+        return fromReflect(DEV_LIGHT, ok, okMsg);
     }
 
     public static OpResult setEngineVoiceSimulator(Context c, boolean on) {
@@ -945,53 +1102,78 @@ public final class BydHal {
                 + (color != null ? "（" + color + "）" : "")
                 + (bright != null ? " " + bright + "%" : "") + "（演示）");
         }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            boolean anySh = false;
+            if (on != null) {
+                anySh |= BydAutoServiceClient.writeInt(c, BydAutoServiceClient.DEV_SETTING,
+                    BydAutoServiceClient.FID_W_AMBIENT_LIGHT, on.booleanValue() ? 5 : 1, "氛围灯已更新 (Shizuku)").ok;
+            }
+            if (bright != null && (on == null || on.booleanValue())) {
+                int lv = Math.max(1, Math.min(4, Math.round(bright.intValue() / 25.0f))) + 1;
+                anySh |= BydAutoServiceClient.writeInt(c, BydAutoServiceClient.DEV_SETTING,
+                    BydAutoServiceClient.FID_W_AMBIENT_LIGHT, lv, "氛围灯亮度已调整 (Shizuku)").ok;
+            }
+            if (anySh) return OpResult.ok("氛围灯设置已下发 (Shizuku)");
+        }
         Object dev = BydReflect.getDeviceInstance(c, DEV_LIGHT);
         if (dev == null) return devUnavailable(DEV_LIGHT, "氛围灯控制");
         boolean ok = false;
         if (on != null) {
-            ok |= BydReflect.callVoid(dev, DEV_LIGHT, "setAmbientLightState",
+            ok |= BydReflect.callCommand(dev, DEV_LIGHT, "setAmbientLightState",
                 new Class<?>[]{int.class}, Integer.valueOf(on.booleanValue() ? 1 : 0));
         }
         if (bright != null) {
-            ok |= BydReflect.callVoid(dev, DEV_LIGHT, "setAmbientLightBrightness",
+            ok |= BydReflect.callCommand(dev, DEV_LIGHT, "setAmbientLightBrightness",
                 new Class<?>[]{int.class}, bright);
         }
         if (color != null) {
-            ok |= BydReflect.callVoid(dev, DEV_LIGHT, "setAmbientLightColor",
+            ok |= BydReflect.callCommand(dev, DEV_LIGHT, "setAmbientLightColor",
                 new Class<?>[]{int.class}, Integer.valueOf(ambientColorIndex(color)));
         }
         return fromReflect(DEV_LIGHT, ok, "氛围灯设置已下发");
     }
 
     public static OpResult setCabinLight(Context c, boolean on) {
+        String okMsg = on ? "车内阅读灯已开启" : "车内阅读灯已关闭";
         if (isDemoMode(c)) {
             synchronized (LOCK) { DEMO.cabinLightOn = on; }
-            return finishDemo(c, on ? "车内阅读灯已开启（演示）" : "车内阅读灯已关闭（演示）");
+            return finishDemo(c, okMsg + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_SETTING, BydAutoServiceClient.FID_W_CABIN_LIGHT, on ? 2 : 1, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_LIGHT);
         if (dev == null) return devUnavailable(DEV_LIGHT, "阅读灯控制");
-        boolean ok = BydReflect.callVoid(dev, DEV_LIGHT, "setReadingLightState",
+        boolean ok = BydReflect.callCommand(dev, DEV_LIGHT, "setReadingLightState",
             new Class<?>[]{int.class}, Integer.valueOf(on ? 1 : 0));
-        return fromReflect(DEV_LIGHT, ok, on ? "车内阅读灯已开启" : "车内阅读灯已关闭");
+        return fromReflect(DEV_LIGHT, ok, okMsg);
     }
 
     public static OpResult setTrunk(Context c, boolean open) {
+        String okMsg = open ? "后备箱开启指令已发送" : "后备箱关闭指令已发送";
         if (isDemoMode(c)) {
             synchronized (LOCK) {
                 DEMO.trunkOpen = open;
                 DEMO.doorsOpen[4] = open;
             }
-            return finishDemo(c, open ? "后备箱已开启（演示）" : "后备箱已关闭（演示）");
+            return finishDemo(c, (open ? "后备箱已开启" : "后备箱已关闭") + "（演示）");
+        }
+        if (BydAutoServiceClient.ensureConnected(c)) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_BODYWORK, BydAutoServiceClient.FID_W_TRUNK, open ? 1 : 3, okMsg + " (Shizuku)");
+            if (wr.ok) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
         if (dev == null) return devUnavailable(DEV_BODYWORK, "后备箱控制");
-        boolean ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setTrunkState",
+        boolean ok = BydReflect.callCommand(dev, DEV_BODYWORK, "setTrunkState",
             new Class<?>[]{int.class}, Integer.valueOf(open ? 1 : 0));
-        if (!ok) {
-            ok = BydReflect.callVoid(dev, DEV_BODYWORK, "setDoorState",
+        if (!ok && !BydReflect.isPermissionDenied(DEV_BODYWORK)) {
+            ok = BydReflect.callCommand(dev, DEV_BODYWORK, "setDoorState",
                 new Class<?>[]{int.class, int.class}, Integer.valueOf(5), Integer.valueOf(open ? 1 : 0));
         }
-        return fromReflect(DEV_BODYWORK, ok, open ? "后备箱开启指令已发送" : "后备箱关闭指令已发送");
+        return fromReflect(DEV_BODYWORK, ok, okMsg);
     }
 
     public static OpResult setSideMirrorFold(Context c, boolean fold) {
@@ -1043,27 +1225,135 @@ public final class BydHal {
         Boolean ambOn = null, cabLight = null, trunkOpen = null, mirrorsFolded = null;
         Integer ambBri = null;
         String ambColor = null;
+        Integer fuelPct = null, engineRpm = null, cellMaxMv = null, cellMinMv = null;
+        Integer batTempMaxC = null, batTempMinC = null, sohEstPct = null;
+        Integer cabinTempC = null, outsideTempC = null, turnSignal = null;
+        Float fuelTotalL = null, remainKwh = null;
+        boolean shizukuAuto = false;
 
         if (c != null) {
-            // AC
+            // ── Path A: Shizuku UID 2000 autoservice batch read (primary on DiLink 4.0) ──
+            if (BydShizukuBridge.isReady(c)) {
+                BydAutoServiceClient.BatchData bd = BydAutoServiceClient.readBatch(c);
+                if (bd != null) {
+                    shizukuAuto = true;
+                    Float sPct = bd.validFloatBits(0);
+                    if (sPct != null && sPct.floatValue() >= 0f && sPct.floatValue() <= 100f) {
+                        soc = Integer.valueOf(Math.round(sPct.floatValue()));
+                    }
+                    Float spF = bd.validFloatBits(1);
+                    if (spF != null && spF.floatValue() >= 0f && spF.floatValue() <= 260f) speed = spF;
+                    Integer odoRaw = bd.validInt(2);
+                    if (odoRaw != null && odoRaw.intValue() > 0 && odoRaw.intValue() < 20000000) {
+                        totalOdo = Integer.valueOf(Math.round(odoRaw.intValue() * 0.1f));
+                    }
+                    Integer pKw = bd.validInt(3);
+                    if (pKw != null && pKw.intValue() >= -300 && pKw.intValue() <= 500) batPow = Float.valueOf(pKw.intValue());
+                    Float remK = bd.validFloatBits(4);
+                    if (remK != null && remK.floatValue() >= 0f && remK.floatValue() <= 200f) remainKwh = remK;
+                    Float v12f = bd.validFloatBits(5);
+                    if (v12f != null && v12f.floatValue() > 5f && v12f.floatValue() < 20f) v12 = v12f;
+                    Integer cMax = bd.validInt(6);
+                    if (cMax != null && cMax.intValue() > 1500 && cMax.intValue() < 5000) cellMaxMv = cMax;
+                    Integer cMin = bd.validInt(7);
+                    if (cMin != null && cMin.intValue() > 1500 && cMin.intValue() < 5000) cellMinMv = cMin;
+                    batTempMaxC = bd.validBatTempC(8);
+                    batTempMinC = bd.validBatTempC(9);
+                    Integer gCode = bd.validInt(10);
+                    if (gCode != null && gCode.intValue() >= 1 && gCode.intValue() <= 4) gear = decodeGear(gCode.intValue());
+                    Integer bmsSt = bd.validInt(11);
+                    if (bmsSt != null) charging = Boolean.valueOf(bmsSt.intValue() == 1);
+                    Integer acSt = bd.validInt(12);
+                    if (acSt != null) acOn = Boolean.valueOf(acSt.intValue() == 1);
+                    Integer acT = bd.validInt(13);
+                    if (acT != null && acT.intValue() >= 16 && acT.intValue() <= 33) tL = acT;
+                    Integer fanL = bd.validInt(14);
+                    if (fanL != null && fanL.intValue() >= 0 && fanL.intValue() <= 7) acWindLv = fanL;
+                    Integer circ = bd.validInt(15);
+                    if (circ != null && (circ.intValue() == 0 || circ.intValue() == 1)) acCycle = circ;
+                    Integer cMode = bd.validInt(16);
+                    if (cMode != null && (cMode.intValue() == 0 || cMode.intValue() == 1)) acCtrl = cMode;
+                    Integer inT = bd.validInt(17);
+                    if (inT != null && inT.intValue() >= -40 && inT.intValue() <= 80) cabinTempC = inT;
+                    Integer outT = bd.validInt(18);
+                    if (outT != null && outT.intValue() >= -40 && outT.intValue() <= 60) outsideTempC = outT;
+                    Integer defFv = bd.validInt(19);
+                    if (defFv != null) defF = Boolean.valueOf(defFv.intValue() == 1);
+                    acWindMode = bd.validInt(20);
+                    Integer tFl = bd.validInt(21), tFr = bd.validInt(22), tRl = bd.validInt(23), tRr = bd.validInt(24);
+                    if (tFl != null && tFl.intValue() >= 100 && tFl.intValue() <= 600) fl = tFl;
+                    if (tFr != null && tFr.intValue() >= 100 && tFr.intValue() <= 600) fr = tFr;
+                    if (tRl != null && tRl.intValue() >= 100 && tRl.intValue() <= 600) rl = tRl;
+                    if (tRr != null && tRr.intValue() >= 100 && tRr.intValue() <= 600) rr = tRr;
+                    Integer ts = bd.validInt(25);
+                    if (ts != null) turnSignal = ts;
+                    Integer drlRaw = bd.validInt(26);
+                    if (drlRaw != null) drl = Boolean.valueOf(drlRaw.intValue() == 1);
+                    for (int i = 0; i < 4; i++) {
+                        Integer dv = bd.validInt(27 + i);
+                        if (dv != null) doors[i] = Boolean.valueOf(dv.intValue() == 1);
+                    }
+                    Integer trk = bd.validInt(31);
+                    if (trk != null) { doors[4] = Boolean.valueOf(trk.intValue() == 1); trunkOpen = doors[4]; }
+                    Integer hd = bd.validInt(32);
+                    if (hd != null) doors[5] = Boolean.valueOf(hd.intValue() == 1);
+                    Integer shD = bd.validInt(34), svD = bd.validInt(35), shP = bd.validInt(36), svP = bd.validInt(37);
+                    if (shD != null) dHeat = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(shD.intValue()));
+                    if (svD != null) dVent = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(svD.intValue()));
+                    if (shP != null) pHeat = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(shP.intValue()));
+                    if (svP != null) pVent = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(svP.intValue()));
+                    fuelPct = bd.validPercent(38);
+                    fuelRange = bd.validRangeKm(39);
+                    Float ft = bd.validFloatBits(40);
+                    if (ft != null && ft.floatValue() >= 0f && ft.floatValue() < 100000f) fuelTotalL = ft;
+                    Integer mHev = bd.validInt(41), mEv = bd.validInt(42);
+                    if (mHev != null && mHev.intValue() >= 0 && mHev.intValue() < 1000000) hevOdo = mHev;
+                    if (mEv != null && mEv.intValue() >= 0 && mEv.intValue() < 1000000) evOdo = mEv;
+                    evRange = bd.validRangeKm(43);
+                    Integer rpm = bd.validInt(44);
+                    if (rpm != null && rpm.intValue() >= 0 && rpm.intValue() < 8000) engineRpm = rpm;
+                    if (remainKwh != null && soc != null && soc.intValue() >= 15) {
+                        BydHanDmiProfile.TrimSpec sp = BydHanDmiProfile.getSpec(trim);
+                        if (sp != null && sp.batteryKwh > 1.0) {
+                            double est = (remainKwh.floatValue() / (soc.intValue() / 100.0)) / sp.batteryKwh * 100.0;
+                            if (est >= 50.0 && est <= 105.0) sohEstPct = Integer.valueOf(Math.min(100, (int) Math.round(est)));
+                        }
+                    }
+                    if (fuelPct != null && driveMode == null) {
+                        driveMode = (engineRpm != null && engineRpm.intValue() > 400) ? "HEV" : "EV";
+                    }
+                }
+            }
+
+            // ── Path B: BYDAuto*Device reflection fallback (fills missing fields) ──
             Object ac = BydReflect.getDeviceInstance(c, DEV_AC);
             if (ac != null) {
-                Integer st = decInt(BydReflect.callInt(ac, DEV_AC, "getAcStartState", null));
-                if (st != null) acOn = Boolean.valueOf(st.intValue() == 1);
-                Integer rst = decInt(BydReflect.callInt(ac, DEV_AC, "getAcRearStartState", null));
-                if (rst != null) rearAcOn = Boolean.valueOf(rst.intValue() == 1);
-                acCtrl = decInt(BydReflect.callInt(ac, DEV_AC, "getAcControlMode", null));
-                acCycle = decInt(BydReflect.callInt(ac, DEV_AC, "getAcCycleMode", null));
-                acWindMode = decInt(BydReflect.callInt(ac, DEV_AC, "getAcWindMode", null));
-                acWindLv = decInt(BydReflect.callInt(ac, DEV_AC, "getAcWindLevel", null));
-                tL = readAcTemp(ac, 1);
-                tR = readAcTemp(ac, 2);
-                Integer df = decInt(BydReflect.callInt(ac, DEV_AC, "getAcDefrostState", new Class<?>[]{int.class}, Integer.valueOf(1)));
-                if (df != null) defF = Boolean.valueOf(df.intValue() == 1);
-                Integer dr = decInt(BydReflect.callInt(ac, DEV_AC, "getAcDefrostState", new Class<?>[]{int.class}, Integer.valueOf(2)));
-                if (dr != null) defR = Boolean.valueOf(dr.intValue() == 1);
-                Integer vt = decInt(BydReflect.callInt(ac, DEV_AC, "getAcVentilationState", null));
-                if (vt != null) acVent = Boolean.valueOf(vt.intValue() == 1);
+                if (acOn == null) {
+                    Integer st = decInt(BydReflect.callInt(ac, DEV_AC, "getAcStartState", null));
+                    if (st != null) acOn = Boolean.valueOf(st.intValue() == 1);
+                }
+                if (rearAcOn == null) {
+                    Integer rst = decInt(BydReflect.callInt(ac, DEV_AC, "getRearAcStartState", null));
+                    if (rst != null) rearAcOn = Boolean.valueOf(rst.intValue() == 1);
+                }
+                if (acCtrl == null) acCtrl = decInt(BydReflect.callInt(ac, DEV_AC, "getAcControlMode", null));
+                if (acCycle == null) acCycle = decInt(BydReflect.callInt(ac, DEV_AC, "getAcCycleMode", null));
+                if (acWindMode == null) acWindMode = decInt(BydReflect.callInt(ac, DEV_AC, "getAcWindMode", null));
+                if (acWindLv == null) acWindLv = decInt(BydReflect.callInt(ac, DEV_AC, "getAcWindLevel", null));
+                if (tL == null) tL = readAcTemp(ac, 1);
+                if (tR == null) tR = readAcTemp(ac, 2);
+                if (defF == null) {
+                    Integer df = decInt(BydReflect.callInt(ac, DEV_AC, "getAcDefrostState", new Class<?>[]{int.class}, Integer.valueOf(1)));
+                    if (df != null) defF = Boolean.valueOf(df.intValue() == 1);
+                }
+                if (defR == null) {
+                    Integer dr = decInt(BydReflect.callInt(ac, DEV_AC, "getAcDefrostState", new Class<?>[]{int.class}, Integer.valueOf(2)));
+                    if (dr != null) defR = Boolean.valueOf(dr.intValue() == 1);
+                }
+                if (acVent == null) {
+                    Integer vt = decInt(BydReflect.callInt(ac, DEV_AC, "getAcVentilationState", null));
+                    if (vt != null) acVent = Boolean.valueOf(vt.intValue() == 1);
+                }
             }
 
             // Bodywork
@@ -1222,6 +1512,10 @@ public final class BydHal {
             drl, voiceSim, engPow,
             denied, System.currentTimeMillis(),
             ambOn, ambBri, ambColor, cabLight, trunkOpen, mirrorsFolded
+        ).withExtended(
+            fuelPct, fuelTotalL, engineRpm, cellMaxMv, cellMinMv,
+            batTempMaxC, batTempMinC, remainKwh, sohEstPct,
+            cabinTempC, outsideTempC, turnSignal, shizukuAuto
         );
     }
 
@@ -1301,6 +1595,20 @@ public final class BydHal {
                 Boolean.valueOf(DEMO.cabinLightOn),
                 Boolean.valueOf(DEMO.trunkOpen),
                 Boolean.valueOf(DEMO.mirrorsFolded)
+            ).withExtended(
+                Integer.valueOf(DEMO.fuelPct),
+                Float.valueOf(DEMO.fuelTotalL),
+                Integer.valueOf(DEMO.speedKmh > 45f && "HEV".equals(DEMO.driveMode) ? 1680 : DEMO.engineRpm),
+                Integer.valueOf(DEMO.cellMaxMv),
+                Integer.valueOf(DEMO.cellMinMv),
+                Integer.valueOf(DEMO.batTempMaxC),
+                Integer.valueOf(DEMO.batTempMinC),
+                Float.valueOf((float) (spec.batteryKwh * DEMO.socPct / 100.0)),
+                Integer.valueOf(DEMO.sohPct),
+                Integer.valueOf(DEMO.cabinTempC),
+                Integer.valueOf(DEMO.outsideTempC),
+                Integer.valueOf(DEMO.turnSignal),
+                false
             );
         }
     }
@@ -1411,9 +1719,9 @@ public final class BydHal {
         boolean denied = BydReflect.isPermissionDenied(key);
         String err = BydReflect.lastError(key);
         if (denied) {
-            return OpResult.fail(label + "权限被拒绝，请在「DiLink 授权与向导」查看授权步骤", true);
+            return OpResult.fail(label + "需系统签名权限，请在顶栏「设置 → 车控与Shizuku」一键授权 Shizuku 后直连控车", true);
         }
-        return OpResult.fail(label + "不可用" + (err.length() > 0 ? "：" + err : "（非 BYD 环境可开启演示沙盒）"), false);
+        return OpResult.fail(label + "不可用" + (err.length() > 0 ? "：" + err : "（非实车或未连 Shizuku，可开启演示模式）"), false);
     }
 
     private static OpResult fromReflect(String key, boolean ok, String okMsg) {
@@ -1421,9 +1729,9 @@ public final class BydHal {
         boolean denied = BydReflect.isPermissionDenied(key);
         String err = BydReflect.lastError(key);
         if (denied) {
-            return OpResult.fail("缺少权限：" + err, true);
+            return OpResult.fail("实车控车权限受限（BYDAUTO_*_SET），请先启动并授权 Shizuku（autoservice 直连通道）", true);
         }
-        return OpResult.fail("操作未生效" + (err.length() > 0 ? "：" + err : ""), false);
+        return OpResult.fail("操作未生效" + (err.length() > 0 ? "：" + err : "（请确认已授权 Shizuku 并连接 autoservice）"), false);
     }
 
     private static void notifyListeners(Snapshot s) {
