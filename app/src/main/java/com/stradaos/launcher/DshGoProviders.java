@@ -42,13 +42,29 @@ public final class DshGoProviders {
     public static final String PREF_VOICE_MODE = "dshgo_voice_mode";
     public static final String PREF_REALTIME_URL = "dshgo_realtime_url";
     public static final String PREF_REALTIME_KEY = "dshgo_realtime_key";
+    public static final String PREF_REALTIME_VOICE = "dshgo_realtime_voice";
+    public static final String PREF_REALTIME_WEB_SEARCH = "dshgo_realtime_web_search";
+    public static final String PREF_REALTIME_VAD_SILENCE_MS = "dshgo_realtime_vad_silence_ms";
+    public static final String PREF_REALTIME_VAD_ENERGY = "dshgo_realtime_vad_energy";
+    public static final String PREF_REALTIME_IDLE_TIMEOUT_SEC = "dshgo_realtime_idle_sec";
+    public static final String PREF_VOICE_AUTO_FALLBACK = "dshgo_voice_auto_fallback";
     public static final String PREF_WAKE_WORD = "dshgo_wake_word";
     public static final String PREF_WAKE_ENABLED = "dshgo_wake_enabled";
     public static final String PREF_CONTINUOUS_DIALOG_SEC = "dshgo_continuous_dialog_sec";
     public static final String PREF_NOWAKE_QUICK = "dshgo_nowake_quick";
     public static final String PREF_AUTO_DRIVE_LAYOUT = "byd_auto_drive_layout";
 
-    public static final String DEFAULT_REALTIME_URL = "wss://api.stepfun.com/v1/realtime?model=step-1o-audio";
+    public static final String DEFAULT_REALTIME_URL = "wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime";
+    public static final String DEFAULT_REALTIME_VOICE = "qingchunshaonv";
+
+    public static final String[][] STEPFUN_VOICES = {
+        {"qingchunshaonv", "青春少女（推荐·大肥鱼）"},
+        {"jingdiannvsheng", "经典女声"},
+        {"linjiajiejie", "邻家姐姐"},
+        {"livelybreezy-female", "活力女声"},
+        {"elegantgentle-female", "高雅女声"},
+        {"wenrounansheng", "温柔男声"}
+    };
 
     public static final String MODE_EMBEDDED = "embedded";
     public static final String MODE_OFFLINE = "offline";
@@ -94,6 +110,12 @@ public final class DshGoProviders {
         public String voiceMode;
         public String realtimeWsUrl;
         public String realtimeApiKey;
+        public String realtimeVoice;
+        public boolean realtimeWebSearch;
+        public int realtimeVadSilenceMs;
+        public int realtimeVadEnergy;
+        public int realtimeIdleTimeoutSec;
+        public boolean voiceAutoFallback;
         public String wakeWord;
         public boolean wakeEnabled;
         public int continuousDialogSec;
@@ -112,9 +134,15 @@ public final class DshGoProviders {
             this.bridgePort = DEFAULT_BRIDGE_PORT;
             this.bridgeToken = "";
             this.whalePersona = true;
-            this.voiceMode = DshGoVoiceEngine.MODE_HYBRID;
+            this.voiceMode = DshGoVoiceEngine.MODE_AUTO;
             this.realtimeWsUrl = DEFAULT_REALTIME_URL;
             this.realtimeApiKey = "";
+            this.realtimeVoice = DEFAULT_REALTIME_VOICE;
+            this.realtimeWebSearch = true;
+            this.realtimeVadSilenceMs = 300;
+            this.realtimeVadEnergy = 2500;
+            this.realtimeIdleTimeoutSec = 60;
+            this.voiceAutoFallback = true;
             this.wakeWord = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
             this.wakeEnabled = true;
             this.continuousDialogSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
@@ -147,6 +175,12 @@ public final class DshGoProviders {
             c.voiceMode = this.voiceMode;
             c.realtimeWsUrl = this.realtimeWsUrl;
             c.realtimeApiKey = this.realtimeApiKey;
+            c.realtimeVoice = this.realtimeVoice;
+            c.realtimeWebSearch = this.realtimeWebSearch;
+            c.realtimeVadSilenceMs = this.realtimeVadSilenceMs;
+            c.realtimeVadEnergy = this.realtimeVadEnergy;
+            c.realtimeIdleTimeoutSec = this.realtimeIdleTimeoutSec;
+            c.voiceAutoFallback = this.voiceAutoFallback;
             c.wakeWord = this.wakeWord;
             c.wakeEnabled = this.wakeEnabled;
             c.continuousDialogSec = this.continuousDialogSec;
@@ -290,11 +324,18 @@ public final class DshGoProviders {
         c.bridgePort = (port >= 1024 && port <= 65535) ? port : DEFAULT_BRIDGE_PORT;
         c.bridgeToken = p.getString(PREF_BRIDGE_TOKEN, "").trim();
         c.whalePersona = p.getBoolean(PREF_WHALE_PERSONA, true);
-        String vm = p.getString(PREF_VOICE_MODE, DshGoVoiceEngine.MODE_HYBRID);
-        c.voiceMode = DshGoVoiceEngine.MODE_REALTIME_WS.equals(vm) ? DshGoVoiceEngine.MODE_REALTIME_WS : DshGoVoiceEngine.MODE_HYBRID;
+        String vm = p.getString(PREF_VOICE_MODE, DshGoVoiceEngine.MODE_AUTO);
+        c.voiceMode = DshGoVoiceEngine.normalizeVoiceMode(vm);
         String rtUrl = p.getString(PREF_REALTIME_URL, "");
-        c.realtimeWsUrl = nonEmpty(rtUrl) ? rtUrl.trim() : DEFAULT_REALTIME_URL;
+        c.realtimeWsUrl = nonEmpty(rtUrl) ? migrateRealtimeUrl(rtUrl.trim()) : DEFAULT_REALTIME_URL;
         c.realtimeApiKey = p.getString(PREF_REALTIME_KEY, "").trim();
+        String rtVoice = p.getString(PREF_REALTIME_VOICE, DEFAULT_REALTIME_VOICE);
+        c.realtimeVoice = nonEmpty(rtVoice) ? rtVoice.trim() : DEFAULT_REALTIME_VOICE;
+        c.realtimeWebSearch = p.getBoolean(PREF_REALTIME_WEB_SEARCH, true);
+        c.realtimeVadSilenceMs = clampInt(p.getInt(PREF_REALTIME_VAD_SILENCE_MS, 300), 100, 1500);
+        c.realtimeVadEnergy = clampInt(p.getInt(PREF_REALTIME_VAD_ENERGY, 2500), 100, 5000);
+        c.realtimeIdleTimeoutSec = clampInt(p.getInt(PREF_REALTIME_IDLE_TIMEOUT_SEC, 60), 0, 600);
+        c.voiceAutoFallback = p.getBoolean(PREF_VOICE_AUTO_FALLBACK, true);
         c.wakeWord = DshGoWakeWordMatcher.normalizeWakeWordCsvString(
                 p.getString(PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD));
         c.wakeEnabled = p.getBoolean(PREF_WAKE_ENABLED, true);
@@ -303,6 +344,18 @@ public final class DshGoProviders {
         c.noWakeQuick = p.getBoolean(PREF_NOWAKE_QUICK, true);
         c.autoDriveLayout = p.getBoolean(PREF_AUTO_DRIVE_LAYOUT, true);
         return c;
+    }
+
+    public static String migrateRealtimeUrl(String rawUrl) {
+        if (!nonEmpty(rawUrl)) return DEFAULT_REALTIME_URL;
+        String u = rawUrl.trim();
+        u = u.replace("model=stepaudio-3-realtime-preview", "model=stepaudio-3-realtime");
+        u = u.replace("model=step-1o-audio", "model=stepaudio-3-realtime");
+        return u;
+    }
+
+    private static int clampInt(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
     }
 
     public static void saveConfig(Context ctx, Config cfg) {
@@ -319,10 +372,15 @@ public final class DshGoProviders {
         e.putInt(PREF_BRIDGE_PORT, (cfg.bridgePort >= 1024 && cfg.bridgePort <= 65535) ? cfg.bridgePort : DEFAULT_BRIDGE_PORT);
         if (cfg.bridgeToken != null) e.putString(PREF_BRIDGE_TOKEN, cfg.bridgeToken.trim());
         e.putBoolean(PREF_WHALE_PERSONA, cfg.whalePersona);
-        e.putString(PREF_VOICE_MODE, DshGoVoiceEngine.MODE_REALTIME_WS.equals(cfg.voiceMode)
-                ? DshGoVoiceEngine.MODE_REALTIME_WS : DshGoVoiceEngine.MODE_HYBRID);
-        e.putString(PREF_REALTIME_URL, nonEmpty(cfg.realtimeWsUrl) ? cfg.realtimeWsUrl.trim() : DEFAULT_REALTIME_URL);
+        e.putString(PREF_VOICE_MODE, DshGoVoiceEngine.normalizeVoiceMode(cfg.voiceMode));
+        e.putString(PREF_REALTIME_URL, nonEmpty(cfg.realtimeWsUrl) ? migrateRealtimeUrl(cfg.realtimeWsUrl.trim()) : DEFAULT_REALTIME_URL);
         e.putString(PREF_REALTIME_KEY, cfg.realtimeApiKey != null ? cfg.realtimeApiKey.trim() : "");
+        e.putString(PREF_REALTIME_VOICE, nonEmpty(cfg.realtimeVoice) ? cfg.realtimeVoice.trim() : DEFAULT_REALTIME_VOICE);
+        e.putBoolean(PREF_REALTIME_WEB_SEARCH, cfg.realtimeWebSearch);
+        e.putInt(PREF_REALTIME_VAD_SILENCE_MS, clampInt(cfg.realtimeVadSilenceMs, 100, 1500));
+        e.putInt(PREF_REALTIME_VAD_ENERGY, clampInt(cfg.realtimeVadEnergy, 100, 5000));
+        e.putInt(PREF_REALTIME_IDLE_TIMEOUT_SEC, clampInt(cfg.realtimeIdleTimeoutSec, 0, 600));
+        e.putBoolean(PREF_VOICE_AUTO_FALLBACK, cfg.voiceAutoFallback);
         e.putString(PREF_WAKE_WORD, DshGoWakeWordMatcher.normalizeWakeWordCsvString(cfg.wakeWord));
         e.putBoolean(PREF_WAKE_ENABLED, cfg.wakeEnabled);
         e.putInt(PREF_CONTINUOUS_DIALOG_SEC, Math.max(0, Math.min(120, cfg.continuousDialogSec)));

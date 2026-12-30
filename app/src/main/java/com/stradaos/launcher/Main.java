@@ -714,6 +714,12 @@ public class Main extends Activity {
 
     /** Android 6+: respuesta a la solicitud de permisos. */
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        if (req == REQ_AUDIO_PERM) {
+            boolean granted = res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            toast(granted ? "已授予权限，语音待命与定位已刷新" : "未授予所需权限，可在权限向导或应用设置中重试");
+            if (granted && hanSpaceView != null) hanSpaceView.reloadWakeConfig();
+            return;
+        }
         if (req == ObdDialogs.REQ_BT_SCAN) {
             obdDialogs().onPermission(res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
             return;
@@ -5291,6 +5297,9 @@ public class Main extends Activity {
             }
             public void onScreenControl(String action, int value, String orientation) {
                 handleHanScreenControl(action, value, orientation);
+            }
+            public void onOpenSetupWizard() {
+                showBydPermissionWizard();
             }
         });
         hanSpaceView.attachMapView(liveMap);
@@ -16526,54 +16535,36 @@ public class Main extends Activity {
             .show();
     }
 
+    private static final int REQ_AUDIO_PERM = 93;
+
     private void showBydPermissionWizard() {
-        final String status = BydCarActions.checkPermissionStatus(this);
-        final java.util.List<String> cmds = BydCarActions.buildAdbGrantCommands(getPackageName());
-        final StringBuilder cmdText = new StringBuilder();
-        for (int i = 0; i < cmds.size(); i++) {
-            if (i > 0) cmdText.append('\n');
-            cmdText.append(cmds.get(i));
-        }
-        String[] items = {
-            I18n.t("查看授权状态与复制 ADB 命令"),
-            I18n.t("打开自启动管理"),
-            I18n.t("打开 BYD 车辆设置"),
-            I18n.t("打开开发者 / ADB 设置"),
-            I18n.t("打开悬浮窗权限"),
-            I18n.t("打开应用详情页")
-        };
-        new TB(this, dlg())
-            .setTitle("DiLink 权限与自启动向导")
-            .setItems(items, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int which) {
-                    if (which == 0) {
-                        new TB(Main.this, dlg())
-                            .setTitle("BYD D++ 权限检测")
-                            .setMessage(status + "\n\n" + cmdText.toString())
-                            .setPositiveButton(I18n.t("复制 ADB 命令"), new DialogInterface.OnClickListener() {
-                                public void onClick(DialogInterface d2, int w2) {
-                                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("adb-byd", cmdText.toString()));
-                                    toast(I18n.t("已复制 ADB 授权命令"));
-                                }
-                            })
-                            .setNegativeButton("Cerrar", null)
-                            .show();
-                    } else if (which == 1) {
-                        BydCarActions.openAutoStartSettings(Main.this);
-                    } else if (which == 2) {
-                        BydCarActions.openCarSettings(Main.this);
-                    } else if (which == 3) {
-                        BydCarActions.openAdbSettings(Main.this);
-                    } else if (which == 4) {
-                        BydCarActions.openOverlaySettings(Main.this);
-                    } else {
+        BydSetupWizardDialog.show(this, s, LIGHT, new BydSetupWizardDialog.Host() {
+            public void onRequestRuntimePermissions(String[] perms) {
+                if (perms == null || perms.length == 0) return;
+                if (SDK >= 23) {
+                    try {
+                        requestPermissions(perms, REQ_AUDIO_PERM);
+                    } catch (Throwable e) {
+                        toast("无法弹出系统权限请求，请前往应用详情页开启");
                         BydCarActions.openAppDetails(Main.this);
                     }
+                } else {
+                    toast("当前系统版本无需运行时动态授权");
                 }
-            })
-            .setNegativeButton("Cerrar", null)
-            .show();
+            }
+
+            public void onOpenVoiceSettings() {
+                showSettings(C_VEHICLE);
+            }
+
+            public void onTestWakeWord() {
+                if (hanSpaceView != null) {
+                    hanSpaceView.openWakeTestFromWizard();
+                } else {
+                    toast("请先切换至 HanSpace · 大肥鱼座舱主题");
+                }
+            }
+        });
     }
 
     /** Datos del carro de la FYT (batería y temperatura exterior): solo con la opción activada. */
@@ -17961,6 +17952,10 @@ public class Main extends Activity {
                 }
                 showSettings(settingsCat);
             }}); }});
+        row(dshSec, "打开使用向导与一键 ADB 授权", "权限体检、一键复制 ADB 命令、StepAudio 3 语音配置与上手攻略",
+            I18n.t("点击打开"), new Runnable() { public void run() {
+                showBydPermissionWizard();
+            }});
         toggle(dshSec, "鲸鱼娘（大肥鱼）人设", "开启后显示 DeepSeek 鲸鱼娘甜酷人设与表情；关闭切为专业模式",
             dCfg.whalePersona, new IntCb() { public void on(int i) {
                 dCfg.whalePersona = i == 1;
@@ -17968,20 +17963,31 @@ public class Main extends Activity {
                 if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
                 showSettings(settingsCat);
             }});
-        final String[] vModes = {DshGoVoiceEngine.MODE_HYBRID, DshGoVoiceEngine.MODE_REALTIME_WS};
-        segmented(dshSec, "语音模式", "混合本地语音（默认）/ Realtime WSS 端到端实时语音",
-            new String[]{"混合语音", "Realtime WS"},
-            DshGoVoiceEngine.MODE_REALTIME_WS.equals(dCfg.voiceMode) ? 1 : 0, new IntCb() { public void on(int i) {
+        final String[] vModes = {DshGoVoiceEngine.MODE_AUTO, DshGoVoiceEngine.MODE_REALTIME_WS, DshGoVoiceEngine.MODE_HYBRID};
+        String normVm = DshGoVoiceEngine.normalizeVoiceMode(dCfg.voiceMode);
+        int vmIdx = DshGoVoiceEngine.MODE_REALTIME_WS.equals(normVm) ? 1 : DshGoVoiceEngine.MODE_HYBRID.equals(normVm) ? 2 : 0;
+        segmented(dshSec, "语音模式", "自动优先 StepAudio 3 Realtime，断网/无 Key 自动降级本地 ASR",
+            new String[]{"自动(实时优先)", "StepAudio 3", "本地 ASR"},
+            vmIdx, new IntCb() { public void on(int i) {
                 dCfg.voiceMode = vModes[i];
                 DshGoProviders.saveConfig(Main.this, dCfg);
                 if (DshGoService.isRunning()) DshGoService.reloadConfig(Main.this);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
                 showSettings(settingsCat);
             }});
-        row(dshSec, "Realtime WSS 地址", "仅 Realtime WS 语音模式使用",
+        toggle(dshSec, "本地 ASR 自动降级", "StepAudio 3 未配置 Key 或连接失败时自动切换至本地语音识别",
+            dCfg.voiceAutoFallback, new IntCb() { public void on(int i) {
+                dCfg.voiceAutoFallback = i == 1;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
+                showSettings(settingsCat);
+            }});
+        row(dshSec, "Realtime WSS 地址", "默认自动升级至 stepaudio-3-realtime",
             dCfg.realtimeWsUrl != null && dCfg.realtimeWsUrl.length() > 0 ? dCfg.realtimeWsUrl : I18n.t("未设置"),
             new Runnable() { public void run() { editDshGoField("Realtime WSS 地址", dCfg.realtimeWsUrl, false, new StrCb() { public void on(String val) {
-                dCfg.realtimeWsUrl = val;
+                dCfg.realtimeWsUrl = DshGoProviders.migrateRealtimeUrl(val);
                 DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
                 showSettings(settingsCat);
             }}); }});
         row(dshSec, "Realtime API Key", "仅保存在本机，不会写入日志",
@@ -17989,6 +17995,85 @@ public class Main extends Activity {
             new Runnable() { public void run() { editDshGoField("Realtime API Key", dCfg.realtimeApiKey, true, new StrCb() { public void on(String val) {
                 dCfg.realtimeApiKey = val;
                 DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
+                showSettings(settingsCat);
+            }}); }});
+        String curVoiceLabel = dCfg.realtimeVoice != null && dCfg.realtimeVoice.length() > 0 ? dCfg.realtimeVoice : DshGoProviders.DEFAULT_REALTIME_VOICE;
+        for (int vi = 0; vi < DshGoProviders.STEPFUN_VOICES.length; vi++) {
+            if (DshGoProviders.STEPFUN_VOICES[vi][0].equals(dCfg.realtimeVoice)) {
+                curVoiceLabel = DshGoProviders.STEPFUN_VOICES[vi][1] + " (" + DshGoProviders.STEPFUN_VOICES[vi][0] + ")";
+                break;
+            }
+        }
+        row(dshSec, "StepAudio 3 音色选择", "支持内置少女/女声/男声与自定义复刻音色 ID", curVoiceLabel,
+            new Runnable() { public void run() {
+                final String[][] vs = DshGoProviders.STEPFUN_VOICES;
+                final String[] labels = new String[vs.length + 1];
+                for (int j = 0; j < vs.length; j++) labels[j] = vs[j][1] + "  [" + vs[j][0] + "]";
+                labels[vs.length] = I18n.t("自定义复刻音色 ID");
+                new TB(Main.this, dlg())
+                    .setTitle("StepAudio 3 音色选择")
+                    .setItems(labels, new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            if (w < vs.length) {
+                                dCfg.realtimeVoice = vs[w][0];
+                                DshGoProviders.saveConfig(Main.this, dCfg);
+                                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
+                                showSettings(settingsCat);
+                            } else {
+                                editDshGoField("自定义复刻音色 ID", dCfg.realtimeVoice, false, new StrCb() { public void on(String val) {
+                                    dCfg.realtimeVoice = val.length() > 0 ? val : DshGoProviders.DEFAULT_REALTIME_VOICE;
+                                    DshGoProviders.saveConfig(Main.this, dCfg);
+                                    if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
+                                    showSettings(settingsCat);
+                                }});
+                            }
+                        }
+                    })
+                    .setNegativeButton("Cancelar", null)
+                    .show();
+            }});
+        toggle(dshSec, "实时语音联网搜索 (web_search)", "StepAudio 3 会话内允许实时联网检索天气、充电与路况",
+            dCfg.realtimeWebSearch, new IntCb() { public void on(int i) {
+                dCfg.realtimeWebSearch = i == 1;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
+                showSettings(settingsCat);
+            }});
+        row(dshSec, "VAD 静音停顿 (ms)", "判定说完的静音时长（100–1500 ms，默认 300）",
+            dCfg.realtimeVadSilenceMs + " ms",
+            new Runnable() { public void run() { editDshGoField("VAD 静音停顿 (ms)", String.valueOf(dCfg.realtimeVadSilenceMs), false, new StrCb() { public void on(String val) {
+                int ms = 300;
+                try { ms = Integer.parseInt(val.trim()); } catch (Throwable ignored) { }
+                if (ms < 100) ms = 100;
+                if (ms > 1500) ms = 1500;
+                dCfg.realtimeVadSilenceMs = ms;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
+                showSettings(settingsCat);
+            }}); }});
+        row(dshSec, "VAD 能量阈值 (0–5000)", "车噪较大时可适当调高（默认 2500）",
+            String.valueOf(dCfg.realtimeVadEnergy),
+            new Runnable() { public void run() { editDshGoField("VAD 能量阈值 (100–5000)", String.valueOf(dCfg.realtimeVadEnergy), false, new StrCb() { public void on(String val) {
+                int th = 2500;
+                try { th = Integer.parseInt(val.trim()); } catch (Throwable ignored) { }
+                if (th < 100) th = 100;
+                if (th > 5000) th = 5000;
+                dCfg.realtimeVadEnergy = th;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
+                showSettings(settingsCat);
+            }}); }});
+        row(dshSec, "空闲自动挂断 (秒，防计费)", "无对话超此时长自动退出实时语音（0 为不挂断，默认 60 秒）",
+            dCfg.realtimeIdleTimeoutSec == 0 ? I18n.t("不自动挂断") : (dCfg.realtimeIdleTimeoutSec + " 秒"),
+            new Runnable() { public void run() { editDshGoField("空闲自动挂断 (0–600 秒)", String.valueOf(dCfg.realtimeIdleTimeoutSec), false, new StrCb() { public void on(String val) {
+                int sec = 60;
+                try { sec = Integer.parseInt(val.trim()); } catch (Throwable ignored) { }
+                if (sec < 0) sec = 0;
+                if (sec > 600) sec = 600;
+                dCfg.realtimeIdleTimeoutSec = sec;
+                DshGoProviders.saveConfig(Main.this, dCfg);
+                if (hanSpaceView != null) hanSpaceView.reloadVoiceSettings();
                 showSettings(settingsCat);
             }}); }});
         row(dshSec, "重置座舱布局（基础三栏）", "恢复为左大肥鱼 / 中高德 / 右歌词 默认布局", null,

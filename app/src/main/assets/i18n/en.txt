@@ -2629,3 +2629,25 @@ HanSpace 壁纸选择器	HanSpace Wallpaper Picker
 原车「你好小迪」联动状态	Stock XiaoDi Integration Status
 点击呼出	Tap to launch
 未安装	Not installed
+打开使用向导与一键 ADB 授权	Open Setup Wizard & One-Tap ADB Grant
+权限体检、一键复制 ADB 命令、StepAudio 3 语音配置与上手攻略	Permission checks, one-tap ADB commands, StepAudio 3 voice setup & guide
+点击打开	Tap to open
+自动优先 StepAudio 3 Realtime，断网/无 Key 自动降级本地 ASR	Prefers StepAudio 3 Realtime; auto-falls back to local ASR if offline/no key
+自动(实时优先)	Auto (RT First)
+StepAudio 3	StepAudio 3
+本地 ASR	Local ASR
+本地 ASR 自动降级	Local ASR Auto-Fallback
+StepAudio 3 未配置 Key 或连接失败时自动切换至本地语音识别	Automatically switches to local ASR when API key is missing or WS fails
+默认自动升级至 stepaudio-3-realtime	Auto-migrates legacy models to stepaudio-3-realtime
+StepAudio 3 音色选择	StepAudio 3 Voice
+支持内置少女/女声/男声与自定义复刻音色 ID	Built-in StepFun voices or custom cloned voice ID
+自定义复刻音色 ID	Custom cloned voice ID
+实时语音联网搜索 (web_search)	Realtime Web Search (web_search)
+StepAudio 3 会话内允许实时联网检索天气、充电与路况	Allow live web search for weather, chargers, and traffic
+VAD 静音停顿 (ms)	VAD Silence Timeout (ms)
+判定说完的静音时长（100–1500 ms，默认 300）	Silence gap ending speech turn (100–1500 ms, default 300)
+VAD 能量阈值 (0–5000)	VAD Energy Threshold (0–5000)
+车噪较大时可适当调高（默认 2500）	Raise in noisy cabins (default 2500)
+空闲自动挂断 (秒，防计费)	Idle Auto-Hangup (s, cost guard)
+无对话超此时长自动退出实时语音（0 为不挂断，默认 60 秒）	Disconnect realtime WS when idle (0 = never, default 60 s)
+不自动挂断	Never

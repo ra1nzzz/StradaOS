@@ -1192,6 +1192,238 @@ public class BydChinaDshGoTest {
         assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("呼叫小迪").toolName);
     }
 
+    // ───────────────────────── 24. HanSpace 2.2: StepAudio 3 & ADB Scripts ─────────────────────────
+
+    @Test
+    public void testStepAudio3MigrationDialectsResampleAndAdbScripts() throws Exception {
+        // 1) URL migration & default
+        assertEquals("wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime",
+                DshGoProviders.DEFAULT_REALTIME_URL);
+        assertEquals("wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime",
+                DshGoProviders.migrateRealtimeUrl("wss://api.stepfun.com/v1/realtime?model=step-1o-audio"));
+        assertEquals("wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime",
+                DshGoProviders.migrateRealtimeUrl("wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime-preview"));
+        assertEquals("wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview",
+                DshGoProviders.migrateRealtimeUrl("wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview"));
+        assertEquals(6, DshGoProviders.STEPFUN_VOICES.length);
+
+        // 2) StepFun vs OpenAI dialects
+        assertTrue(DshGoRealtimeClient.isStepFunEndpoint(DshGoProviders.DEFAULT_REALTIME_URL));
+        assertFalse(DshGoRealtimeClient.isStepFunEndpoint("wss://api.openai.com/v1/realtime?model=gpt-4o"));
+
+        JSONObject stepSu = DshGoRealtimeClient.buildSessionUpdateJson(
+                "你是大肥鱼", DshGoVehicleTools.toolSchemas(), "qingchunshaonv", true, true, 200, 300, 2500);
+        assertTrue(stepSu.optString("event_id").startsWith("client_"));
+        JSONObject stepSess = stepSu.getJSONObject("session");
+        assertEquals("qingchunshaonv", stepSess.optString("voice"));
+        JSONObject td = stepSess.getJSONObject("turn_detection");
+        assertEquals("server_vad", td.optString("type"));
+        assertEquals(300, td.optInt("silence_duration_ms"));
+        assertEquals(2500, td.optInt("energy_awakeness_threshold"));
+        JSONArray sTools = stepSess.getJSONArray("tools");
+        assertEquals(24, sTools.length()); // 23 nested function tools + web_search
+        assertTrue(sTools.getJSONObject(0).has("function"));
+        assertEquals("web_search", sTools.getJSONObject(sTools.length() - 1).optString("type"));
+
+        JSONObject oaiSu = DshGoRealtimeClient.buildSessionUpdateJson(
+                "Pro assistant", DshGoVehicleTools.toolSchemas(), "", false, false, 200, 400, 2500);
+        JSONObject oaiSess = oaiSu.getJSONObject("session");
+        assertEquals("alloy", oaiSess.optString("voice"));
+        assertEquals(23, oaiSess.getJSONArray("tools").length());
+        assertFalse(oaiSess.getJSONArray("tools").getJSONObject(0).has("function"));
+
+        // 3) 16k -> 24k resampling & mode normalization
+        byte[] pcm16k = new byte[640]; // 20ms @ 16kHz = 320 samples
+        for (int i = 0; i < 320; i++) {
+            short v = (short) Math.round(Math.sin(i * 0.2) * 10000.0);
+            pcm16k[i * 2] = (byte) (v & 0xFF);
+            pcm16k[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
+        }
+        byte[] pcm24k = DshGoVoiceEngine.resample16kTo24k(pcm16k, pcm16k.length);
+        assertEquals(960, pcm24k.length);
+        assertEquals(DshGoVoiceEngine.MODE_AUTO, DshGoVoiceEngine.normalizeVoiceMode("auto"));
+        assertEquals(DshGoVoiceEngine.MODE_REALTIME_WS, DshGoVoiceEngine.normalizeVoiceMode("realtime_ws"));
+        assertEquals(DshGoVoiceEngine.MODE_HYBRID, DshGoVoiceEngine.normalizeVoiceMode("hybrid"));
+
+        // 4) Categorized ADB script builders (no FakeContext, no ACTION_CALL)
+        String rec = BydCarActions.buildRecommendedAdbScript("com.stradaos.launcher.debug");
+        assertTrue(rec.contains("android.permission.RECORD_AUDIO"));
+        assertTrue(rec.contains("com.stradaos.launcher.MediaListener"));
+        assertTrue(rec.contains("android.permission.BYDAUTO_AC_COMMON"));
+        assertFalse(rec.contains("FakeContext"));
+        assertFalse(rec.contains("ACTION_CALL"));
+
+        String bydOnly = BydCarActions.buildBydOnlyAdbScript("com.stradaos.launcher.debug");
+        assertTrue(bydOnly.contains("BYDAUTO_AC_COMMON"));
+        assertEquals(12, bydOnly.split("BYDAUTO_", -1).length - 1);
+
+        String xd = BydCarActions.buildLauncherAndXiaoDiAdbScript("com.stradaos.launcher.debug");
+        assertTrue(xd.contains("com.byd.autovoice"));
+        assertTrue(xd.contains("set-home-activity"));
+    }
+
+    @Test
+    public void testStepAudio3LiveLoopbackWebSocket() throws Exception {
+        final java.net.ServerSocket server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+        server.setSoTimeout(5000);
+        final int port = server.getLocalPort();
+        final java.util.List<String> receivedByServer = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        final java.util.concurrent.CountDownLatch serverDone = new java.util.concurrent.CountDownLatch(1);
+
+        Thread serverThread = new Thread(new Runnable() {
+            public void run() {
+                java.net.Socket sock = null;
+                try {
+                    sock = server.accept();
+                    sock.setSoTimeout(5000);
+                    java.io.InputStream in = sock.getInputStream();
+                    java.io.OutputStream out = sock.getOutputStream();
+                    // Read HTTP upgrade headers
+                    StringBuilder hdr = new StringBuilder();
+                    int prev = 0, cur;
+                    String wsKey = "";
+                    while ((cur = in.read()) != -1) {
+                        hdr.append((char) cur);
+                        if (hdr.length() >= 4 && hdr.substring(hdr.length() - 4).equals("\r\n\r\n")) break;
+                    }
+                    for (String line : hdr.toString().split("\r\n")) {
+                        if (line.toLowerCase(java.util.Locale.US).startsWith("sec-websocket-key:")) {
+                            wsKey = line.substring(18).trim();
+                        }
+                    }
+                    java.security.MessageDigest sha1 = java.security.MessageDigest.getInstance("SHA-1");
+                    byte[] digest = sha1.digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes("UTF-8"));
+                    String accept = DshGoRealtimeClient.base64Encode(digest, 0, digest.length);
+                    String resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+                    out.write(resp.getBytes("UTF-8"));
+                    out.flush();
+
+                    // Send session.created immediately
+                    sendWsText(out, "{\"type\":\"session.created\",\"session\":{\"id\":\"sess_1\"}}");
+                    // Read session.update from client
+                    String su = readWsText(in);
+                    receivedByServer.add(su);
+                    sendWsText(out, "{\"type\":\"session.updated\",\"session\":{\"id\":\"sess_1\"}}");
+
+                    // Active response r1: thinking + audio + speech_started -> r1 discarded
+                    sendWsText(out, "{\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}");
+                    sendWsText(out, "{\"type\":\"response.thinking.delta\",\"response_id\":\"r1\",\"delta\":\"think1\"}");
+                    sendWsText(out, "{\"type\":\"response.audio.delta\",\"response_id\":\"r1\",\"delta\":\"AAAA\"}");
+                    sendWsText(out, "{\"type\":\"input_audio_buffer.speech_started\"}");
+                    // Stale chunk for r1 MUST be discarded
+                    sendWsText(out, "{\"type\":\"response.audio.delta\",\"response_id\":\"r1\",\"delta\":\"BBBB\"}");
+                    sendWsText(out, "{\"type\":\"response.audio.done\",\"response_id\":\"r1\"}");
+
+                    // Tool call emitted both in function_call_arguments.done AND response.done -> must dedup to 1!
+                    sendWsText(out, "{\"type\":\"response.function_call_arguments.done\",\"call_id\":\"c1\",\"name\":\"byd_control_ac\",\"arguments\":\"{\\\"temp_c\\\":22}\"}");
+                    sendWsText(out, "{\"type\":\"response.done\",\"response\":{\"id\":\"r2\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"byd_control_ac\",\"arguments\":\"{\\\"temp_c\\\":22}\"}]}}");
+
+                    // Read sendToolOutputOnly + sendResponseCreate from client
+                    receivedByServer.add(readWsText(in));
+                    receivedByServer.add(readWsText(in));
+                } catch (Throwable ignored) {
+                } finally {
+                    try { if (sock != null) sock.close(); } catch (Throwable ignored) { }
+                    try { server.close(); } catch (Throwable ignored) { }
+                    serverDone.countDown();
+                }
+            }
+        }, "MockStepAudio3Ws");
+        serverThread.start();
+
+        final java.util.concurrent.atomic.AtomicInteger audioCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger callCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger thinkCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.CountDownLatch audioDoneLatch = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch respDoneLatch = new java.util.concurrent.CountDownLatch(1);
+
+        DshGoRealtimeClient client = new DshGoRealtimeClient("ws://127.0.0.1:" + port + "/v1/realtime?model=stepaudio-3-realtime", "sk-test",
+                new DshGoRealtimeClient.Listener() {
+                    public void onConnected() { }
+                    public void onSessionUpdated() { }
+                    public void onAudioDelta(byte[] pcm16) { audioCount.incrementAndGet(); }
+                    public void onTranscriptDelta(String delta) { }
+                    public void onInputTranscript(String text) { }
+                    public void onFunctionCall(String callId, String name, String arguments) { callCount.incrementAndGet(); }
+                    public void onError(String error) { }
+                    public void onClosed() { }
+                });
+        client.setLifecycleListener(new DshGoRealtimeClient.LifecycleListener() {
+            public void onSessionCreated(String sessionId) { }
+            public void onSpeechStarted() { }
+            public void onSpeechStopped() { }
+            public void onThinkingDelta(String delta) { thinkCount.incrementAndGet(); }
+            public void onAudioDone(String responseId) { audioDoneLatch.countDown(); }
+            public void onResponseDone(String responseId, String status) { respDoneLatch.countDown(); }
+        });
+
+        try {
+            client.connect(3000);
+            assertTrue(client.isConnected());
+            assertTrue(client.awaitSessionCreated(3000));
+            assertTrue(client.sendSessionUpdate("你是大肥鱼", DshGoVehicleTools.toolSchemas(), "qingchunshaonv", true, 300, 2500, 3000));
+            assertTrue(audioDoneLatch.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(respDoneLatch.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            client.sendToolOutputOnly("c1", new JSONObject().put("ok", true));
+            client.sendResponseCreate();
+            assertTrue(serverDone.await(3, java.util.concurrent.TimeUnit.SECONDS));
+
+            assertEquals("only pre-barge-in audio delta should be emitted", 1, audioCount.get());
+            assertEquals("duplicate call_id c1 must fire only once", 1, callCount.get());
+            assertEquals(1, thinkCount.get());
+            assertTrue(receivedByServer.size() >= 3);
+            assertTrue(receivedByServer.get(0).contains("session.update"));
+            assertTrue(receivedByServer.get(1).contains("function_call_output"));
+            assertTrue(receivedByServer.get(2).contains("response.create"));
+        } finally {
+            client.close();
+            try { server.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static void sendWsText(java.io.OutputStream out, String json) throws Exception {
+        byte[] payload = json.getBytes("UTF-8");
+        out.write(0x81);
+        if (payload.length < 126) {
+            out.write(payload.length);
+        } else {
+            out.write(126);
+            out.write((payload.length >> 8) & 0xFF);
+            out.write(payload.length & 0xFF);
+        }
+        out.write(payload);
+        out.flush();
+    }
+
+    private static String readWsText(java.io.InputStream in) throws Exception {
+        int b1 = in.read();
+        int b2 = in.read();
+        if (b1 < 0 || b2 < 0) return "";
+        boolean masked = (b2 & 0x80) != 0;
+        long len = b2 & 0x7F;
+        if (len == 126) len = ((in.read() & 0xFF) << 8) | (in.read() & 0xFF);
+        else if (len == 127) {
+            len = 0;
+            for (int i = 0; i < 8; i++) len = (len << 8) | (in.read() & 0xFF);
+        }
+        byte[] mask = new byte[4];
+        if (masked) {
+            for (int i = 0; i < 4; i++) mask[i] = (byte) in.read();
+        }
+        byte[] data = new byte[(int) len];
+        int off = 0;
+        while (off < data.length) {
+            int n = in.read(data, off, data.length - off);
+            if (n < 0) break;
+            off += n;
+        }
+        if (masked) {
+            for (int i = 0; i < data.length; i++) data[i] = (byte) (data[i] ^ mask[i % 4]);
+        }
+        return new String(data, "UTF-8");
+    }
+
     private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,
                                           float speed, String gear, String mode, float v12, float kw,
                                           boolean charging, boolean allLocked, int tyreFl, int pmIn,

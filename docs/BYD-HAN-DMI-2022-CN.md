@@ -196,3 +196,20 @@ export DEEPSEEK_API_KEY="sk-your-key"
   - **第 23 个工具 `byd_xiaodi_cabin_system`**：支持氛围灯（开关/亮度/颜色）、阅读灯、后备箱（`HIGH_RISK` 须 `<= 3 km/h` + 确认）、后视镜折叠/展开（`<= 10 km/h`）、屏幕亮度/横竖屏旋转/息屏/亮屏/回到桌面、行车记录仪抓拍/紧急录影、收音机、安全拨号（`ACTION_DIAL`）、精确音量，以及转交原车「你好小迪」。
 - **动态布局与语音栈**：11 种组件（新增 `spacer`）、6 个预设（新增 `parked_lounge`）、`ThemeSpec` 壁纸与浮动玻璃参数、`DshGoVoiceEngine` 修复混合模式麦克风争用。
 
+---
+
+## 九、StepAudio 3 Realtime 全双工语音与 4 页使用/ADB 向导（HanSpace 2.2）
+
+- **StepAudio 3 阶跃星辰全双工实时语音（默认模型 `stepaudio-3-realtime`）**：
+  - 自动迁移旧地址 `model=step-1o-audio` / `stepaudio-3-realtime-preview` → `model=stepaudio-3-realtime`。
+  - 双协议支持：StepFun 方言（嵌套 `function` 工具、可选 `{"type":"web_search"}`、`energy_awakeness_threshold`、`silence_duration_ms`、`qingchunshaonv` 等 6 种音色及自定义复刻音色 ID）与 OpenAI Realtime 协议。
+  - **24kHz/20ms 全双工音频**（960B mono PCM16；硬件不支持 24kHz 时自动 16kHz 采样并线性插值上采样至 24kHz）。
+  - **20s WebSocket 心跳**、`session.created` → `session.update` → `session.updated` 握手屏障、`response_id` 过期音频帧打断丢弃、`response.done` 工具调用去重与 `sendToolOutputOnly` + `sendResponseCreate` 闭环执行，全量经过 `DshGoSafetyGate`（高风险动作弹出 60s 倒计时确认弹窗，超时自动拒绝）。
+  - **自动降级与计费保护**：默认模式为 **`auto`（实时优先）**，无 Key 或断网时自动无缝降级到本地 ASR 并提示；支持 `0–600s` 空闲自动挂断（默认 `60s`）。
+- **4 页使用向导与一键 ADB 授权（顶栏「向导」按钮）**：
+  1. **权限体检与开启**：8 项权限状态实时检测（麦克风、定位、悬浮窗、通知使用权 `MediaListener`、修改系统设置、BYD D++ `x/12`、本地 ASR、原车小迪），每项提供直达按钮。
+  2. **一键复制 ADB**：3 套分类脚本（全部推荐命令 / 仅 BYD 车控 / 默认桌面与小迪共存），支持 USB/无线 ADB 教程及一键剪贴板复制。
+  3. **语音与实时对话**：汇总语音模式、模型、音色、API Key 状态、唤醒词、计费提示（`0.65元/分` 空闲自动挂断），直达配置与唤醒模拟测试。
+  4. **快速上手攻略**：驻车/行车自适应演示、动态/视频壁纸切换、自定义唤醒词与高频「你好小迪」平替口令速查。
+
+

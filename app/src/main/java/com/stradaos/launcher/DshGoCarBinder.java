@@ -960,14 +960,17 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             return o;
         }
         if ("voice_mode".equals(action)) {
-            String mode = args != null ? args.optString("mode", DshGoVoiceEngine.MODE_HYBRID).trim().toLowerCase(Locale.US) : DshGoVoiceEngine.MODE_HYBRID;
-            if (!DshGoVoiceEngine.MODE_REALTIME_WS.equals(mode)) mode = DshGoVoiceEngine.MODE_HYBRID;
+            String rawMode = args != null ? args.optString("mode", DshGoVoiceEngine.MODE_AUTO) : DshGoVoiceEngine.MODE_AUTO;
+            String mode = DshGoVoiceEngine.normalizeVoiceMode(rawMode);
             cfg.voiceMode = mode;
             DshGoProviders.saveConfig(app, cfg);
             if (bridge != null) bridge.onVoiceModeChanged(mode);
             put(o, "ok", true);
             put(o, "voice_mode", mode);
-            put(o, "message", "已切换语音模式为：" + (DshGoVoiceEngine.MODE_REALTIME_WS.equals(mode) ? "Realtime WSS 端到端语音" : "混合本地语音"));
+            String label = DshGoVoiceEngine.MODE_REALTIME_WS.equals(mode) ? "StepAudio 3 Realtime 端到端语音"
+                : DshGoVoiceEngine.MODE_HYBRID.equals(mode) ? "本地 ASR 混合语音"
+                : "自动（Realtime 优先 + 本地降级）";
+            put(o, "message", "已切换语音模式为：" + label);
             return o;
         }
         if ("set_wake_word".equals(action)) {

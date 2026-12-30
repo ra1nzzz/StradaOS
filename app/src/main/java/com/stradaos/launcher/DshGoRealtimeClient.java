@@ -15,21 +15,31 @@ import java.net.Socket;
 import java.net.URI;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * Minimal pure-Java RFC 6455 WebSocket client for OpenAI-compatible realtime voice APIs
- * (HeartBeat-derived). Zero external deps, minSdk 16 compatible, includes pure-Java Base64.
+ * Pure-Java RFC 6455 WebSocket client supporting both StepFun StepAudio 3 Realtime
+ * and OpenAI-compatible realtime voice protocols. Zero external deps, minSdk 16 safe,
+ * with keepalive pings, response_id stale-chunk discard, and call_id deduplication.
  */
 public final class DshGoRealtimeClient {
 
     private static final String WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private static final int MAX_FRAME_BYTES = 4 * 1024 * 1024;
+    private static final long KEEPALIVE_INTERVAL_MS = 20000L;
+    private static final int MAX_TRACKED_IDS = 128;
+
     private static final SecureRandom RNG = new SecureRandom();
+    private static final AtomicInteger EVENT_SEQ = new AtomicInteger(0);
     private static final char[] B64_ALPHABET =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
     private static final int[] B64_DECODE = buildDecodeTable();
@@ -45,18 +55,37 @@ public final class DshGoRealtimeClient {
         void onClosed();
     }
 
+    public interface LifecycleListener {
+        void onSessionCreated(String sessionId);
+        void onSpeechStarted();
+        void onSpeechStopped();
+        void onThinkingDelta(String delta);
+        void onAudioDone(String responseId);
+        void onResponseDone(String responseId, String status);
+    }
+
     private final String wsUrl;
     private final String apiKey;
     private final Listener listener;
+    private volatile LifecycleListener lifecycleListener;
 
     private final Object sendLock = new Object();
+    private final Object stateLock = new Object();
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final AtomicBoolean closing = new AtomicBoolean(false);
-    private volatile CountDownLatch sessionBarrier;
+    private final AtomicBoolean sessionCreated = new AtomicBoolean(false);
+    private final CountDownLatch sessionCreatedBarrier = new CountDownLatch(1);
+    private volatile CountDownLatch sessionUpdatedBarrier;
+
+    private final Set<String> activeResponseIds = new HashSet<String>();
+    private final LinkedHashSet<String> discardedResponseIds = new LinkedHashSet<String>();
+    private final LinkedHashSet<String> emittedCallIds = new LinkedHashSet<String>();
+
     private Socket socket;
     private BufferedInputStream in;
     private OutputStream out;
     private Thread readThread;
+    private Thread pingThread;
 
     public DshGoRealtimeClient(String wsUrl, String apiKey, Listener listener) {
         this.wsUrl = wsUrl != null ? wsUrl.trim() : "";
@@ -64,33 +93,106 @@ public final class DshGoRealtimeClient {
         this.listener = listener;
     }
 
+    public void setLifecycleListener(LifecycleListener l) {
+        this.lifecycleListener = l;
+    }
+
+    public static boolean isStepFunEndpoint(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(Locale.US);
+        return lower.contains("api.stepfun.com")
+                || lower.contains("api.stepfun.ai")
+                || lower.contains("stepaudio")
+                || lower.contains("step-");
+    }
+
     public static JSONObject buildSessionUpdateJson(String instructions, JSONArray tools, String voice) {
+        return buildSessionUpdateJson(instructions, tools, voice, false, false, 300, 500, 2500);
+    }
+
+    public static JSONObject buildSessionUpdateJson(String instructions, JSONArray tools, String voice,
+                                                    boolean stepFunDialect, boolean enableWebSearch,
+                                                    int vadPrefixMs, int vadSilenceMs, int vadEnergyThreshold) {
         JSONObject session = new JSONObject();
         JSONArray modalities = new JSONArray();
-        modalities.put("audio");
-        modalities.put("text");
-        put(session, "modalities", modalities);
-        put(session, "instructions", instructions != null ? instructions : "");
-        put(session, "voice", (voice != null && voice.trim().length() > 0) ? voice.trim() : "alloy");
-        put(session, "input_audio_format", "pcm16");
-        put(session, "output_audio_format", "pcm16");
-        JSONObject tx = new JSONObject();
-        put(tx, "model", "whisper-1");
-        put(session, "input_audio_transcription", tx);
-        JSONObject vad = new JSONObject();
-        put(vad, "type", "server_vad");
-        put(vad, "threshold", 0.5);
-        put(vad, "prefix_padding_ms", 300);
-        put(vad, "silence_duration_ms", 500);
-        put(session, "turn_detection", vad);
-        if (tools != null && tools.length() > 0) {
-            put(session, "tools", flattenToolsForRealtime(tools));
-            put(session, "tool_choice", "auto");
+        if (stepFunDialect) {
+            modalities.put("text");
+            modalities.put("audio");
+            put(session, "modalities", modalities);
+            put(session, "instructions", instructions != null ? instructions : "");
+            put(session, "voice", (voice != null && voice.trim().length() > 0) ? voice.trim() : DshGoProviders.DEFAULT_REALTIME_VOICE);
+            put(session, "input_audio_format", "pcm16");
+            put(session, "output_audio_format", "pcm16");
+            JSONObject vad = new JSONObject();
+            put(vad, "type", "server_vad");
+            put(vad, "prefix_padding_ms", Math.max(0, vadPrefixMs));
+            put(vad, "silence_duration_ms", Math.max(100, vadSilenceMs));
+            put(vad, "energy_awakeness_threshold", Math.max(100, vadEnergyThreshold));
+            put(session, "turn_detection", vad);
+
+            JSONArray stepTools = wrapToolsForStepFun(tools);
+            if (enableWebSearch) {
+                JSONObject wsTool = new JSONObject();
+                put(wsTool, "type", "web_search");
+                stepTools.put(wsTool);
+            }
+            if (stepTools.length() > 0) {
+                put(session, "tools", stepTools);
+                put(session, "tool_choice", "auto");
+            }
+        } else {
+            modalities.put("audio");
+            modalities.put("text");
+            put(session, "modalities", modalities);
+            put(session, "instructions", instructions != null ? instructions : "");
+            put(session, "voice", (voice != null && voice.trim().length() > 0) ? voice.trim() : "alloy");
+            put(session, "input_audio_format", "pcm16");
+            put(session, "output_audio_format", "pcm16");
+            JSONObject tx = new JSONObject();
+            put(tx, "model", "whisper-1");
+            put(session, "input_audio_transcription", tx);
+            JSONObject vad = new JSONObject();
+            put(vad, "type", "server_vad");
+            put(vad, "threshold", 0.5);
+            put(vad, "prefix_padding_ms", Math.max(0, vadPrefixMs));
+            put(vad, "silence_duration_ms", Math.max(100, vadSilenceMs));
+            put(session, "turn_detection", vad);
+            if (tools != null && tools.length() > 0) {
+                put(session, "tools", flattenToolsForRealtime(tools));
+                put(session, "tool_choice", "auto");
+            }
         }
+
         JSONObject root = new JSONObject();
+        put(root, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(root, "type", "session.update");
         put(root, "session", session);
         return root;
+    }
+
+    private static JSONArray wrapToolsForStepFun(JSONArray tools) {
+        JSONArray out = new JSONArray();
+        if (tools == null) return out;
+        for (int i = 0; i < tools.length(); i++) {
+            JSONObject t = tools.optJSONObject(i);
+            if (t == null) continue;
+            if (t.optJSONObject("function") != null && "function".equals(t.optString("type", ""))) {
+                out.put(copyJson(t));
+            } else if ("web_search".equals(t.optString("type", ""))) {
+                out.put(copyJson(t));
+            } else if (t.has("name")) {
+                JSONObject fn = new JSONObject();
+                put(fn, "name", t.optString("name", ""));
+                put(fn, "description", t.optString("description", ""));
+                JSONObject params = t.has("parameters") ? t.optJSONObject("parameters") : t.optJSONObject("inputSchema");
+                if (params != null) put(fn, "parameters", copyJson(params));
+                JSONObject wrap = new JSONObject();
+                put(wrap, "type", "function");
+                put(wrap, "function", fn);
+                out.put(wrap);
+            }
+        }
+        return out;
     }
 
     private static JSONArray flattenToolsForRealtime(JSONArray tools) {
@@ -105,10 +207,10 @@ public final class DshGoRealtimeClient {
                 put(rt, "name", fn.optString("name", ""));
                 put(rt, "description", fn.optString("description", ""));
                 JSONObject params = fn.optJSONObject("parameters");
-                if (params != null) put(rt, "parameters", params);
+                if (params != null) put(rt, "parameters", copyJson(params));
                 out.put(rt);
             } else {
-                out.put(t);
+                out.put(copyJson(t));
             }
         }
         return out;
@@ -128,7 +230,7 @@ public final class DshGoRealtimeClient {
         } catch (IllegalArgumentException e) {
             throw new IOException("Invalid WebSocket URL");
         }
-        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(java.util.Locale.US) : "";
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
         boolean secure;
         if ("wss".equals(scheme)) {
             secure = true;
@@ -148,7 +250,7 @@ public final class DshGoRealtimeClient {
         int effTimeout = timeoutMs > 0 ? timeoutMs : 10000;
         Socket raw = new Socket();
         raw.connect(new InetSocketAddress(host, port), effTimeout);
-        raw.setSoTimeout(0); // Read loop blocks until frame or close.
+        raw.setSoTimeout(0);
         Socket sock = secure
                 ? ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, port, true)
                 : raw;
@@ -195,14 +297,39 @@ public final class DshGoRealtimeClient {
         }, "dshgo-rt-ws");
         readThread.setDaemon(true);
         readThread.start();
+
+        pingThread = new Thread(new Runnable() {
+            @Override public void run() { pingLoop(); }
+        }, "dshgo-rt-ping");
+        pingThread.setDaemon(true);
+        pingThread.start();
+    }
+
+    public boolean awaitSessionCreated(long timeoutMs) {
+        if (sessionCreated.get()) return true;
+        try {
+            return sessionCreatedBarrier.await(timeoutMs > 0 ? timeoutMs : 3000L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return sessionCreated.get();
+        }
     }
 
     public boolean sendSessionUpdate(String instructions, JSONArray tools, String voice, long timeoutMs) {
+        boolean isStep = isStepFunEndpoint(wsUrl);
+        return sendSessionUpdate(instructions, tools, voice, isStep, 300, 2500, timeoutMs);
+    }
+
+    public boolean sendSessionUpdate(String instructions, JSONArray tools, String voice,
+                                     boolean enableWebSearch, int vadSilenceMs, int vadEnergyThreshold,
+                                     long timeoutMs) {
         CountDownLatch barrier = new CountDownLatch(1);
-        this.sessionBarrier = barrier;
-        JSONObject payload = buildSessionUpdateJson(instructions, tools, voice);
+        this.sessionUpdatedBarrier = barrier;
+        boolean stepFun = isStepFunEndpoint(wsUrl);
+        JSONObject payload = buildSessionUpdateJson(
+                instructions, tools, voice, stepFun, enableWebSearch, 300, vadSilenceMs, vadEnergyThreshold);
         if (!sendText(payload.toString())) {
-            this.sessionBarrier = null;
+            this.sessionUpdatedBarrier = null;
             return false;
         }
         try {
@@ -211,13 +338,14 @@ public final class DshGoRealtimeClient {
             Thread.currentThread().interrupt();
             return false;
         } finally {
-            if (this.sessionBarrier == barrier) this.sessionBarrier = null;
+            if (this.sessionUpdatedBarrier == barrier) this.sessionUpdatedBarrier = null;
         }
     }
 
     public boolean appendInputAudio(byte[] pcm16, int len) {
         if (pcm16 == null || len <= 0) return false;
         JSONObject o = new JSONObject();
+        put(o, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(o, "type", "input_audio_buffer.append");
         put(o, "audio", base64Encode(pcm16, 0, Math.min(len, pcm16.length)));
         return sendText(o.toString());
@@ -225,28 +353,62 @@ public final class DshGoRealtimeClient {
 
     public boolean commitInputAudio() {
         JSONObject o = new JSONObject();
+        put(o, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(o, "type", "input_audio_buffer.commit");
         return sendText(o.toString());
     }
 
     public boolean cancelResponse() {
+        synchronized (stateLock) {
+            discardActiveResponsesLocked();
+        }
         JSONObject o = new JSONObject();
+        put(o, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(o, "type", "response.cancel");
         return sendText(o.toString());
     }
 
-    public boolean sendToolOutput(String callId, JSONObject output) {
+    public boolean sendToolOutputOnly(String callId, JSONObject output) {
         JSONObject item = new JSONObject();
         put(item, "type", "function_call_output");
         put(item, "call_id", callId != null ? callId : "");
         put(item, "output", output != null ? DshGoProviders.scrubSecrets(output.toString()) : "{}");
         JSONObject createItem = new JSONObject();
+        put(createItem, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
+        put(createItem, "type", "conversation.item.create");
+        put(createItem, "item", item);
+        return sendText(createItem.toString());
+    }
+
+    public boolean sendResponseCreate() {
+        JSONObject createResp = new JSONObject();
+        put(createResp, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
+        put(createResp, "type", "response.create");
+        return sendText(createResp.toString());
+    }
+
+    public boolean sendToolOutput(String callId, JSONObject output) {
+        if (!sendToolOutputOnly(callId, output)) return false;
+        return sendResponseCreate();
+    }
+
+    public boolean sendUserTextMessage(String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        JSONObject contentPart = new JSONObject();
+        put(contentPart, "type", "input_text");
+        put(contentPart, "text", DshGoProviders.scrubSecrets(text.trim()));
+        JSONArray contentArr = new JSONArray();
+        contentArr.put(contentPart);
+        JSONObject item = new JSONObject();
+        put(item, "type", "message");
+        put(item, "role", "user");
+        put(item, "content", contentArr);
+        JSONObject createItem = new JSONObject();
+        put(createItem, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(createItem, "type", "conversation.item.create");
         put(createItem, "item", item);
         if (!sendText(createItem.toString())) return false;
-        JSONObject createResp = new JSONObject();
-        put(createResp, "type", "response.create");
-        return sendText(createResp.toString());
+        return sendResponseCreate();
     }
 
     public boolean sendText(String text) {
@@ -263,8 +425,12 @@ public final class DshGoRealtimeClient {
     public void close() {
         if (!closing.compareAndSet(false, true)) return;
         boolean wasConnected = connected.getAndSet(false);
-        CountDownLatch barrier = this.sessionBarrier;
+        sessionCreatedBarrier.countDown();
+        CountDownLatch barrier = this.sessionUpdatedBarrier;
         if (barrier != null) barrier.countDown();
+        Thread pt = this.pingThread;
+        this.pingThread = null;
+        if (pt != null) pt.interrupt();
         if (wasConnected) {
             try { sendFrame(0x8, new byte[0]); } catch (Throwable ignored) { }
         }
@@ -275,6 +441,26 @@ public final class DshGoRealtimeClient {
         }
         if (wasConnected && listener != null) {
             listener.onClosed();
+        }
+    }
+
+    private void pingLoop() {
+        while (connected.get() && !closing.get()) {
+            try {
+                Thread.sleep(KEEPALIVE_INTERVAL_MS);
+            } catch (InterruptedException ie) {
+                break;
+            }
+            if (!connected.get() || closing.get()) break;
+            try {
+                sendFrame(0x9, new byte[0]);
+            } catch (IOException e) {
+                if (!closing.get()) {
+                    notifyError("WebSocket keepalive failed: " + DshGoProviders.scrubSecrets(String.valueOf(e.getMessage())));
+                }
+                close();
+                break;
+            }
         }
     }
 
@@ -339,7 +525,8 @@ public final class DshGoRealtimeClient {
         }
     }
 
-    private void handleMessage(String raw) {
+    /** Parses a single JSON server event; public for deterministic JVM unit tests. */
+    public void handleMessage(String raw) {
         if (raw == null || raw.isEmpty()) return;
         JSONObject msg;
         try {
@@ -348,34 +535,135 @@ public final class DshGoRealtimeClient {
             return;
         }
         String type = msg.optString("type", "");
-        if ("session.updated".equals(type)) {
-            CountDownLatch barrier = this.sessionBarrier;
+        LifecycleListener lc = this.lifecycleListener;
+
+        if ("session.created".equals(type)) {
+            sessionCreated.set(true);
+            sessionCreatedBarrier.countDown();
+            JSONObject sess = msg.optJSONObject("session");
+            String sid = sess != null ? sess.optString("id", "") : msg.optString("session_id", "");
+            if (lc != null) lc.onSessionCreated(sid);
+        } else if ("session.updated".equals(type)) {
+            CountDownLatch barrier = this.sessionUpdatedBarrier;
             if (barrier != null) barrier.countDown();
             if (listener != null) listener.onSessionUpdated();
+        } else if ("input_audio_buffer.speech_started".equals(type)) {
+            synchronized (stateLock) {
+                discardActiveResponsesLocked();
+            }
+            if (lc != null) lc.onSpeechStarted();
+        } else if ("input_audio_buffer.speech_stopped".equals(type)) {
+            if (lc != null) lc.onSpeechStopped();
+        } else if ("response.created".equals(type)) {
+            String rid = extractResponseId(msg);
+            if (rid.length() > 0) {
+                synchronized (stateLock) {
+                    activeResponseIds.add(rid);
+                }
+            }
+        } else if ("response.thinking.delta".equals(type)) {
+            String rid = extractResponseId(msg);
+            if (isDiscarded(rid)) return;
+            String delta = msg.optString("delta", "");
+            if (delta.length() > 0 && lc != null) lc.onThinkingDelta(delta);
         } else if ("response.audio.delta".equals(type)) {
+            String rid = extractResponseId(msg);
+            if (isDiscarded(rid)) return;
             String b64 = msg.optString("delta", "");
             if (b64.length() > 0 && listener != null) {
                 byte[] pcm = base64Decode(b64);
                 if (pcm.length > 0) listener.onAudioDelta(pcm);
             }
-        } else if ("response.audio_transcript.delta".equals(type)) {
+        } else if ("response.audio.done".equals(type)) {
+            String rid = extractResponseId(msg);
+            if (lc != null) lc.onAudioDone(rid);
+        } else if ("response.audio_transcript.delta".equals(type) || "response.text.delta".equals(type)) {
+            String rid = extractResponseId(msg);
+            if (isDiscarded(rid)) return;
             String delta = msg.optString("delta", "");
             if (delta.length() > 0 && listener != null) listener.onTranscriptDelta(delta);
         } else if ("conversation.item.input_audio_transcription.completed".equals(type)) {
             String tx = msg.optString("transcript", "");
             if (tx.length() > 0 && listener != null) listener.onInputTranscript(tx);
         } else if ("response.function_call_arguments.done".equals(type)) {
-            if (listener != null) {
-                listener.onFunctionCall(
-                        msg.optString("call_id", ""),
-                        msg.optString("name", ""),
-                        msg.optString("arguments", "{}"));
+            emitFunctionCallDedup(
+                    msg.optString("call_id", ""),
+                    msg.optString("name", ""),
+                    msg.optString("arguments", "{}"));
+        } else if ("response.done".equals(type)) {
+            JSONObject resp = msg.optJSONObject("response");
+            String rid = extractResponseId(msg);
+            String status = resp != null ? resp.optString("status", "") : msg.optString("status", "");
+            if (resp != null) {
+                JSONArray outputs = resp.optJSONArray("output");
+                if (outputs != null) {
+                    for (int i = 0; i < outputs.length(); i++) {
+                        JSONObject item = outputs.optJSONObject(i);
+                        if (item != null && "function_call".equals(item.optString("type", ""))) {
+                            emitFunctionCallDedup(
+                                    item.optString("call_id", item.optString("id", "")),
+                                    item.optString("name", ""),
+                                    item.optString("arguments", "{}"));
+                        }
+                    }
+                }
             }
+            if (rid.length() > 0) {
+                synchronized (stateLock) {
+                    activeResponseIds.remove(rid);
+                    discardedResponseIds.remove(rid);
+                }
+            }
+            if (lc != null) lc.onResponseDone(rid, status);
         } else if ("error".equals(type)) {
             JSONObject errObj = msg.optJSONObject("error");
             String errMsg = errObj != null ? errObj.optString("message", errObj.toString()) : msg.toString();
             notifyError(DshGoProviders.scrubSecrets(errMsg));
         }
+    }
+
+    private void emitFunctionCallDedup(String callId, String name, String arguments) {
+        if (name == null || name.trim().isEmpty()) return;
+        String id = callId != null ? callId.trim() : "";
+        if (id.length() > 0) {
+            synchronized (stateLock) {
+                if (emittedCallIds.contains(id)) return;
+                emittedCallIds.add(id);
+                trimSetLocked(emittedCallIds);
+            }
+        }
+        if (listener != null) {
+            listener.onFunctionCall(id, name.trim(), arguments != null ? arguments : "{}");
+        }
+    }
+
+    private boolean isDiscarded(String responseId) {
+        if (responseId == null || responseId.isEmpty()) return false;
+        synchronized (stateLock) {
+            return discardedResponseIds.contains(responseId);
+        }
+    }
+
+    private void discardActiveResponsesLocked() {
+        for (String id : activeResponseIds) {
+            discardedResponseIds.add(id);
+        }
+        activeResponseIds.clear();
+        trimSetLocked(discardedResponseIds);
+    }
+
+    private static void trimSetLocked(LinkedHashSet<String> set) {
+        while (set.size() > MAX_TRACKED_IDS) {
+            String first = set.iterator().next();
+            set.remove(first);
+        }
+    }
+
+    private static String extractResponseId(JSONObject msg) {
+        String rid = msg.optString("response_id", "");
+        if (rid.length() > 0) return rid;
+        JSONObject resp = msg.optJSONObject("response");
+        return resp != null ? resp.optString("id", "") : "";
     }
 
     private void sendFrame(int opcode, byte[] payload) throws IOException {
@@ -451,7 +739,7 @@ public final class DshGoRealtimeClient {
         for (String line : lines) {
             int c = line.indexOf(':');
             if (c <= 0) continue;
-            String k = line.substring(0, c).trim().toLowerCase(java.util.Locale.US);
+            String k = line.substring(0, c).trim().toLowerCase(Locale.US);
             if (lowerName.equals(k)) {
                 String v = line.substring(c + 1).trim();
                 return expected.equals(v);
@@ -462,6 +750,15 @@ public final class DshGoRealtimeClient {
 
     private void notifyError(String msg) {
         if (listener != null) listener.onError(msg);
+    }
+
+    private static JSONObject copyJson(JSONObject src) {
+        if (src == null) return new JSONObject();
+        try {
+            return new JSONObject(src.toString());
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
     }
 
     /** Pure-Java Base64 encoder (API 16+ and JVM unit-test safe). */

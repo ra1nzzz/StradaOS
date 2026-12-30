@@ -509,6 +509,202 @@ public final class BydCarActions {
         return false;
     }
 
+    // ───────────────────────── 详细权限体检与分类 ADB 脚本 ─────────────────────────
+
+    public static final class PermissionItem {
+        public final String id;
+        public final String title;
+        public final String description;
+        public final boolean granted;
+        public final boolean required;
+        public final String actionKey;
+
+        public PermissionItem(String id, String title, String description,
+                              boolean granted, boolean required, String actionKey) {
+            this.id = id != null ? id : "";
+            this.title = title != null ? title : "";
+            this.description = description != null ? description : "";
+            this.granted = granted;
+            this.required = required;
+            this.actionKey = actionKey != null ? actionKey : "";
+        }
+    }
+
+    public static boolean isNotificationListenerEnabled(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            String flat = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
+            if (flat == null || flat.length() == 0) return false;
+            String pkgPrefix = ctx.getPackageName() + "/";
+            String[] parts = flat.split(":");
+            for (int i = 0; i < parts.length; i++) {
+                String entry = parts[i];
+                if (entry.startsWith(pkgPrefix) && entry.contains("MediaListener")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    public static boolean canWriteSystemSettings(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT < 23) return true;
+        try {
+            return Settings.System.canWrite(ctx);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean openNotificationListenerSettings(Context ctx) {
+        if (ctx == null) return false;
+        if (startAction(ctx, "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) return true;
+        if (openAppDetails(ctx)) return true;
+        return startAction(ctx, Settings.ACTION_SETTINGS);
+    }
+
+    public static boolean openWriteSettings(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:" + ctx.getPackageName()));
+                addNewTaskIfNeeded(ctx, i);
+                ctx.startActivity(i);
+                return true;
+            } catch (Throwable ignored) { }
+        }
+        if (openAppDetails(ctx)) return true;
+        return startAction(ctx, Settings.ACTION_SETTINGS);
+    }
+
+    public static List<PermissionItem> inspectDetailedPermissions(Context ctx) {
+        List<PermissionItem> list = new ArrayList<PermissionItem>();
+        if (ctx == null) return list;
+        String pkg = ctx.getPackageName();
+        PackageManager pm = ctx.getPackageManager();
+
+        boolean micOk = isGranted(ctx, pm, pkg, "android.permission.RECORD_AUDIO");
+        list.add(new PermissionItem(
+            "record_audio",
+            "麦克风语音权限 (RECORD_AUDIO)",
+            micOk ? "可用于「你好大肥鱼」唤醒与 StepAudio 3 实时语音" : "未授权，语音唤醒与实时对话不可用",
+            micOk, true, "runtime_audio"
+        ));
+
+        boolean locOk = isGranted(ctx, pm, pkg, "android.permission.ACCESS_FINE_LOCATION");
+        list.add(new PermissionItem(
+            "location",
+            "精确定位权限 (ACCESS_FINE_LOCATION)",
+            locOk ? "可用于导航、车速、天气与附近充电站" : "未授权，地图定位与附近搜索受限",
+            locOk, true, "runtime_location"
+        ));
+
+        boolean overlayOk = Build.VERSION.SDK_INT < 23 || canDrawOverlaysSafe(ctx);
+        list.add(new PermissionItem(
+            "overlay",
+            "悬浮窗权限 (SYSTEM_ALERT_WINDOW)",
+            overlayOk ? "可用于开机自启与车控浮窗提醒" : "Android 10+ 建议开启以支持自启和浮窗",
+            overlayOk, false, "overlay"
+        ));
+
+        boolean notifOk = isNotificationListenerEnabled(ctx);
+        list.add(new PermissionItem(
+            "notif_listener",
+            "通知使用权 (MediaListener)",
+            notifOk ? "已开启，可读取汽水/QQ/网易云实时歌名与封面" : "开启后可自动同步当前播放歌曲与动态歌词",
+            notifOk, false, "notif_listener"
+        ));
+
+        boolean writeOk = canWriteSystemSettings(ctx);
+        list.add(new PermissionItem(
+            "write_settings",
+            "修改系统设置 (WRITE_SETTINGS)",
+            writeOk ? "已开启，可调节全局屏幕亮度" : "未开启时仅调整当前应用窗口亮度",
+            writeOk, false, "write_settings"
+        ));
+
+        int bydGranted = 0;
+        for (int i = 0; i < BYD_PERMISSIONS.length; i++) {
+            if (isGranted(ctx, pm, pkg, BYD_PERMISSIONS[i])) bydGranted++;
+        }
+        list.add(new PermissionItem(
+            "byd_hal",
+            "BYD D++ 车控权限 (" + bydGranted + "/12)",
+            bydGranted == BYD_PERMISSIONS.length
+                ? "12 项 BYDAUTO_*_COMMON 已全部授权"
+                : "已授权 " + bydGranted + "/12；实车部分写入可能受系统签名限制，未授权可用演示沙盒",
+            bydGranted > 0, false, "adb_guide"
+        ));
+
+        boolean asrOk = false;
+        try {
+            asrOk = android.speech.SpeechRecognizer.isRecognitionAvailable(ctx);
+        } catch (Throwable ignored) { }
+        list.add(new PermissionItem(
+            "local_asr",
+            "本地语音识别引擎 (ASR)",
+            asrOk ? "系统已安装可用 SpeechRecognizer，可作离线降级兜底" : "系统无内置 ASR 服务，建议配置 StepAudio 3 实时语音或使用按键输入",
+            asrOk, false, "accessibility"
+        ));
+
+        boolean xiaoDiOk = isStockXiaoDiInstalled(ctx);
+        list.add(new PermissionItem(
+            "xiaodi",
+            "原厂小迪语音共存检测",
+            xiaoDiOk ? "已检测到原厂小迪，大肥鱼支持一键转交调用" : "未检测到原厂小迪包（非比亚迪车机属正常）",
+            xiaoDiOk, false, "car_settings"
+        ));
+
+        return list;
+    }
+
+    private static String normalizePkg(String packageName) {
+        return (packageName != null && packageName.trim().length() > 0)
+            ? packageName.trim() : "com.stradaos.launcher";
+    }
+
+    /** 全部推荐 ADB 授权脚本（含语音/定位/悬浮窗/亮度/媒体监听/12项BYD）。 */
+    public static String buildRecommendedAdbScript(String packageName) {
+        String pkg = normalizePkg(packageName);
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 汉Space 推荐一键授权脚本（USB 或无线 ADB 终端执行）\n");
+        sb.append("adb shell pm grant ").append(pkg).append(" android.permission.RECORD_AUDIO\n");
+        sb.append("adb shell pm grant ").append(pkg).append(" android.permission.ACCESS_FINE_LOCATION\n");
+        sb.append("adb shell pm grant ").append(pkg).append(" android.permission.ACCESS_COARSE_LOCATION\n");
+        sb.append("adb shell appops set ").append(pkg).append(" SYSTEM_ALERT_WINDOW allow\n");
+        sb.append("adb shell appops set ").append(pkg).append(" WRITE_SETTINGS allow\n");
+        sb.append("adb shell cmd notification allow_listener ").append(pkg).append("/com.stradaos.launcher.MediaListener\n");
+        sb.append("\n# BYD D++ 车控权限（12 项）\n");
+        sb.append(buildBydOnlyAdbScript(pkg));
+        return sb.toString();
+    }
+
+    /** 仅 12 项 BYD D++ 权限授权脚本。 */
+    public static String buildBydOnlyAdbScript(String packageName) {
+        String pkg = normalizePkg(packageName);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < BYD_PERMISSIONS.length; i++) {
+            sb.append("adb shell pm grant ").append(pkg).append(' ').append(BYD_PERMISSIONS[i]);
+            if (i < BYD_PERMISSIONS.length - 1) sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 可选默认桌面与原厂小迪语音共存/恢复脚本（全部注释化，按需取消注释执行）。 */
+    public static String buildLauncherAndXiaoDiAdbScript(String packageName) {
+        String pkg = normalizePkg(packageName);
+        StringBuilder sb = new StringBuilder();
+        sb.append("# [可选] 设为默认主屏幕桌面\n");
+        sb.append("# adb shell cmd package set-home-activity ").append(pkg).append("/com.stradaos.launcher.Main\n\n");
+        sb.append("# [可选] 临时停用原厂小迪语音（避免抢占麦克风，可随时恢复）\n");
+        sb.append("# adb shell pm disable-user --user 0 com.byd.autovoice\n\n");
+        sb.append("# [恢复] 重新启用原厂小迪语音\n");
+        sb.append("# adb shell pm enable --user 0 com.byd.autovoice\n");
+        return sb.toString();
+    }
+
     // ───────────────────────── Intent 启动工具 ─────────────────────────
 
     private static boolean startComponent(Context ctx, String pkg, String cls) {

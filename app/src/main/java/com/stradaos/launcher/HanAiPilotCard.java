@@ -70,6 +70,8 @@ public class HanAiPilotCard extends LinearLayout {
     private boolean busy = false;
     private boolean micActive = false;
     private boolean speakingActive = false;
+    private boolean realtimeActive = false;
+    private ChatEntry activeRealtimeReply;
     private boolean wakeStandby = false;
     private String wakeWordCsv = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
     private boolean wakeEnabled = true;
@@ -285,12 +287,35 @@ public class HanAiPilotCard extends LinearLayout {
 
     public void syncVoiceMode(String mode) {
         if (voiceEngine != null) {
-            voiceEngine.setVoiceMode(mode != null ? mode : DshGoVoiceEngine.MODE_HYBRID);
+            voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(mode));
         }
+    }
+
+    public void reloadVoiceSettings() {
+        DshGoProviders.Config cfg = DshGoProviders.loadConfig(getContext());
+        if (voiceEngine != null) {
+            voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(cfg.voiceMode));
+        }
+        reloadWakeConfig();
+    }
+
+    public void openWakeTestDialog() {
+        openWakeSimulateDialog();
     }
 
     public void toggleVoice() {
         if (voiceEngine == null) return;
+        if (realtimeActive || voiceEngine.isRealtimeSessionActive()) {
+            voiceEngine.stopRealtimeSession("已挂断实时语音，回到待命");
+            realtimeActive = false;
+            activeRealtimeReply = null;
+            micActive = false;
+            speakingActive = false;
+            avatarView.setSyntheticSpeaking(false);
+            updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "待机");
+            applyMicStyle();
+            return;
+        }
         if (speakingActive) {
             interruptSpeech();
             return;
@@ -302,6 +327,7 @@ public class HanAiPilotCard extends LinearLayout {
         } else {
             voiceEngine.startListening();
         }
+        applyMicStyle();
     }
 
     public void interruptSpeech() {
@@ -534,6 +560,7 @@ public class HanAiPilotCard extends LinearLayout {
                     ui.post(new Runnable() {
                         public void run() {
                             inputPill.setText(whalePersona ? "和鲸鱼娘说点什么…" : "输入车控或布局指令…");
+                            if (voiceEngine != null && (realtimeActive || voiceEngine.isRealtimeSessionActive())) return;
                             if (text != null && text.trim().length() > 0) submitPrompt(text);
                         }
                     });
@@ -543,14 +570,29 @@ public class HanAiPilotCard extends LinearLayout {
                     avatarView.feedPcm16(pcm16, len);
                 }
 
-                public void onAssistantTranscriptDelta(String text) { }
+                public void onAssistantTranscriptDelta(final String delta) {
+                    if (delta == null || delta.length() == 0) return;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (activeRealtimeReply == null) {
+                                activeRealtimeReply = new ChatEntry(false, "");
+                                appendEntry(activeRealtimeReply);
+                            }
+                            activeRealtimeReply.text = activeRealtimeReply.text + delta;
+                            avatarView.scheduleSpeechText(delta);
+                            avatarView.setState(WhaleAvatarEngine.AvatarState.SPEAKING);
+                            rebuildChatViews();
+                        }
+                    });
+                }
 
                 public void onBargeIn() {
                     ui.post(new Runnable() {
                         public void run() {
                             speakingActive = false;
+                            activeRealtimeReply = null;
                             avatarView.setSyntheticSpeaking(false);
-                            updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, "倾听中");
+                            updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, realtimeActive ? "🟢 实时倾听" : "倾听中");
                         }
                     });
                 }
@@ -567,7 +609,132 @@ public class HanAiPilotCard extends LinearLayout {
                     });
                 }
             });
-            voiceEngine.setVoiceMode(mode);
+            voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(mode));
+            voiceEngine.setRealtimeEventListener(new DshGoVoiceEngine.RealtimeEventListener() {
+                public void onRealtimeSessionState(final boolean active, final String label, final int elapsedSec) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            realtimeActive = active;
+                            if (!active) {
+                                activeRealtimeReply = null;
+                                if (!busy && !micActive && !speakingActive) {
+                                    updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "待机");
+                                }
+                            } else {
+                                int mm = elapsedSec / 60;
+                                int ss = elapsedSec % 60;
+                                String timeTag = String.format(Locale.US, "🟢 实时 %02d:%02d", mm, ss);
+                                statePill.setText(timeTag);
+                                statePill.setBackground(round(HanSpace.blendAlpha(0xFF2CE6B3, light ? 0.24f : 0.34f), 12, 0xFF2CE6B3));
+                            }
+                            applyMicStyle();
+                        }
+                    });
+                }
+
+                public void onRealtimeUserTranscript(final String text) {
+                    if (text == null || text.trim().length() == 0) return;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            activeRealtimeReply = null;
+                            appendEntry(new ChatEntry(true, text.trim()));
+                        }
+                    });
+                }
+
+                public void onRealtimeThinkingDelta(final String delta) {
+                    if (delta == null || delta.length() == 0) return;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (activeRealtimeReply == null) {
+                                activeRealtimeReply = new ChatEntry(false, "");
+                                appendEntry(activeRealtimeReply);
+                            }
+                            activeRealtimeReply.reasoning = activeRealtimeReply.reasoning + delta;
+                            avatarView.setState(WhaleAvatarEngine.AvatarState.THINKING);
+                            rebuildChatViews();
+                        }
+                    });
+                }
+
+                public void onRealtimeToolEvent(final String toolName, final boolean done, final String summary) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (activeRealtimeReply == null) {
+                                activeRealtimeReply = new ChatEntry(false, "");
+                                appendEntry(activeRealtimeReply);
+                            }
+                            activeRealtimeReply.toolChips.add((done ? "✓ " : "… ") + shortToolLabel(toolName));
+                            rebuildChatViews();
+                            if (done && host != null) host.onLayoutOrTelemetryChanged();
+                        }
+                    });
+                }
+
+                public void onRealtimeFallbackToLocal(final String reason) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            realtimeActive = false;
+                            activeRealtimeReply = null;
+                            statePill.setText("本地ASR降级");
+                            statePill.setBackground(round(HanSpace.blendAlpha(0xFFF6C344, light ? 0.24f : 0.32f), 12, 0xFFF6C344));
+                            applyMicStyle();
+                            if (reason != null && reason.length() > 0) {
+                                Toast.makeText(getContext(), reason, Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    });
+                }
+            });
+            voiceEngine.setApprovalHandler(new DshGoSafetyGate.ApprovalHandler() {
+                public boolean approve(final String toolName, final JSONObject args, final String reason, final long timeoutMs) {
+                    final boolean[] result = {false};
+                    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                    final AlertDialog[] holder = new AlertDialog[1];
+                    ui.post(new Runnable() {
+                        public void run() {
+                            try {
+                                String title = "高风险语音操作确认：" + shortToolLabel(toolName);
+                                String msg = (reason != null && reason.length() > 0 ? reason : "涉及车辆安全状态变更，请驾驶员确认执行。")
+                                    + "\n\n（未操作将在 " + Math.max(10, timeoutMs / 1000L) + " 秒后自动取消）";
+                                AlertDialog dlg = new AlertDialog.Builder(getContext())
+                                    .setTitle(title)
+                                    .setMessage(msg)
+                                    .setCancelable(false)
+                                    .setPositiveButton("确认执行", new DialogInterface.OnClickListener() {
+                                        public void onClick(DialogInterface d, int w) {
+                                            result[0] = true;
+                                            latch.countDown();
+                                        }
+                                    })
+                                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                        public void onClick(DialogInterface d, int w) {
+                                            result[0] = false;
+                                            latch.countDown();
+                                        }
+                                    })
+                                    .create();
+                                holder[0] = dlg;
+                                dlg.show();
+                            } catch (Throwable ignored) {
+                                latch.countDown();
+                            }
+                        }
+                    });
+                    try {
+                        long waitMs = timeoutMs > 0L ? Math.min(60000L, timeoutMs) : 60000L;
+                        latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ignored) { }
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (holder[0] != null && holder[0].isShowing()) {
+                                try { holder[0].dismiss(); } catch (Throwable ignored) { }
+                            }
+                        }
+                    });
+                    return result[0];
+                }
+            });
             voiceEngine.setWakeListener(new DshGoVoiceEngine.WakeListener() {
                 public void onWakeTriggered(final String wakeWord, final String remainderCommand, final boolean noWakeQuick) {
                     ui.post(new Runnable() {
@@ -575,7 +742,12 @@ public class HanAiPilotCard extends LinearLayout {
                             avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.SURPRISED, 0.9f);
                             avatarView.getEngine().setAttention(WhaleAvatarEngine.AttentionTarget.USER);
                             if (remainderCommand != null && remainderCommand.trim().length() > 0) {
-                                submitPrompt(remainderCommand.trim());
+                                String rem = remainderCommand.trim();
+                                if (voiceEngine != null && (realtimeActive || voiceEngine.isRealtimeSessionActive())) {
+                                    voiceEngine.sendRealtimeTextTurn(rem);
+                                } else {
+                                    submitPrompt(rem);
+                                }
                             } else {
                                 updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, "我在听～");
                                 avatarView.scheduleSpeechText("主人，我在听呢～");
@@ -870,10 +1042,11 @@ public class HanAiPilotCard extends LinearLayout {
     }
 
     private void applyMicStyle() {
-        int bg = micActive || speakingActive ? 0xFF2CE6B3 : HanSpace.pill(light);
-        micBtn.setBackground(round(bg, 14, micActive || speakingActive ? 0xFF9EFFE5 : HanSpace.pillEdge(light)));
-        micBtn.setTextColor(micActive || speakingActive ? 0xFF06211A : HanSpace.textPrimary(light));
-        micBtn.setText(speakingActive ? "⏹" : "🎤");
+        boolean active = micActive || speakingActive || realtimeActive;
+        int bg = active ? 0xFF2CE6B3 : HanSpace.pill(light);
+        micBtn.setBackground(round(bg, 14, active ? 0xFF9EFFE5 : HanSpace.pillEdge(light)));
+        micBtn.setTextColor(active ? 0xFF06211A : HanSpace.textPrimary(light));
+        micBtn.setText((speakingActive || realtimeActive) ? "⏹" : "🎤");
     }
 
     private void applyPalette() {
@@ -910,6 +1083,7 @@ public class HanAiPilotCard extends LinearLayout {
         if ("byd_split_interconnect".equals(name)) return "分屏互联";
         if ("cockpit_layout_compose".equals(name)) return "座舱布局";
         if ("whale_persona_voice".equals(name)) return "大肥鱼语音";
+        if ("byd_xiaodi_cabin_system".equals(name)) return "小迪座舱";
         return name != null ? name : "工具";
     }
 

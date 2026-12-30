@@ -52,6 +52,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         void onPickCustomWallpaperImage();
         void onPickCustomWallpaperVideo();
         void onScreenControl(String action, int value, String orientation);
+        void onOpenSetupWizard();
     }
 
     private static final long MANUAL_OVERRIDE_GRACE_MS = 90_000L;
@@ -80,6 +81,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     private final TextView bydCapTv;
     private final TextView autoPill;
     private final TextView wallPill;
+    private final TextView wizardPill;
     private final TextView layoutPill;
     private final TextView demoPill;
     private final TextView gearPill;
@@ -176,7 +178,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onClick(View v) { toggleAutoDriveLayout(); }
         });
         LinearLayout.LayoutParams auLp = new LinearLayout.LayoutParams(-2, px(30));
-        auLp.leftMargin = px(5);
+        auLp.leftMargin = px(4);
         topBar.addView(autoPill, auLp);
 
         wallPill = pill("壁纸", 10);
@@ -184,15 +186,23 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onClick(View v) { openWallpaperPicker(); }
         });
         LinearLayout.LayoutParams wlLp = new LinearLayout.LayoutParams(-2, px(30));
-        wlLp.leftMargin = px(5);
+        wlLp.leftMargin = px(4);
         topBar.addView(wallPill, wlLp);
+
+        wizardPill = pill("向导", 10);
+        wizardPill.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { if (host != null) host.onOpenSetupWizard(); }
+        });
+        LinearLayout.LayoutParams wzLp = new LinearLayout.LayoutParams(-2, px(30));
+        wzLp.leftMargin = px(4);
+        topBar.addView(wizardPill, wzLp);
 
         layoutPill = pill("三栏 ▾", 10);
         layoutPill.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { showPresetMenu(); }
         });
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(-2, px(30));
-        lLp.leftMargin = px(5);
+        lLp.leftMargin = px(4);
         topBar.addView(layoutPill, lLp);
 
         demoPill = pill("仿真", 10);
@@ -200,15 +210,15 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onClick(View v) { cycleDemoMode(); }
         });
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-2, px(30));
-        dLp.leftMargin = px(5);
+        dLp.leftMargin = px(4);
         topBar.addView(demoPill, dLp);
 
         gearPill = pill("⚙", 14);
         gearPill.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { if (host != null) host.onOpenSettings(); }
         });
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(px(32), px(30));
-        gLp.leftMargin = px(5);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(px(30), px(30));
+        gLp.leftMargin = px(4);
         topBar.addView(gearPill, gLp);
 
         rootCol.addView(topBar, new LinearLayout.LayoutParams(-1, px(46)));
@@ -409,6 +419,14 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
 
     public void reloadWakeConfig() {
         if (!released) aiCard.reloadWakeConfig();
+    }
+
+    public void reloadVoiceSettings() {
+        if (!released) aiCard.reloadVoiceSettings();
+    }
+
+    public void openWakeTestFromWizard() {
+        if (!released) aiCard.openWakeTestDialog();
     }
 
     public void refreshWallpaperAfterPick() {
@@ -679,7 +697,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         clockTv.setTextColor(HanSpace.textPrimary(light));
         dateLunarTv.setTextColor(HanSpace.textSecondary(light));
         acTempTv.setTextColor(HanSpace.textPrimary(light));
-        TextView[] pills = {wxAqiTv, bydCapTv, wallPill, layoutPill, gearPill, acMinusBtn, acPlusBtn, seatVentBtn};
+        TextView[] pills = {wxAqiTv, bydCapTv, wallPill, wizardPill, layoutPill, gearPill, acMinusBtn, acPlusBtn, seatVentBtn};
         for (int i = 0; i < pills.length; i++) {
             pills[i].setBackground(round(HanSpace.pill(light), 12, HanSpace.pillEdge(light)));
             pills[i].setTextColor(HanSpace.textPrimary(light));
