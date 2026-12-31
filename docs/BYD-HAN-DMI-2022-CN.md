@@ -1,6 +1,8 @@
 # StradaOS × 2022 款比亚迪汉 DM-i（中国版）与 DSHGO 智能体运行时指南
 
-本文档面向 **2022 款比亚迪汉 DM-i（121KM / 242KM）** 及 **DiLink 4.0（15.6 英寸可旋转 Pad，1920×1080）** 车机用户，说明如何安全、合规地部署 StradaOS 中国版适配层、国内导航/音频/空气质量生态、**HanSpace 2.1 旗舰座舱（DeepSeek 鲸鱼娘“大肥鱼” / 动态壁纸 / 驻车与行车自适应布局）**，以及内置 **DSHGO 智能副驾 v1.3.0** 与独立 Go 守护进程 `dshgo-car-agent`。
+> 📌 **权威知识库入口**：本文档保留为面向车主的**操作配置镜像**。当前产品版本、分层架构图、状态所有权、SemVer 2.0 发版契约、ADR 决策与最新活跃问题，请以唯一权威知识库 [项目知识库总索引](INDEX.md) 与 [当前状态](00-项目/当前状态.md) 为准（自 3.0.0 起默认汉专版包名为 `com.stradaos.hanspace`，`-Phome` / `-Pplay` 变体保留 `com.stradaos.launcher`）。
+
+本文档面向 **2022 款比亚迪汉 DM-i（121KM / 242KM）** 及 **DiLink 4.0（15.6 英寸可旋转 Pad，1920×1080）** 车机用户，说明如何安全、合规地部署 StradaOS 中国版适配层、国内导航/音频/空气质量生态、**HanSpace 旗舰座舱（DeepSeek 鲸鱼娘“大肥鱼” / 动态壁纸 / 驻车与行车自适应布局）**，以及内置 **DSHGO 智能副驾** 与独立 Go 守护进程 `dshgo-car-agent`。
 
 > 📘 **生态横评报告**：参阅 [16 组（28 个）比亚迪 DiLink 与全球/中国车机开源项目深度横评与架构借鉴报告](CAR-PROJECTS-BENCHMARK-CN.md)。
 >
@@ -44,9 +46,9 @@ GitHub / 直装 APK 在 `app/src/main/AndroidManifest.xml` 中声明了官方 BY
 - 一键复制针对当前包名的 `adb shell pm grant` 命令
 - 快捷跳转自启动管理、BYD 车辆设置、开发者 / ADB 设置、悬浮窗权限与系统应用详情页
 
-通过 ADB（仅限车主本人开启车机开发者调试后合规授予）：
+通过 ADB（仅限车主本人开启车机开发者调试后合规授予；默认汉专版包名为 `com.stradaos.hanspace`，若安装 `-Phome` 通用桌面版则替换为 `com.stradaos.launcher`）：
 ```bash
-PKG=com.stradaos.launcher
+PKG=com.stradaos.hanspace
 adb shell pm grant $PKG android.permission.BYDAUTO_AC_COMMON
 adb shell pm grant $PKG android.permission.BYDAUTO_BODYWORK_COMMON
 adb shell pm grant $PKG android.permission.BYDAUTO_DOOR_LOCK_COMMON
@@ -236,10 +238,10 @@ export DEEPSEEK_API_KEY="sk-your-key"
   2. 部分 DiLink 版本还会启发式拦截包含 `.launcher` 包名/Action、任务管理/后台清理权限（`REORDER_TASKS`/`KILL_BACKGROUND_PROCESSES`）以及中文标签含「桌面」字样的应用。
 - **默认比亚迪专享版（SemVer 2.0 `3.0.0` / `versionCode 97`）**：
   - 包名迁移为 **`com.stradaos.hanspace`**，默认输出 **`HanSpace-3.0.0.apk`**（非 debuggable 签名 Release 包，应用名「汉Space」）。
-  - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) 彻底移除 `CATEGORY_HOME`、`FakeHome`、`PinActivity`、`FytMusicService`（含 `com.fyt.launcher.music`）、`REORDER_TASKS` 和 `KILL_BACKGROUND_PROCESSES`，仅保留 `MAIN` + `LAUNCHER`，且 `android:excludeFromRecents="false"`。
-  - [values-zh/strings.xml](app/src/main/res/values-zh/strings.xml) 移除所有「桌面」字样，无障碍服务名改为 **`汉Space 座舱协同与媒体辅助`**。
+  - `app/src/main/AndroidManifest.xml` 彻底移除 `CATEGORY_HOME`、`FakeHome`、`PinActivity`、`FytMusicService`（含 `com.fyt.launcher.music`）、`REORDER_TASKS` 和 `KILL_BACKGROUND_PROCESSES`，仅保留 `MAIN` + `LAUNCHER`，且 `android:excludeFromRecents="false"`。
+  - `app/src/main/res/values-zh/strings.xml` 移除所有「桌面」字样，无障碍服务名改为 **`汉Space 座舱协同与媒体辅助`**。
   - 通过 **`BootReceiver`** 开机自启 + **`NotifArt`** 无障碍服务按主页键快速返回汉Space；控制中心右上角 `•••` →「返回比亚迪原车界面」自动放行切回原厂界面。
-- **可选通用桌面版 / Play 版**：`-Phome` 合并 [src/home/AndroidManifest.xml](app/src/home/AndroidManifest.xml)（保留 `com.stradaos.launcher`、`CATEGORY_HOME`、`FytMusicService` 等）；`-Pplay` 保留于 [src/play/AndroidManifest.xml](app/src/play/AndroidManifest.xml)（同时剔除 Shizuku 与 `WRITE_SECURE_SETTINGS`）。
+- **可选通用桌面版 / Play 版**：`-Phome` 合并 `app/src/home/AndroidManifest.xml`（保留 `com.stradaos.launcher`、`CATEGORY_HOME`、`FytMusicService` 等）；`-Pplay` 保留于 `app/src/play/AndroidManifest.xml`（同时剔除 Shizuku 与 `WRITE_SECURE_SETTINGS`）。
 
 ---
 
@@ -283,7 +285,7 @@ export DEEPSEEK_API_KEY="sk-your-key"
 
 ## 十四、HanSpace 3.3.1（`versionCode 101`）· 实机仿真复测修复与 SemVer 2.0 工程规范
 
-- **SemVer 2.0 严格发版规范（[app/build.gradle](../app/build.gradle)）**：
+- **SemVer 2.0 严格发版规范（`app/build.gradle`，详见 [发版流程与 SemVer 2.0 规范](50-发布/发版流程与SemVer2规范.md)）**：
   - 每次构建打包均遵循 **SemVer 2.0**（`MAJOR.MINOR.PATCH` + 单调递增 `versionCode`），绝不复用同一版本号覆盖打包；内置构建期 SemVer 2.0 校验与 `./gradlew bumpSemver -Pbump=patch|minor|major [-Ppre=rc.1]` 自动递增任务，同时保留 `versionName 'X.Y.Z'` 字面量格式兼容 GitHub Actions `release.yml` / `play.yml`。
   - 设置中心副标题动态读取 `PackageManager` 真实版本（`vX.Y.Z (versionCode)`），告别硬编码版本号。
 - **Android 10（API 29）`1920×1080` / `1080×1920` 实机仿真逐屏修复**：

@@ -1,5 +1,7 @@
 # 16 组（28 个）比亚迪 DiLink 与全球/中国车机开源项目深度横评与架构借鉴报告
 
+> 📌 **权威知识库入口**：本文档保留为净室调研与开源许可证合规基线；最新项目状态、架构分层与工程规范请见 [项目知识库总索引](INDEX.md) 与 [工程规范与并行协作契约](30-开发/工程规范与并行协作契约.md)。
+
 > **调研基准日期**：2026-12-26（所有星标数、语言、许可证、分支、包名、广播动作、阈值与公式均通过只读 `gh api` 源码查证）。
 > **目标车型与平台**：2022 款比亚迪汉 DM-i（121KM / 242KM，中国大陆版，DiLink 4.0，15.6 英寸可旋转 Pad `1920×1080`，Android 10 / API 29）。
 > **StradaOS 工程边界**：Android Java 8（`minSdk 16` / GitHub `targetSdk 28` / Play `minSdk 23, targetSdk 36`）+ Go 1.24 零外部依赖伴生守护进程 `dshgo-runtime/`（v1.1.0，20 工具 / 3 视图）；**全程严禁 `FakeContext`、`PermissionBypassContext`、`BydPermissionContext`、包名伪造、逆向闭源或绕过任何权限校验**。

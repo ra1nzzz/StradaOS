@@ -1,12 +1,14 @@
 # Mapa y video en la tarjeta del centro
 
+> 🗂️ **Archivo histórico (upstream StradaOS 2.35)**：本文档属于上游 StradaOS 历史技术说明，当前 HanSpace 权威文档入口见 [项目知识库总索引](INDEX.md) 与 [归档索引与冲突裁决](99-归档/归档索引与冲突裁决.md)。
+
 PR #64 de Jaacern, integrado en la 2.35 (Bloque 22) como carrusel. Opción nueva (de fábrica sigue solo el mapa):
 *Ajustes → Mapa y clima → Mapa → «En la tarjeta del centro: Mapa y video»*. La tarjeta del mapa pasa a ser un carrusel
 sin fin con dos páginas: el mapa (con todo lo de siempre: botones, clima, navegación) y los videos de la memoria y de
 las USB. Deslizar a cualquier lado pasa a la otra; unos puntitos abajo indican cuál se ve y se desvanecen a los 3,5 s.
 
-Código: [`VideoCard.java`](../app/src/main/java/com/stradaos/launcher/VideoCard.java),
-[`CenterPager.java`](../app/src/main/java/com/stradaos/launcher/CenterPager.java) (el carrusel); en `Main.java`:
+Código: `app/src/main/java/com/stradaos/hanspace/VideoCard.java`、
+`app/src/main/java/com/stradaos/hanspace/CenterPager.java`（el carrusel；历史原路径为 `com/stradaos/launcher/`）；en `Main.java`:
 `buildAaCard()` (arma las páginas), `startCenterPager()`, `applyCenterOverlays()`, `currentKmh()`, `videoMode()`,
 `onPause()`/`onResume()`, `pickVideoDir()` y los ajustes de la sección «Mapa».
 

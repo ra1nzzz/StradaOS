@@ -1,5 +1,7 @@
 # Estado del proyecto StradaOS
 
+> 🗂️ **Archivo histórico (upstream StradaOS 2.56.0)**：本文件为上游西语 StradaOS 通用版（2026-12-23）历史项目记录，不代表当前 **HanSpace（比亚迪汉专版 3.x）** 的最新状态或版本。请以唯一权威入口 [项目当前状态](00-项目/当前状态.md) 与 [归档索引与冲突裁决](99-归档/归档索引与冲突裁决.md) 为准。
+
 Última actualización: 2026-12-23 (**StradaOS PÚBLICA EN GOOGLE PLAY; StradaOS Link enviada a producción; 2.56.0 publicada**) · Versión publicada: **2.56.0** (versionCode 96) en GitHub (Release v2.56.0, 4c72de3 + update.json ee1afa8), **.aab 96 SUBIDO (prueba interna, cerrada y PRODUCCIÓN)** · Anterior: 2.55.1 (versionCode 95) en GitHub (Release v2.55.1, a24ce8e + update.json e3d236e) + **.aab 95 SUBIDO a la prueba cerrada de Play (confirmado por Andrés el 21 dic.)** · StradaOS Link 1.1.0 (GitHub) / **1.2.0 (código 8) en la prueba cerrada de Play**
 
 ## Publicado

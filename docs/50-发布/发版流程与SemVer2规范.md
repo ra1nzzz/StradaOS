@@ -1,0 +1,50 @@
+---
+id: rel-semver-process
+title: 发版流程与 SemVer 2.0 规范
+type: canonical
+status: active
+owner: hanspace-release
+updated_at: 2026-12-31
+---
+
+# 发版流程与 SemVer 2.0 规范
+
+返回：[项目知识库总索引](../INDEX.md) · 相关决策：[ADR-004 SemVer 2.0 严格发版机制](../70-决策/ADR-004-SemVer2严格发版机制.md)
+
+## 一、SemVer 2.0 强制规则
+
+1. **禁止同版本重复打包**：凡代码、资源、UI 或打包配置发生变化后重新发布 APK，**必须递增** `versionName`（严格遵循 `MAJOR.MINOR.PATCH[-prerelease][+build]`）并**单调递增** `versionCode`。
+2. **版本语义定义**：
+   - `MAJOR`：破坏性包名/存储/架构不兼容变更（如 `3.0.0` 迁移至 `com.stradaos.hanspace`）。
+   - `MINOR`：向后兼容的新增能力、重大架构治理里程碑或模块重构（如 `3.3.0`、`3.4.0`）。
+   - `PATCH`：缺陷修复、实机仿真微调或文档同步打包（如 `3.3.1`）。
+3. **CI 字面量契约**：`app/build.gradle` 中必须保持直接字面量格式：
+   - `versionCode <整数>`
+   - `versionName '<X.Y.Z>'`
+   因为 `.github/workflows/release.yml` 与 `.github/workflows/play.yml` 直接正则提取该字面量。
+
+## 二、标准发版步骤
+
+1. **递增版本**：
+   ```bash
+   ./gradlew bumpSemver -Pbump=patch   # 或 minor / major，可选 -Ppre=rc.1
+   ```
+2. **同步更新知识库**：更新 [当前状态](../00-项目/当前状态.md) 与本页发版记录表，确保代码版本与文档版本完全一致。
+3. **全门禁验证**：
+   - `./gradlew testDebugUnitTest assembleRelease`
+   - `python3 scripts/i18n_check.py`
+   - `python3 <skill>/scripts/audit_knowledge_base.py docs`
+   - `cd dshgo-runtime && go test ./...`
+4. **APK 产物核验（`aapt2`）**：
+   - 核验 `package: name='com.stradaos.hanspace'`、`versionCode`、`versionName`；
+   - 核验 `AndroidManifest.xml` 无 `android.intent.category.HOME`；
+   - 核验单 `classes.dex` 与核心静态资源完整。
+5. **实机仿真视觉回归**：安装新版本 APK 至 API 29 `1920×1080` AVD，确认设置中心动态徽章显示新 `vX.Y.Z (versionCode)` 且核心界面无回归。
+
+## 三、近期发版证据链
+
+| 版本 | `versionCode` | 对应 Git Commit / Tree | 产物文件名 | 验证状态 |
+| :--- | ---: | :--- | :--- | :--- |
+| `3.2.0` | 99 | `6d90654e4478` / tree `7674be86fd07` | `HanSpace-3.2.0.apk` | `origin/main` 方案 A 1:1 视觉保真基线 |
+| `3.3.1` | 101 | `f513dc8ab649` / tree `92871e5553bb` | `HanSpace-3.3.1.apk` | API 29 11 项仿真修复 + SemVer 2.0 引入；本地工作区已验证 |
+| `3.4.0`（本治理周期目标） | 102 | `refactor/arch-governance` 最终发版 commit | `HanSpace-3.4.0.apk` | Wave 1–5 架构降熵 + 知识库统一 + `ArchitectureGovernanceTest` + 独立复审 + API 29 回归（完成前不声称已发布） |
