@@ -769,6 +769,10 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         musicCard.updateTrack(title, artist, source, art, playing, posMs, durMs);
     }
 
+    public void updateLiveLyric(String line) {
+        musicCard.updateLiveLyric(line);
+    }
+
     public void updateProgress(long posMs, long durMs, boolean playing) {
         musicCard.updatePosition(posMs, durMs, playing);
     }

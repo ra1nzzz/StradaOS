@@ -169,7 +169,74 @@ public final class BydShellDaemon {
             String ota = readProp("persist.sys.ota.diagnostic");
             return "OK " + cleanToken(taskBk) + " " + cleanToken(svc) + " " + cleanToken(ota);
         }
+        if ("FIDS".equals(cmd)) {
+            return dumpBydFeatureIds();
+        }
         return "ERR unknown_cmd";
+    }
+
+    private static String dumpBydFeatureIds() {
+        String[] classNames = {
+            "android.hardware.bydauto.BYDAutoFeatureIds",
+            "bydservice.android.hardware.bydauto.BYDAutoFeatureIds",
+            "android.hardware.bydauto.BYDAutoConstants",
+            "bydservice.android.hardware.bydauto.BYDAutoConstants"
+        };
+        java.util.LinkedHashMap<String, Integer> map = new java.util.LinkedHashMap<String, Integer>();
+        for (int i = 0; i < classNames.length; i++) {
+            try {
+                Class<?> root = Class.forName(classNames[i]);
+                // Collect nested classes first (more authoritative on DiLink 4.0/5.0)
+                Class<?>[] nested = root.getDeclaredClasses();
+                if (nested != null) {
+                    for (int j = 0; j < nested.length; j++) {
+                        collectIntFields(nested[j], map);
+                    }
+                }
+                collectIntFields(root, map);
+            } catch (Throwable ignored) { }
+        }
+        if (map.isEmpty()) return "OK";
+        StringBuilder sb = new StringBuilder("OK");
+        for (java.util.Map.Entry<String, Integer> e : map.entrySet()) {
+            sb.append(' ').append(e.getKey()).append('=').append(e.getValue().intValue());
+        }
+        return sb.toString();
+    }
+
+    private static void collectIntFields(Class<?> cls, java.util.Map<String, Integer> out) {
+        if (cls == null) return;
+        try {
+            java.lang.reflect.Field[] fields = cls.getDeclaredFields();
+            for (int i = 0; i < fields.length; i++) {
+                java.lang.reflect.Field f = fields[i];
+                if ((f.getModifiers() & java.lang.reflect.Modifier.STATIC) == 0) continue;
+                Class<?> t = f.getType();
+                if (t != int.class && t != Integer.class) continue;
+                String name = f.getName();
+                if (!isRelevantFidName(name)) continue;
+                if (out.containsKey(name)) continue;
+                try {
+                    f.setAccessible(true);
+                    int v = f.getInt(null);
+                    out.put(name, Integer.valueOf(v));
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static boolean isRelevantFidName(String name) {
+        if (name == null || name.length() == 0) return false;
+        return name.startsWith("AC_")
+            || name.startsWith("BODYWORK_")
+            || name.startsWith("SET_DRIVER_SEAT")
+            || name.startsWith("SET_PASSENGER_SEAT")
+            || name.startsWith("SET_STEERING_")
+            || name.startsWith("SET_INSIDE_LIGHT")
+            || name.startsWith("SET_INTERIOR_ATMOSPHERE")
+            || name.startsWith("SET_VOICE_CTRL")
+            || name.startsWith("LIGHT_")
+            || name.startsWith("BYDAUTO_DEVICE_");
     }
 
     private static int[] transactInt(int tx, int dev, int fid, int val, boolean writeVal) {

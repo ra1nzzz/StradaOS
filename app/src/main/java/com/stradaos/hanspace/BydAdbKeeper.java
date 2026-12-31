@@ -116,6 +116,36 @@ public final class BydAdbKeeper {
         return out.toString();
     }
 
+    /**
+     * Pure testable helper: appends component to colon-separated notification listener CSV
+     * without duplicating or dropping existing listeners.
+     */
+    public static String mergeNotificationListenerList(String currentCsv, String component) {
+        return mergeAccessibilityServiceList(currentCsv, component);
+    }
+
+    /**
+     * Auto-enables HanSpace MediaListener via WRITE_SECURE_SETTINGS (never bypasses OS checks).
+     * Returns true if MediaListener is already enabled or was newly appended.
+     */
+    public static boolean ensureNotificationListenerEnabled(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            ContentResolver cr = ctx.getContentResolver();
+            String cur = Settings.Secure.getString(cr, "enabled_notification_listeners");
+            String comp = ctx.getPackageName() + "/com.stradaos.hanspace.MediaListener";
+            if (cur != null && (cur.contains(comp) || cur.contains(ctx.getPackageName() + "/.MediaListener"))) {
+                return true;
+            }
+            if (!hasWriteSecureSettings(ctx)) return false;
+            String merged = mergeNotificationListenerList(cur, comp);
+            Settings.Secure.putString(cr, "enabled_notification_listeners", merged);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static boolean applyOnBootOrLaunch(Context ctx) {
         if (ctx == null) return false;
         if (!hasWriteSecureSettings(ctx)) return false;
@@ -140,6 +170,10 @@ public final class BydAdbKeeper {
                     applied = true;
                 }
             } catch (Throwable ignored) { }
+        }
+
+        if (ensureNotificationListenerEnabled(ctx)) {
+            applied = true;
         }
 
         if (prefs.getBoolean("home_guard", false) && !isAccessibilityGuardEnabled(ctx)) {

@@ -210,10 +210,17 @@ public final class BydAutoServiceClient {
     public static final class WriteResult {
         public final boolean ok;
         public final int status;
+        public final int retVal;
+        public final int usedFid;
         public final String message;
         public WriteResult(boolean ok, int status, String message) {
+            this(ok, status, 0, 0, message);
+        }
+        public WriteResult(boolean ok, int status, int retVal, int usedFid, String message) {
             this.ok = ok;
             this.status = status;
+            this.retVal = retVal;
+            this.usedFid = usedFid;
             this.message = message != null ? message : "";
         }
     }
@@ -221,11 +228,14 @@ public final class BydAutoServiceClient {
     private static final long CMD_TIMEOUT_MS = 2500L;
     private static final Object LOCK = new Object();
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> DYNAMIC_FIDS =
+        new java.util.concurrent.ConcurrentHashMap<String, Integer>();
 
     private static IRemoteProcess process;
     private static BufferedReader reader;
     private static BufferedWriter writer;
     private static boolean autoServiceAlive = false;
+    private static boolean fidsLoaded = false;
     private static String lastStatusText = "未连接 Shizuku Shell";
     private static long lastStartAttemptMs = 0L;
 
@@ -237,6 +247,67 @@ public final class BydAutoServiceClient {
 
     public static String getStatusText() {
         return lastStatusText;
+    }
+
+    /** Returns firmware-native FID from BYDAutoFeatureIds if discovered on this car, else fallbackFid. */
+    public static int resolveFid(String symbolName, int fallbackFid) {
+        if (symbolName != null) {
+            Integer v = DYNAMIC_FIDS.get(symbolName);
+            if (v != null && v.intValue() != 0) return v.intValue();
+        }
+        return fallbackFid;
+    }
+
+    /** Returns ordered unique candidate FIDs (firmware-native aliases first, then compiled fallback). */
+    public static int[] resolveCandidateFids(String[] symbolNames, int fallbackFid) {
+        java.util.ArrayList<Integer> list = new java.util.ArrayList<Integer>();
+        if (symbolNames != null) {
+            for (int i = 0; i < symbolNames.length; i++) {
+                Integer v = DYNAMIC_FIDS.get(symbolNames[i]);
+                if (v != null && v.intValue() != 0 && !list.contains(v)) {
+                    list.add(v);
+                }
+            }
+        }
+        Integer fb = Integer.valueOf(fallbackFid);
+        if (fallbackFid != 0 && !list.contains(fb)) list.add(fb);
+        int[] out = new int[list.size()];
+        for (int i = 0; i < list.size(); i++) out[i] = list.get(i).intValue();
+        return out;
+    }
+
+    public static int dynamicFidCount() {
+        return DYNAMIC_FIDS.size();
+    }
+
+    /** Pure JVM-testable parser for BydShellDaemon {@code FIDS} response ("OK KEY=VAL KEY2=VAL2"). */
+    public static java.util.Map<String, Integer> parseFidCatalogResponse(String resp) {
+        java.util.LinkedHashMap<String, Integer> map = new java.util.LinkedHashMap<String, Integer>();
+        if (resp == null || !resp.startsWith("OK")) return map;
+        String[] parts = resp.split("\\s+");
+        for (int i = 1; i < parts.length; i++) {
+            String tok = parts[i];
+            int eq = tok.indexOf('=');
+            if (eq <= 0 || eq >= tok.length() - 1) continue;
+            String key = tok.substring(0, eq).trim();
+            String valStr = tok.substring(eq + 1).trim();
+            try {
+                int val = Integer.parseInt(valStr);
+                if (val != 0) map.put(key, Integer.valueOf(val));
+            } catch (Throwable ignored) { }
+        }
+        return map;
+    }
+
+    /** Test/init helper to inject parsed firmware FID catalog. */
+    public static void putDynamicFids(java.util.Map<String, Integer> map) {
+        if (map == null || map.isEmpty()) return;
+        DYNAMIC_FIDS.putAll(map);
+    }
+
+    public static void clearDynamicFidsForTest() {
+        DYNAMIC_FIDS.clear();
+        fidsLoaded = false;
     }
 
     public static boolean ensureConnected(Context ctx) {
@@ -278,7 +349,12 @@ public final class BydAutoServiceClient {
                 String ready = readLineWithTimeout(CMD_TIMEOUT_MS);
                 if (ready != null && ready.startsWith("READY")) {
                     autoServiceAlive = ready.contains("auto=1");
-                    lastStatusText = autoServiceAlive ? "Shizuku autoservice 直连就绪" : "Shizuku Shell 已连（未发现 autoservice）";
+                    if (autoServiceAlive && !fidsLoaded) {
+                        loadFirmwareFidsLocked();
+                    }
+                    lastStatusText = autoServiceAlive
+                        ? ("Shizuku autoservice 直连就绪" + (DYNAMIC_FIDS.size() > 0 ? "（已加载 " + DYNAMIC_FIDS.size() + " 项固件 FID）" : ""))
+                        : "Shizuku Shell 已连（未发现 autoservice）";
                     return autoServiceAlive;
                 }
                 lastStatusText = "守护进程未就绪：" + (ready != null ? ready : "超时");
@@ -290,6 +366,22 @@ public final class BydAutoServiceClient {
                 return false;
             }
         }
+    }
+
+    private static void loadFirmwareFidsLocked() {
+        try {
+            if (writer == null || reader == null) return;
+            writer.write("FIDS\n");
+            writer.flush();
+            String resp = readLineWithTimeout(CMD_TIMEOUT_MS);
+            if (resp != null && resp.startsWith("OK")) {
+                java.util.Map<String, Integer> parsed = parseFidCatalogResponse(resp);
+                if (!parsed.isEmpty()) {
+                    DYNAMIC_FIDS.putAll(parsed);
+                }
+                fidsLoaded = true;
+            }
+        } catch (Throwable ignored) { }
     }
 
     public static void disconnect() {
@@ -338,27 +430,42 @@ public final class BydAutoServiceClient {
         }
     }
 
+    /** Single tx=5 integer read for post-write readback verification. Returns null on error or sentinel. */
+    public static Integer readInt(Context ctx, int dev, int fid) {
+        String resp = sendCommand(ctx, "GET 5 " + dev + " " + fid);
+        if (resp == null || !resp.startsWith("OK ")) return null;
+        String[] p = resp.split("\\s+");
+        if (p.length < 3) return null;
+        int st = parseIntSafe(p[1], -999);
+        if (st != 0) return null;
+        int val = parseIntSafe(p[2], Integer.MIN_VALUE);
+        if (val == Integer.MIN_VALUE) return null;
+        return BydReflect.decodeInt(val);
+    }
+
     public static WriteResult writeInt(Context ctx, int dev, int fid, int value, String label) {
         String resp = sendCommand(ctx, "SET " + dev + " " + fid + " " + value);
-        if (resp == null) return new WriteResult(false, -100, "Shizuku autoservice 未连接");
-        if (!resp.startsWith("OK ")) return new WriteResult(false, -101, resp);
+        if (resp == null) return new WriteResult(false, -100, 0, fid, "Shizuku autoservice 未连接");
+        if (!resp.startsWith("OK ")) return new WriteResult(false, -101, 0, fid, resp);
         String[] p = resp.split("\\s+");
         int st = p.length >= 2 ? parseIntSafe(p[1], -999) : -999;
-        // autoservice returns 0 (or 5 on some comfort calls) for success; negative means rejected
+        int ret = p.length >= 3 ? parseIntSafe(p[2], 0) : 0;
+        // autoservice returns 1 (real action) or 0 (accepted / no-op on some trims); negative means rejected
         if (st >= 0) {
-            return new WriteResult(true, st, label != null ? label : "已执行");
+            return new WriteResult(true, st, ret, fid, label != null ? label : "已执行");
         }
-        return new WriteResult(false, st, "autoservice 拒绝 (status=" + st + ")");
+        return new WriteResult(false, st, ret, fid, "autoservice 拒绝 (status=" + st + ")");
     }
 
     public static WriteResult writeBuffer(Context ctx, int dev, int fid, byte[] data, String label) {
         String hex = bytesToHex(data);
         String resp = sendCommand(ctx, "SETBUF " + dev + " " + fid + " " + (hex.length() > 0 ? hex : "EMPTY"));
-        if (resp == null) return new WriteResult(false, -100, "Shizuku autoservice 未连接");
-        if (!resp.startsWith("OK ")) return new WriteResult(false, -101, resp);
+        if (resp == null) return new WriteResult(false, -100, 0, fid, "Shizuku autoservice 未连接");
+        if (!resp.startsWith("OK ")) return new WriteResult(false, -101, 0, fid, resp);
         String[] p = resp.split("\\s+");
         int st = p.length >= 2 ? parseIntSafe(p[1], -999) : -999;
-        return new WriteResult(st >= 0, st, st >= 0 ? (label != null ? label : "已写入") : "写入失败 (status=" + st + ")");
+        int ret = p.length >= 3 ? parseIntSafe(p[2], 0) : 0;
+        return new WriteResult(st >= 0, st, ret, fid, st >= 0 ? (label != null ? label : "已写入") : "写入失败 (status=" + st + ")");
     }
 
     public static BatchData readBatch(Context ctx) {

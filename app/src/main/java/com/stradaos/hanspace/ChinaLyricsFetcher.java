@@ -173,6 +173,13 @@ public final class ChinaLyricsFetcher {
      * Extracts the first song ID from a NetEase Cloud Music search JSON response, or {@code -1}.
      */
     public static long parseNeteaseSearchSongId(String json) {
+        return parseNeteaseSearchSongId(json, "", "");
+    }
+
+    /**
+     * Scores candidate songs from a NetEase Cloud Music search JSON response by title & artist match.
+     */
+    public static long parseNeteaseSearchSongId(String json, String wantTitle, String wantArtist) {
         if (json == null || json.length() == 0) return -1L;
         try {
             JSONObject root = new JSONObject(json);
@@ -180,37 +187,97 @@ public final class ChinaLyricsFetcher {
             if (result == null) return -1L;
             JSONArray songs = result.optJSONArray("songs");
             if (songs == null || songs.length() == 0) return -1L;
-            JSONObject first = songs.optJSONObject(0);
-            if (first == null || first.isNull("id")) return -1L;
-            long id = first.optLong("id", -1L);
-            return id > 0L ? id : -1L;
+
+            String wt = cleanKeyPart(cleanSearchTitle(wantTitle));
+            String wa = cleanKeyPart(wantArtist);
+            long bestId = -1L;
+            int bestScore = Integer.MIN_VALUE;
+
+            for (int i = 0; i < songs.length(); i++) {
+                JSONObject s = songs.optJSONObject(i);
+                if (s == null || s.isNull("id")) continue;
+                long id = s.optLong("id", -1L);
+                if (id <= 0L) continue;
+                int score = (songs.length() - i); // slight preference for earlier rank
+                String name = cleanKeyPart(s.optString("name", ""));
+                if (wt.length() > 0) {
+                    if (name.equals(wt)) score += 60;
+                    else if (name.contains(wt) || wt.contains(name)) score += 30;
+                }
+                if (wa.length() > 0) {
+                    JSONArray artists = s.optJSONArray("artists");
+                    if (artists == null) artists = s.optJSONArray("ar");
+                    if (artists != null) {
+                        for (int j = 0; j < artists.length(); j++) {
+                            JSONObject ao = artists.optJSONObject(j);
+                            String an = ao != null ? cleanKeyPart(ao.optString("name", "")) : "";
+                            if (an.length() > 0 && (wa.contains(an) || an.contains(wa))) {
+                                score += 40;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestId = id;
+                }
+            }
+            return bestId;
         } catch (Throwable ignored) {
             return -1L;
         }
     }
 
+    /** Strips common NetEase/QQ suffixes like "(Live)", "（电影《...》主题曲）", "[Hi-Res]" for retry searches. */
+    public static String cleanSearchTitle(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        s = s.replaceAll("\\s*[\\(（\\[【][^\\)）\\]】]{1,40}[\\)）\\]】]\\s*$", "");
+        s = s.replaceAll("\\s*-\\s*(网易云音乐|QQ音乐|酷我音乐|汽水音乐).*$", "");
+        return s.trim();
+    }
+
     /**
-     * Extracts {@code lrc.lyric} from a NetEase Cloud Music lyric JSON response, or {@code ""}.
+     * Extracts {@code lrc.lyric} (falling back to {@code tlyric.lyric}) from a NetEase lyric JSON response.
      */
     public static String parseNeteaseLyricJson(String json) {
         if (json == null || json.length() == 0) return "";
         try {
             JSONObject root = new JSONObject(json);
             JSONObject lrc = root.optJSONObject("lrc");
-            if (lrc == null || lrc.isNull("lyric")) return "";
-            return safeTrim(lrc.optString("lyric", ""));
+            if (lrc != null && !lrc.isNull("lyric")) {
+                String v = safeTrim(lrc.optString("lyric", ""));
+                if (v.length() > 0) return v;
+            }
+            JSONObject tlyric = root.optJSONObject("tlyric");
+            if (tlyric != null && !tlyric.isNull("lyric")) {
+                return safeTrim(tlyric.optString("lyric", ""));
+            }
+            return "";
         } catch (Throwable ignored) {
             return "";
         }
     }
 
     /**
-     * Extracts {@code syncedLyrics} from an LRCLIB JSON response, or {@code ""}.
+     * Extracts {@code syncedLyrics} from an LRCLIB JSON object or search array response, or {@code ""}.
      */
     public static String parseLrclibJson(String json) {
         if (json == null || json.length() == 0) return "";
+        String trimmed = json.trim();
         try {
-            JSONObject root = new JSONObject(json);
+            if (trimmed.startsWith("[")) {
+                JSONArray arr = new JSONArray(trimmed);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null || item.isNull("syncedLyrics")) continue;
+                    String v = safeTrim(item.optString("syncedLyrics", ""));
+                    if (v.length() > 0) return v;
+                }
+                return "";
+            }
+            JSONObject root = new JSONObject(trimmed);
             if (root.isNull("syncedLyrics")) return "";
             return safeTrim(root.optString("syncedLyrics", ""));
         } catch (Throwable ignored) {
@@ -248,35 +315,63 @@ public final class ChinaLyricsFetcher {
     // ── Network sources ──
 
     private static String fetchFromNetease(String title, String artist) {
+        String cleanedTitle = cleanSearchTitle(title);
+        String primaryQuery = (title + " " + artist).trim();
+        long songId = searchNeteaseSongId(primaryQuery, title, artist);
+        if (songId <= 0L && cleanedTitle.length() > 0 && !cleanedTitle.equals(title)) {
+            songId = searchNeteaseSongId((cleanedTitle + " " + artist).trim(), cleanedTitle, artist);
+        }
+        if (songId <= 0L && artist.length() > 0) {
+            songId = searchNeteaseSongId(cleanedTitle.length() > 0 ? cleanedTitle : title, cleanedTitle, "");
+        }
+        if (songId <= 0L) return "";
         try {
-            String query = (title + " " + artist).trim();
-            String searchUrl = "https://music.163.com/api/search/get/web?s=" + enc(query) + "&type=1&limit=3";
-            String searchJson = httpGetText(searchUrl, "https://music.163.com/", BROWSER_UA);
-            long songId = parseNeteaseSearchSongId(searchJson);
-            if (songId <= 0L) return "";
             String lyricUrl = "https://music.163.com/api/song/lyric?id=" + songId + "&lv=1&tv=-1";
-            String lyricJson = httpGetText(lyricUrl, "https://music.163.com/", BROWSER_UA);
+            String lyricJson = httpGetText(lyricUrl, "https://music.163.com/", BROWSER_UA, "appver=2.7.1.198277; os=pc");
             return parseNeteaseLyricJson(lyricJson);
         } catch (Throwable ignored) {
             return "";
         }
     }
 
+    private static long searchNeteaseSongId(String query, String title, String artist) {
+        if (query == null || query.trim().length() == 0) return -1L;
+        String[] endpoints = {
+            "https://music.163.com/api/search/get?type=1&limit=5&s=" + enc(query),
+            "https://music.163.com/api/search/get/web?s=" + enc(query) + "&type=1&limit=5"
+        };
+        for (int i = 0; i < endpoints.length; i++) {
+            try {
+                String json = httpGetText(endpoints[i], "https://music.163.com/", BROWSER_UA, "appver=2.7.1.198277; os=pc");
+                long id = parseNeteaseSearchSongId(json, title, artist);
+                if (id > 0L) return id;
+            } catch (Throwable ignored) { }
+        }
+        return -1L;
+    }
+
     private static String fetchFromLrclib(String title, String artist) {
+        String ua = "HanSpace/4.3 (Android head unit cockpit)";
         try {
-            String url = "https://lrclib.net/api/get?track_name=" + enc(title)
-                    + "&artist_name=" + enc(artist);
-            String json = httpGetText(url, null, "StradaOS/2.56 (Android head unit launcher)");
-            return parseLrclibJson(json);
+            if (artist.length() > 0) {
+                String url = "https://lrclib.net/api/get?track_name=" + enc(title)
+                        + "&artist_name=" + enc(artist);
+                String lrc = parseLrclibJson(httpGetText(url, null, ua, null));
+                if (lrc.length() > 0) return lrc;
+            }
+            String q = (cleanSearchTitle(title) + " " + artist).trim();
+            String searchUrl = "https://lrclib.net/api/search?q=" + enc(q.length() > 0 ? q : title);
+            return parseLrclibJson(httpGetText(searchUrl, null, ua, null));
         } catch (Throwable ignored) {
             return "";
         }
     }
 
-    private static String httpGetText(String url, String referer, String ua) throws Exception {
+    private static String httpGetText(String url, String referer, String ua, String cookie) throws Exception {
         HttpURLConnection conn = Net.open(url, TIMEOUT_MS);
         if (ua != null && ua.length() > 0) conn.setRequestProperty("User-Agent", ua);
         if (referer != null && referer.length() > 0) conn.setRequestProperty("Referer", referer);
+        if (cookie != null && cookie.length() > 0) conn.setRequestProperty("Cookie", cookie);
         conn.setRequestProperty("Accept", "application/json, text/plain, */*");
         try {
             int code = conn.getResponseCode();

@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.BLUETOOTH"/>
     <!-- 2.17: íconos de Wi-Fi y Bluetooth en la barra de arriba (ver el estado y encenderlos o apagarlos) -->
@@ -60,6 +60,8 @@
     <application android:label="${appLabel}" android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
         android:hardwareAccelerated="true" android:largeHeap="true"
+        android:allowBackup="true"
+        android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true">
         <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
         <activity android:name="com.stradaos.hanspace.HanSpaceActivity" android:label="${appLabel}"
@@ -100,5 +102,9 @@
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+        <provider android:name="com.stradaos.hanspace.HanOtaFileProvider"
+            android:authorities="${applicationId}.ota_file"
+            android:exported="false"
+            android:grantUriPermissions="true"/>
     </application>
 </manifest>

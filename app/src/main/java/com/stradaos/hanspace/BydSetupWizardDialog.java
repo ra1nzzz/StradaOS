@@ -393,8 +393,8 @@ public final class BydSetupWizardDialog {
         guardInfo.addView(tv((guardActive ? "✓ 已开启 · " : "○ 未就绪 · ") + "按 HOME 键自动返回汉Space",
             12, guardActive ? good : warn, true));
         TextView guardSub = tv(accOn
-            ? "无障碍已就绪；点击开关可启用或暂停 HOME 键守护"
-            : "需在无障碍设置中开启「汉Space 主屏守护与媒体辅助」",
+            ? "双通道守护（HOME 广播 + 窗口监听，已适配布丁/原厂首页）"
+            : "需开启「无障碍服务」与「悬浮窗权限」（Android 10 后台拉起必开）",
             11, fgMuted, false);
         guardSub.setSingleLine(false);
         guardInfo.addView(guardSub, topLp(2));
@@ -404,25 +404,40 @@ public final class BydSetupWizardDialog {
         guardBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (guardActive) {
-                    sp.edit().putBoolean("home_guard", false).apply();
+                    sp.edit()
+                        .putBoolean("home_guard", false)
+                        .putBoolean(NotifArt.PREF_HOME_GUARD_USER_OFF, true)
+                        .apply();
                     NotifArt.refresh();
                     renderTabPreserveScroll();
                     showInlineFeedback("已暂停 HOME 键自动返回", true);
                 } else {
-                    sp.edit().putBoolean("home_guard", true).apply();
+                    sp.edit()
+                        .putBoolean("home_guard", true)
+                        .putBoolean(NotifArt.PREF_HOME_GUARD_USER_OFF, false)
+                        .apply();
                     NotifArt.refresh();
                     if (!BydCarActions.isAccessibilityGuardEnabled(act)) {
                         showInlineFeedback("请在系统无障碍页面开启「汉Space 守护服务」", false);
                         BydCarActions.openAccessibilitySettings(act);
                     } else {
                         renderTabPreserveScroll();
-                        showInlineFeedback("已开启 HOME 键自动返回", true);
+                        showInlineFeedback("已开启 HOME 键自动返回（支持布丁/原车首页）", true);
                     }
                 }
             }
         });
         guardRow.addView(guardBtn, lp(px(76), px(40), px(10), 0));
         coexist.addView(guardRow, topLp(10));
+
+        TextView guardDiag = tv(NotifArt.describeGuardStatus(act)
+            + "\n提示：若正在使用布丁桌面，请同时开启本应用「悬浮窗权限」，并关闭布丁桌面的「HOME 键接管/无障碍」避免互相抢占。",
+            11, fgSoft, false);
+        guardDiag.setSingleLine(false);
+        guardDiag.setLineSpacing(px(2), 1f);
+        guardDiag.setPadding(px(10), px(8), px(10), px(8));
+        guardDiag.setBackground(round(bgInner, 10));
+        coexist.addView(guardDiag, topLp(8));
 
         body.addView(coexist, topLp(10));
         body.addView(buildShizukuPersistCard(), topLp(10));
@@ -595,6 +610,11 @@ public final class BydSetupWizardDialog {
         } else if ("adb_guide".equals(key)) {
             selectTab(1);
         } else if ("accessibility".equals(key)) {
+            act.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit()
+                .putBoolean("home_guard", true)
+                .putBoolean(NotifArt.PREF_HOME_GUARD_USER_OFF, false)
+                .apply();
+            NotifArt.refresh();
             BydCarActions.openAccessibilitySettings(act);
         } else {
             BydCarActions.openCarSettings(act);

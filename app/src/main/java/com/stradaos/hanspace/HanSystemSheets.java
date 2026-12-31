@@ -170,6 +170,9 @@ public final class HanSystemSheets {
         addIconBtn(c, footRow, HanDockIcons.IconKind.MIC, "大肥鱼对话面板", false, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenDshGoPanel(); }
         });
+        addIconBtn(c, footRow, HanDockIcons.IconKind.LOCK, "OTA 与密钥备份", false, light, sheet.px(46), sheet.px(10), new View.OnClickListener() {
+            public void onClick(View v) { sheet.dismissImmediate(); openSettingsSheet(c, light, 6, act); }
+        });
         addIconBtn(c, footRow, HanDockIcons.IconKind.EXIT_HOME, "返回原车界面", false, light, sheet.px(46), sheet.px(10), new View.OnClickListener() {
             public void onClick(View v) { sheet.dismiss(); if (act != null) act.onReturnFactoryHome(); }
         });
@@ -933,14 +936,15 @@ public final class HanSystemSheets {
     public static void openSettingsSheet(final Context c, final boolean light, int initialTab, final Actions act) {
         final HanModalSheet sheet = new HanModalSheet(c, "设置中心",
             "2022 比亚迪汉 DM-i 专版 · " + appVersionBadge(c), light, 0.88f, 0.88f);
-        final String[] tabNames = {"车控与 Shizuku", "语音与大肥鱼", "导航 · HUD · 盲区", "自动化规则", "外观与悬浮窗", "账本与诊断"};
+        final String[] tabNames = {"车控与 Shizuku", "语音与大肥鱼", "导航 · HUD · 盲区", "自动化规则", "外观与悬浮窗", "账本与诊断", "更新与配置备份"};
         final HanDockIcons.IconKind[] tabIcons = {
             HanDockIcons.IconKind.CAR,
             HanDockIcons.IconKind.MIC,
             HanDockIcons.IconKind.RADAR,
             HanDockIcons.IconKind.BOLT,
             HanDockIcons.IconKind.PALETTE,
-            HanDockIcons.IconKind.SHIELD
+            HanDockIcons.IconKind.SHIELD,
+            HanDockIcons.IconKind.LOCK
         };
         final int[] curTab = {Math.max(0, Math.min(tabNames.length - 1, initialTab))};
         final int[] scrollGen = {0};
@@ -1042,7 +1046,8 @@ public final class HanSystemSheets {
                 else if (t == 2) buildHudBlindSpotTab(c, sheet, light, act, refreshSameTabRef[0]);
                 else if (t == 3) buildAutomationTab(c, sheet, light, act, refreshSameTabRef[0]);
                 else if (t == 4) buildUiCapsuleTab(c, sheet, light, act, refreshSameTabRef[0]);
-                else buildLedgerDiagTab(c, sheet, light, act, refreshSameTabRef[0]);
+                else if (t == 5) buildLedgerDiagTab(c, sheet, light, act, refreshSameTabRef[0]);
+                else buildOtaAndVaultTab(c, sheet, light, act, refreshSameTabRef[0]);
             }
         };
         refreshSameTabRef[0] = new Runnable() {
@@ -1144,7 +1149,13 @@ public final class HanSystemSheets {
                                     : (ok > 0 ? ("已完成 " + ok + " 项授权，另有 " + (total - ok) + " 项待处理") : summary);
                                 sheet.showInlineFeedback(fb, fullOk);
                                 new Thread(new Runnable() {
-                                    public void run() { BydAutoServiceClient.ensureConnected(c); }
+                                    public void run() {
+                                        BydAutoServiceClient.ensureConnected(c);
+                                        HanConfigVault.VaultResult vr = HanConfigVault.restoreIfNeeded(c);
+                                        if (vr != null && vr.ok && vr.restored) {
+                                            DshGoService.reloadConfig(c);
+                                        }
+                                    }
                                 }).start();
                                 if (act != null) act.onRefreshTelemetry();
                                 if (refresh != null && curTab[0] == 0) refresh.run();
@@ -1190,21 +1201,38 @@ public final class HanSystemSheets {
         String curModeLabel = DshGoVoiceEngine.MODE_REALTIME_WS.equals(vm) ? "实时全双工 (StepAudio 3)"
             : DshGoVoiceEngine.MODE_HYBRID.equals(vm) ? "纯本地语音识别"
             : "自动选择（优先实时）";
-        String backendLabel = DshGoProviders.MODE_REMOTE.equals(cfg.mode) ? "远程主机"
-            : (DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) && cfg.hasApiKey()) ? (cfg.displayName() + " 云端大模型")
-            : "离线快捷车控（免密钥）";
+        String backendLabel;
+        if (cfg.isCarDshGo() || DshGoProviders.MODE_REMOTE.equals(cfg.mode)) {
+            backendLabel = cfg.hasConfiguredRemoteHost()
+                ? ("车机功能 + DSHGO（" + cfg.resolvedRemoteUrl() + "）")
+                : "车机功能 + DSHGO（待填写主机地址）";
+        } else if (DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) && cfg.hasApiKey()) {
+            backendLabel = cfg.displayName() + " 云端大模型";
+        } else {
+            backendLabel = "离线快捷车控（免密钥）";
+        }
         boolean hasRtKey = DshGoProviders.nonEmpty(cfg.realtimeApiKey);
         String rtLabel;
         if (!hasRtKey) {
-            rtLabel = "未配置 · 使用本地识别";
+            rtLabel = "未配置 · 使用本地/云端识别";
         } else if (DshGoVoiceEngine.MODE_HYBRID.equals(vm)) {
-            rtLabel = "已配置（" + findVoiceLabel(cfg.realtimeVoice) + "）· 当前使用本地识别";
+            rtLabel = "已配置（" + findVoiceLabel(cfg.realtimeVoice) + "）· 当前关闭实时语音";
         } else {
-            rtLabel = "已配置（" + findVoiceLabel(cfg.realtimeVoice) + "）· 优先使用实时语音";
+            rtLabel = "已配置（" + findVoiceLabel(cfg.realtimeVoice) + "）· 优先实时全双工";
         }
+        boolean hasSysAsr = false;
+        try {
+            hasSysAsr = android.speech.SpeechRecognizer.isRecognitionAvailable(c);
+        } catch (Throwable ignored) { }
+        String wakeEngineLabel = hasSysAsr
+            ? "系统语音 + DiLink VAD 双待命"
+            : (DshGoProviders.hasCloudAsrConfig(cfg)
+                ? "DiLink 专版 · 本地 VAD + StepAudio 2.5 唤醒待命"
+                : "待配置阶跃星辰/云端 Key（DiLink 无系统语音引擎）");
         return "语音模式：" + curModeLabel
-            + "\n文字对话：" + backendLabel
-            + "\n实时语音：" + rtLabel
+            + "\n对话引擎：" + backendLabel
+            + "\n实时语音：" + rtLabel + " · 防回声闭麦：" + (cfg.realtimeEchoGuard ? "开" : "关")
+            + "\n唤醒待命：" + wakeEngineLabel
             + "\n唤醒词：" + c.getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE)
                 .getString(DshGoProviders.PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD);
     }
@@ -1224,6 +1252,7 @@ public final class HanSystemSheets {
                 DshGoProviders.Config nc = DshGoProviders.loadConfig(c);
                 nc.voiceMode = modes[index];
                 DshGoProviders.saveConfig(c, nc);
+                HanConfigVault.backupAsync(c);
                 summaryTv.setText(buildVoiceSummaryText(c, nc));
                 if (act != null) act.onReloadVoiceSettings();
                 sheet.showInlineFeedback("语音模式已切至：" + labels[index], true);
@@ -1294,34 +1323,39 @@ public final class HanSystemSheets {
 
     /**
      * Self-explanatory AI & Voice Configuration Sheet:
-     * - Decouples Text LLM (Card A) from Realtime Full-Duplex Voice (Card B) so either can be used standalone or together.
-     * - Isolates Cloud vs Remote credential drafts and clears the cloud API key on provider change so keys never leak to another host.
-     * - Validates custom wss:// realtime URLs and toggles advanced URL visibility in place without disrupting focus or animations.
+     * - Supports unified "车机功能+DSHGO" mode (local car fast-path + remote DSH-Go agent + local MCP bridge),
+     *   Cloud LLM mode, and Offline Car Control mode.
+     * - Decouples Text/Agent engine (Card A) from Realtime Full-Duplex Voice (Card B) with cabin echo guard toggle.
+     * - Isolates Cloud vs DSH-Go credential drafts so keys never leak across destinations.
      */
     private static void openAiApiConfigSheet(final Context c, final boolean light, final Actions act, final Runnable refresh) {
-        final HanModalSheet sheet = new HanModalSheet(c, "模型与语音",
-            "文字对话和实时语音可分别配置，按需单配或双配", light, 0.80f, 0.86f);
+        final HanModalSheet sheet = new HanModalSheet(c, "车机功能 + DSHGO 与语音",
+            "车机指令本地直达，复杂任务无缝交给 DSH-Go 主机；实时语音独立配置", light, 0.80f, 0.86f);
         final DshGoProviders.Config cfg = DshGoProviders.loadConfig(c);
-        final String[] selMode = {cfg.mode != null ? cfg.mode : DshGoProviders.MODE_OFFLINE};
+        final String initMode = (DshGoProviders.MODE_REMOTE.equals(cfg.mode) || cfg.isCarDshGo())
+            ? DshGoProviders.MODE_CAR_DSHGO
+            : (cfg.mode != null ? cfg.mode : DshGoProviders.MODE_OFFLINE);
+        final String[] selMode = {initMode};
         final String origProv = (cfg.providerId != null && !"dshgo_remote".equals(cfg.providerId))
             ? cfg.providerId : "deepseek";
         final String[] selProv = {origProv};
         final String origCloudKey = cfg.apiKey != null ? cfg.apiKey : "";
         final String[] selVoice = {cfg.realtimeVoice != null && cfg.realtimeVoice.length() > 0
             ? cfg.realtimeVoice : DshGoProviders.DEFAULT_REALTIME_VOICE};
+        final boolean[] echoGuard = {cfg.realtimeEchoGuard};
         final boolean customRtInitial = cfg.realtimeWsUrl != null
             && cfg.realtimeWsUrl.trim().length() > 0
             && !DshGoProviders.DEFAULT_REALTIME_URL.equals(cfg.realtimeWsUrl.trim());
         final boolean[] showAdvancedRtUrl = {customRtInitial};
 
-        // Separate Cloud & Remote EditTexts so switching modes NEVER leaks credentials across destinations!
+        // Separate Cloud & DSH-Go EditTexts so switching modes NEVER leaks credentials across destinations!
         final EditText cloudBaseEt = styledInput(c, sheet, light, "接口地址（选渠道后自动填，留空用默认）", cfg.baseUrl, false, true);
         final EditText cloudModelEt = styledInput(c, sheet, light, "模型名称（如 deepseek-chat / step-2-mini / qwen-plus）", cfg.model, false, true);
         final EditText cloudKeyEt = styledInput(c, sheet, light, "云端大模型 API Key（sk-...）", cfg.apiKey, true, false);
-        final EditText remoteUrlEt = styledInput(c, sheet, light, "远程主机地址（如 http://192.168.x.x:18766）", cfg.remoteBaseUrl, false, true);
-        final EditText remoteTokenEt = styledInput(c, sheet, light, "远程主机访问令牌（可选）", cfg.remoteToken, true, false);
+        final EditText remoteUrlEt = styledInput(c, sheet, light, "DSH-Go 主机地址（如 http://192.168.1.10:8080）", cfg.remoteBaseUrl, false, true);
+        final EditText remoteTokenEt = styledInput(c, sheet, light, "DSH-Go 访问令牌 / Token（可选）", cfg.remoteToken, true, false);
 
-        final EditText rtKeyEt = styledInput(c, sheet, light, "阶跃星辰实时语音 Key（仅填 Key 即用）", cfg.realtimeApiKey, true, false);
+        final EditText rtKeyEt = styledInput(c, sheet, light, "阶跃星辰 Key（同时驱动实时语音 + DiLink 语音唤醒）", cfg.realtimeApiKey, true, false);
         final EditText rtUrlEt = styledInput(c, sheet, light, "自定义 wss:// 地址（留空默认连 StepFun）",
             customRtInitial ? cfg.realtimeWsUrl : "", false, true);
         rtUrlEt.setVisibility(customRtInitial ? View.VISIBLE : View.GONE);
@@ -1334,16 +1368,17 @@ public final class HanSystemSheets {
                 final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
 
-                boolean isOffline = DshGoProviders.MODE_OFFLINE.equals(selMode[0]);
+                boolean isCarDshGo = DshGoProviders.MODE_CAR_DSHGO.equals(selMode[0])
+                    || DshGoProviders.MODE_REMOTE.equals(selMode[0]);
                 boolean isCloud = DshGoProviders.MODE_EMBEDDED.equals(selMode[0]);
 
-                // Card A: Text / Regular LLM Channel (typing, shortcuts, fallback)
-                LinearLayout textCard = sheet.sectionCard("文字对话");
-                addInfoText(c, textCard, "用于打字聊天、快捷场景与本地语音降级兜底。", light, sheet.px(4));
+                // Card A: Car Control + DSH-Go / Cloud LLM / Offline
+                LinearLayout textCard = sheet.sectionCard("对话与智能体引擎");
+                addInfoText(c, textCard, "推荐「车机功能+DSHGO」：常用空调/天窗/导航/音乐本地毫秒执行，其余全部交由 DSH-Go 执行。", light, sheet.px(4));
 
-                final String[] mIds = {DshGoProviders.MODE_OFFLINE, DshGoProviders.MODE_EMBEDDED, DshGoProviders.MODE_REMOTE};
-                final String[] mLbls = {"离线车控", "云端模型", "远程主机"};
-                int mIdx = isCloud ? 1 : (DshGoProviders.MODE_REMOTE.equals(selMode[0]) ? 2 : 0);
+                final String[] mIds = {DshGoProviders.MODE_CAR_DSHGO, DshGoProviders.MODE_EMBEDDED, DshGoProviders.MODE_OFFLINE};
+                final String[] mLbls = {"车机功能+DSHGO", "云端模型", "离线车控"};
+                int mIdx = isCarDshGo ? 0 : (isCloud ? 1 : 2);
                 HanUiControls.HanSegmentedBar modeSeg = new HanUiControls.HanSegmentedBar(c, mLbls, null, mIdx, light, 48);
                 modeSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
                     public void onSegmentSelected(int index) {
@@ -1351,7 +1386,7 @@ public final class HanSystemSheets {
                         if (mid.equals(selMode[0])) return;
                         selMode[0] = mid;
                         renderRef[0].run();
-                        scrollGen[0]++; // Cancel stale savedY restore so view lands cleanly at top
+                        scrollGen[0]++;
                         sheet.getScrollView().scrollTo(0, 0);
                         HanMotion.animateContentSwitch(sheet.getBody());
                     }
@@ -1360,8 +1395,37 @@ public final class HanSystemSheets {
                 mlp.topMargin = sheet.px(10);
                 textCard.addView(modeSeg, mlp);
 
-                if (isOffline) {
-                    addInfoText(c, textCard, "离线模式支持空调、座椅、导航与音乐等常用车控指令，无需填写密钥；下方仍可单独配置实时语音。", light, sheet.px(8));
+                if (isCarDshGo) {
+                    String bridgeHint = DshGoRuntime.resolveLocalBridgeUrl(cfg);
+                    String info = "本地已内置 24 项比亚迪汉 DM-i 车控/导航/音乐工具，同时自动将当前车况与本机 MCP 桥接地址"
+                        + (bridgeHint.length() > 0 ? ("（" + bridgeHint + "/mcp）") : "（可在桥接设置中开启）")
+                        + "同步给 DSH-Go 主机（自动兼容 /api/dsh/v1/prompt 与 /v1/chat/completions）。";
+                    addInfoText(c, textCard, info, light, sheet.px(8));
+                    attachSingleParent(textCard, remoteUrlEt, sheet.px(48), sheet.px(10));
+                    attachSingleParent(textCard, remoteTokenEt, sheet.px(48), sheet.px(8));
+
+                    LinearLayout probeRow = new LinearLayout(c);
+                    addNavChip(c, probeRow, "一键测试 DSH-Go 连接", 0, sheet.px(44), light, new View.OnClickListener() {
+                        public void onClick(View v) {
+                            final String u = remoteUrlEt.getText().toString().trim();
+                            final String tk = remoteTokenEt.getText().toString().trim();
+                            sheet.showInlineFeedback("正在探测 DSH-Go 主机…", true);
+                            new Thread(new Runnable() {
+                                public void run() {
+                                    final String res = DshGoProviders.testRemoteDshGo(u, tk);
+                                    final boolean ok = res != null && res.startsWith("连接成功");
+                                    new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                                        public void run() {
+                                            if (sheet.isShowing()) sheet.showInlineFeedback(res, ok);
+                                        }
+                                    });
+                                }
+                            }, "DshGoProbe").start();
+                        }
+                    });
+                    LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(-1, -2);
+                    prLp.topMargin = sheet.px(8);
+                    textCard.addView(probeRow, prLp);
                 } else if (isCloud) {
                     List<String[]> cloudPresets = new ArrayList<String[]>();
                     for (int i = 0; i < DshGoProviders.PRESETS.length; i++) {
@@ -1405,15 +1469,24 @@ public final class HanSystemSheets {
                     attachSingleParent(textCard, cloudModelEt, sheet.px(48), sheet.px(8));
                     attachSingleParent(textCard, cloudKeyEt, sheet.px(48), sheet.px(8));
                 } else {
-                    attachSingleParent(textCard, remoteUrlEt, sheet.px(48), sheet.px(10));
-                    attachSingleParent(textCard, remoteTokenEt, sheet.px(48), sheet.px(8));
+                    addInfoText(c, textCard, "纯离线模式支持空调、座椅、天窗、导航与音乐等常用车控指令，无需网络密钥；下方仍可单独配置实时语音。", light, sheet.px(8));
                 }
                 sheet.addSection(textCard, 0);
 
-                // Card B: Independent StepAudio 3 Realtime Full-Duplex Voice (works standalone even in offline text mode!)
-                LinearLayout rtCard = sheet.sectionCard("实时语音（StepAudio 3 · 独立配置）");
-                addInfoText(c, rtCard, "填写阶跃星辰密钥后，可使用实时全双工对话与插话打断。系统已内置默认地址（stepaudio-3-realtime），无需手填 URL；留空时使用本地识别。", light, sheet.px(4));
+                // Card B: Independent StepAudio 3 Realtime Full-Duplex Voice + DiLink VAD/ASR Wake
+                LinearLayout rtCard = sheet.sectionCard("实时语音与唤醒（StepAudio 3 · 独立配置）");
+                addInfoText(c, rtCard, "填入阶跃星辰 Key 后，不仅支持 StepAudio 3 全双工实时语音，还会在关闭实时语音时自动启用「本地 VAD + StepAudio 2.5 ASR」支持比亚迪车机「你好大肥鱼」唤醒。", light, sheet.px(4));
                 attachSingleParent(rtCard, rtKeyEt, sheet.px(48), sheet.px(10));
+
+                rtCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
+                rtCard.addView(HanUiControls.settingSwitchRow(c, light,
+                    "车载播报防回声闭麦（推荐）",
+                    "AI 说话期间及结束后 850ms 自动静音麦克风，防止车机扬声器外放被重复录入当指令",
+                    echoGuard[0], new HanUiControls.OnCheckedChangeListener() {
+                        public void onCheckedChanged(boolean next) {
+                            echoGuard[0] = next;
+                        }
+                    }));
 
                 rtCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
                 TextView vTitle = HanModalSheet.tv(c, "语音音色", 12.5f, HanDesignTokens.textSecondary(light), true);
@@ -1440,7 +1513,6 @@ public final class HanSystemSheets {
                     showAdvancedRtUrl[0], new HanUiControls.OnCheckedChangeListener() {
                         public void onCheckedChanged(boolean next) {
                             showAdvancedRtUrl[0] = next;
-                            // Toggle in-place without rebuilding sheet so switch spring & input focus stay smooth!
                             rtUrlEt.setVisibility(next ? View.VISIBLE : View.GONE);
                         }
                     }));
@@ -1448,7 +1520,7 @@ public final class HanSystemSheets {
                 rtUrlEt.setVisibility(showAdvancedRtUrl[0] ? View.VISIBLE : View.GONE);
                 sheet.addSection(rtCard, 12);
 
-                TextView save = HanModalSheet.pill(c, "保存模型与语音配置", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+                TextView save = HanModalSheet.pill(c, "保存配置并加密备份", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
                 save.setMinimumHeight(sheet.px(48));
                 save.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
@@ -1465,17 +1537,19 @@ public final class HanSystemSheets {
                             nc.baseUrl = cloudBaseEt.getText().toString().trim();
                             nc.model = cloudModelEt.getText().toString().trim();
                             nc.apiKey = cloudKeyEt.getText().toString().trim();
-                        } else if (DshGoProviders.MODE_REMOTE.equals(nc.mode)) {
+                        } else if (DshGoProviders.MODE_CAR_DSHGO.equals(nc.mode) || DshGoProviders.MODE_REMOTE.equals(nc.mode)) {
                             nc.remoteBaseUrl = remoteUrlEt.getText().toString().trim();
                             nc.remoteToken = remoteTokenEt.getText().toString().trim();
                         }
                         nc.realtimeApiKey = rtKeyEt.getText().toString().trim();
                         nc.realtimeWsUrl = customUrl.length() > 0 ? customUrl : DshGoProviders.DEFAULT_REALTIME_URL;
                         nc.realtimeVoice = selVoice[0];
+                        nc.realtimeEchoGuard = echoGuard[0];
                         DshGoProviders.saveConfig(c, nc);
+                        HanConfigVault.backupAsync(c);
                         DshGoService.reloadConfig(c);
                         if (act != null) act.onReloadVoiceSettings();
-                        toast(c, "已保存模型与语音配置");
+                        toast(c, "已保存配置（已加密备份至本机公共目录）");
                         sheet.dismiss();
                         if (refresh != null) refresh.run();
                     }
@@ -2032,6 +2106,7 @@ public final class HanSystemSheets {
                             ed.putString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, selType[0]);
                             ed.apply();
                         }
+                        HanConfigVault.backupAsync(c);
                         toast(c, u.length() > 0 ? "已保存哨兵 Webhook 配置" : "已清空 Webhook 配置");
                         sheet.dismiss();
                         if (refresh != null) refresh.run();
@@ -2083,6 +2158,7 @@ public final class HanSystemSheets {
             public void onClick(View v) {
                 try {
                     BydEnergyDataSync.savePrices(c, Float.parseFloat(eEt.getText().toString()), Float.parseFloat(fEt.getText().toString()));
+                    HanConfigVault.backupAsync(c);
                     toast(c, "已更新油电单价");
                     sheet.dismiss();
                     if (refresh != null) refresh.run();
@@ -2094,6 +2170,350 @@ public final class HanSystemSheets {
         });
         sheet.addSection(save, 14);
         sheet.show();
+    }
+
+    // ───────────────────────── 6. OTA Updater (Multi-Mirror GitHub) & Uninstall-Proof Config Vault ─────────────────────────
+
+    private static void buildOtaAndVaultTab(final Context c, final HanModalSheet sheet, final boolean light,
+                                            final Actions act, final Runnable refresh) {
+        // ── Card 1: Built-in OTA Updater with Multi-Scheme GitHub Mirror Acceleration ──
+        final String curMirror = HanOtaUpdater.getMirrorId(c);
+        LinearLayout otaCard = sheet.sectionCard("在线 OTA 更新（内置 GitHub 多镜像加速）");
+        final TextView otaStatusTv = addInfoText(c, otaCard,
+            "当前版本：" + appVersionBadge(c)
+                + "\n加速方案：" + HanOtaUpdater.mirrorDisplayName(curMirror)
+                + "\n升级机制：自动 SHA-256 校验 + 升级前自动加密备份 API Key + 多节点故障自动切换",
+            light, sheet.px(6));
+
+        otaCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "启动时静默检查更新",
+            "每 12 小时自动通过国内加速镜像检测一次新版本（不弹窗打扰驾驶）",
+            HanOtaUpdater.isAutoCheckEnabled(c),
+            new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    HanOtaUpdater.setAutoCheckEnabled(c, next);
+                    HanConfigVault.backupAsync(c);
+                    sheet.showInlineFeedback(next ? "已开启静默更新检查" : "已关闭自动更新检查", true);
+                }
+            }));
+
+        final LinearLayout releaseBox = new LinearLayout(c);
+        releaseBox.setOrientation(LinearLayout.VERTICAL);
+        releaseBox.setVisibility(View.GONE);
+        releaseBox.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        releaseBox.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        final TextView releaseTv = HanModalSheet.tv(c, "", 12.5f, HanDesignTokens.textPrimary(light), false);
+        releaseTv.setLineSpacing(4f, 1.08f);
+        releaseBox.addView(releaseTv);
+        final LinearLayout dlActionRow = new LinearLayout(c);
+        dlActionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams dlrLp = new LinearLayout.LayoutParams(-1, -2);
+        dlrLp.topMargin = sheet.px(10);
+        releaseBox.addView(dlActionRow, dlrLp);
+
+        final HanOtaUpdater.ReleaseInfo[] latestRel = new HanOtaUpdater.ReleaseInfo[1];
+        final java.io.File[] downloadedApk = new java.io.File[1];
+        final java.util.concurrent.atomic.AtomicBoolean[] cancelRef = new java.util.concurrent.atomic.AtomicBoolean[1];
+
+        final Runnable[] renderReleaseActionsRef = new Runnable[1];
+        renderReleaseActionsRef[0] = new Runnable() {
+            public void run() {
+                dlActionRow.removeAllViews();
+                final HanOtaUpdater.ReleaseInfo rel = latestRel[0];
+                if (rel == null) return;
+                if (downloadedApk[0] != null && downloadedApk[0].isFile()) {
+                    final java.io.File apk = downloadedApk[0];
+                    if (BydShizukuBridge.isReady(c)) {
+                        addToggleBtn(c, dlActionRow, "Shizuku 静默升级", true, light, sheet.px(46), 0, new View.OnClickListener() {
+                            public void onClick(View v) {
+                                sheet.showInlineFeedback("已备份配置，正在通过 Shizuku 静默安装…", true);
+                                HanOtaUpdater.installApk(c, apk, true, new HanOtaUpdater.InstallCallback() {
+                                    public void onResult(boolean ok, String msg) {
+                                        if (sheet.isShowing()) sheet.showInlineFeedback(msg, ok);
+                                    }
+                                });
+                            }
+                        });
+                        addNavChip(c, dlActionRow, "系统安装器安装", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+                            public void onClick(View v) {
+                                HanOtaUpdater.installApk(c, apk, false, new HanOtaUpdater.InstallCallback() {
+                                    public void onResult(boolean ok, String msg) {
+                                        if (sheet.isShowing()) sheet.showInlineFeedback(msg, ok);
+                                    }
+                                });
+                            }
+                        });
+                    } else {
+                        addToggleBtn(c, dlActionRow, "立即安装 v" + rel.versionName, true, light, sheet.px(46), 0, new View.OnClickListener() {
+                            public void onClick(View v) {
+                                HanOtaUpdater.installApk(c, apk, false, new HanOtaUpdater.InstallCallback() {
+                                    public void onResult(boolean ok, String msg) {
+                                        if (sheet.isShowing()) sheet.showInlineFeedback(msg, ok);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    return;
+                }
+                if (cancelRef[0] != null) {
+                    addNavChip(c, dlActionRow, "取消下载", 0, sheet.px(46), light, new View.OnClickListener() {
+                        public void onClick(View v) {
+                            if (cancelRef[0] != null) cancelRef[0].set(true);
+                        }
+                    });
+                    return;
+                }
+                addToggleBtn(c, dlActionRow, "多镜像加速下载 v" + rel.versionName, true, light, sheet.px(46), 0, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        final java.util.concurrent.atomic.AtomicBoolean cancel = new java.util.concurrent.atomic.AtomicBoolean(false);
+                        cancelRef[0] = cancel;
+                        releaseTv.setText("正在通过「" + HanOtaUpdater.mirrorDisplayName(HanOtaUpdater.getMirrorId(c)) + "」连接下载…");
+                        renderReleaseActionsRef[0].run();
+                        HanOtaUpdater.downloadApkAsync(c, rel, cancel, new HanOtaUpdater.DownloadCallback() {
+                            public void onProgress(long downloadedBytes, long totalBytes, int percent, int speedKbps, String mirrorLabel) {
+                                if (!sheet.isShowing() || sheet.isDismissing()) return;
+                                String dlMb = String.format(Locale.US, "%.2f", downloadedBytes / 1048576.0);
+                                String totMb = totalBytes > 0L ? String.format(Locale.US, "%.2f", totalBytes / 1048576.0) : "?";
+                                String pctStr = percent >= 0 ? (percent + "%") : "下载中";
+                                String spdStr = speedKbps > 0 ? (" · " + speedKbps + " KB/s") : "";
+                                releaseTv.setText("正在下载 HanSpace v" + rel.versionName + "（" + mirrorLabel + "）\n进度："
+                                    + pctStr + " · " + dlMb + " / " + totMb + " MB" + spdStr);
+                            }
+
+                            public void onSuccess(java.io.File apkFile, String mirrorLabel) {
+                                cancelRef[0] = null;
+                                downloadedApk[0] = apkFile;
+                                if (!sheet.isShowing() || sheet.isDismissing()) return;
+                                releaseTv.setText("下载并校验完成（SHA-256 ✓ · 节点：" + mirrorLabel + "）\n文件：" + apkFile.getName()
+                                    + "\n点击下方安装，安装前将自动加密备份全部 API Key。");
+                                sheet.showInlineFeedback("新版本已就绪（" + mirrorLabel + "），点击安装", true);
+                                renderReleaseActionsRef[0].run();
+                            }
+
+                            public void onError(String message) {
+                                cancelRef[0] = null;
+                                if (!sheet.isShowing() || sheet.isDismissing()) return;
+                                releaseTv.setText("下载未完成：" + message + "\n可切换下方其他 GitHub 加速镜像后重试。");
+                                sheet.showInlineFeedback(message, false);
+                                renderReleaseActionsRef[0].run();
+                            }
+                        });
+                    }
+                });
+            }
+        };
+
+        LinearLayout otaBtnRow = new LinearLayout(c);
+        addToggleBtn(c, otaBtnRow, "立即检查更新", true, light, sheet.px(46), 0, new View.OnClickListener() {
+            public void onClick(View v) {
+                sheet.showInlineFeedback("正在通过加速镜像检查最新版本…", true);
+                otaStatusTv.setText("当前版本：" + appVersionBadge(c) + "\n正在连接加速镜像检测更新…");
+                HanOtaUpdater.checkForUpdateAsync(c, new HanOtaUpdater.CheckCallback() {
+                    public void onResult(HanOtaUpdater.CheckResult res) {
+                        if (!sheet.isShowing() || sheet.isDismissing()) return;
+                        if (!res.ok || res.release == null) {
+                            otaStatusTv.setText("当前版本：" + appVersionBadge(c)
+                                + "\n检测失败：" + res.error + "（可点右侧「镜像测速优选」切换线路）");
+                            sheet.showInlineFeedback("检查更新失败：" + res.error, false);
+                            return;
+                        }
+                        HanOtaUpdater.ReleaseInfo rel = res.release;
+                        latestRel[0] = rel;
+                        downloadedApk[0] = null;
+                        String sizeMb = rel.sizeBytes > 0L
+                            ? String.format(Locale.US, "%.2f MB", rel.sizeBytes / 1048576.0) : "未知大小";
+                        otaStatusTv.setText("当前版本：v" + res.localVersionName + " (" + res.localVersionCode + ")"
+                            + "\n云端最新：v" + rel.versionName + (rel.versionCode > 0 ? (" (" + rel.versionCode + ")") : "")
+                            + " · " + sizeMb + " · 节点：" + res.usedMirror
+                            + "\n状态：" + (res.hasUpdate ? "发现可升级新版本" : "当前已是最新版本（也可重新下载覆盖）"));
+                        StringBuilder sb = new StringBuilder();
+                        sb.append(res.hasUpdate ? "发现新版本 v" : "云端版本 v").append(rel.versionName);
+                        if (rel.publishedAt.length() > 0) sb.append(" · ").append(rel.publishedAt);
+                        for (int i = 0; i < rel.changelog.size(); i++) {
+                            sb.append("\n• ").append(rel.changelog.get(i));
+                        }
+                        releaseTv.setText(sb.toString());
+                        releaseBox.setVisibility(View.VISIBLE);
+                        renderReleaseActionsRef[0].run();
+                        sheet.showInlineFeedback(res.hasUpdate
+                            ? ("发现新版本 v" + rel.versionName + "（" + res.usedMirror + "）")
+                            : ("已是最新版本 v" + res.localVersionName), true);
+                    }
+                });
+            }
+        });
+        addNavChip(c, otaBtnRow, "镜像测速优选", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+            public void onClick(View v) {
+                sheet.showInlineFeedback("正在并发测试全部 GitHub 加速镜像延迟…", true);
+                HanOtaUpdater.probeMirrorsAsync(c, new HanOtaUpdater.ProbeCallback() {
+                    public void onFinished(List<HanOtaUpdater.ProbeResult> results) {
+                        if (!sheet.isShowing() || sheet.isDismissing()) return;
+                        StringBuilder sb = new StringBuilder("镜像测速结果（点击下方方案即可切换）：");
+                        String fastestId = null;
+                        for (int i = 0; i < results.size(); i++) {
+                            HanOtaUpdater.ProbeResult pr = results.get(i);
+                            if (pr.reachable && fastestId == null) fastestId = pr.mirrorId;
+                            sb.append("\n").append(pr.reachable ? "✓ " : "✕ ")
+                                .append(pr.mirrorLabel).append(" · ")
+                                .append(pr.reachable ? (pr.latencyMs + "ms (" + pr.detail + ")") : pr.detail);
+                        }
+                        otaStatusTv.setText(sb.toString());
+                        sheet.showInlineFeedback(fastestId != null
+                            ? ("测速完成，最快节点：" + HanOtaUpdater.mirrorDisplayName(fastestId))
+                            : "所有镜像节点均超时，请检查车机网络连接", fastestId != null);
+                    }
+                });
+            }
+        });
+        LinearLayout.LayoutParams obLp = new LinearLayout.LayoutParams(-1, -2);
+        obLp.topMargin = sheet.px(8);
+        otaCard.addView(otaBtnRow, obLp);
+
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(-1, -2);
+        rbLp.topMargin = sheet.px(10);
+        otaCard.addView(releaseBox, rbLp);
+
+        otaCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
+        TextView mTitle = HanModalSheet.tv(c, "GitHub 镜像加速方案（共 " + HanOtaUpdater.MIRRORS.length + " 套，单节点失败自动容灾）",
+            12f, HanDesignTokens.textSecondary(light), true);
+        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(-1, -2);
+        mtLp.topMargin = sheet.px(8);
+        otaCard.addView(mTitle, mtLp);
+
+        for (int i = 0; i < HanOtaUpdater.MIRRORS.length; i += 2) {
+            LinearLayout mRow = new LinearLayout(c);
+            for (int j = 0; j < 2 && (i + j) < HanOtaUpdater.MIRRORS.length; j++) {
+                final String[] m = HanOtaUpdater.MIRRORS[i + j];
+                addToggleBtn(c, mRow, m[1], m[0].equals(curMirror), light, sheet.px(44), j == 0 ? 0 : sheet.px(6), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        HanOtaUpdater.setMirrorId(c, m[0]);
+                        HanConfigVault.backupAsync(c);
+                        sheet.showInlineFeedback("已切换 OTA 镜像方案：" + m[1], true);
+                        if (refresh != null) refresh.run();
+                    }
+                });
+            }
+            LinearLayout.LayoutParams mrLp = new LinearLayout.LayoutParams(-1, -2);
+            mrLp.topMargin = sheet.px(6);
+            otaCard.addView(mRow, mrLp);
+        }
+
+        if (HanOtaUpdater.MIRROR_CUSTOM.equals(curMirror)) {
+            final EditText customEt = styledInput(c, sheet, light,
+                "自定义加速前缀，例如 https://my-ghproxy.example.com/",
+                HanOtaUpdater.getCustomMirrorPrefix(c), false, true);
+            attachSingleParent(otaCard, customEt, sheet.px(46), sheet.px(8));
+            TextView saveCustom = HanModalSheet.pill(c, "保存自定义加速前缀", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 12.5f);
+            saveCustom.setMinimumHeight(sheet.px(44));
+            saveCustom.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    String prefix = HanOtaUpdater.normalizeCustomPrefix(customEt.getText().toString());
+                    if (prefix.length() == 0) {
+                        HanMotion.shakeError(customEt);
+                        sheet.showInlineFeedback("请输入有效的 https:// 或 http:// 加速域名", false);
+                        return;
+                    }
+                    HanOtaUpdater.setCustomMirrorPrefix(c, prefix);
+                    HanConfigVault.backupAsync(c);
+                    sheet.showInlineFeedback("已保存自定义镜像前缀：" + prefix, true);
+                    if (refresh != null) refresh.run();
+                }
+            });
+            LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(-1, sheet.px(44));
+            scLp.topMargin = sheet.px(6);
+            otaCard.addView(saveCustom, scLp);
+        }
+        sheet.addSection(otaCard, 0);
+
+        // ── Card 2: Uninstall-Proof Encrypted Local Config Vault ──
+        final HanConfigVault.VaultStatus vs = HanConfigVault.inspectStatus(c);
+        LinearLayout vaultCard = sheet.sectionCard("本地配置保险箱（卸载重装自动免重填 API Key）");
+        String vaultDesc = "存储位置：" + vs.path
+            + "\n加密方式：AES-256-GCM 认证加密（无明文密钥，独立于卸载即清空的 App 私有目录）"
+            + "\n备份状态：" + (vs.hasBackup
+                ? ("已备份 · " + vs.formatUpdatedTime()
+                    + (vs.appVersion.length() > 0 ? (" · v" + vs.appVersion) : "")
+                    + "\n包含项目：" + vs.keySummary)
+                : "尚未创建外部备份（点击下方「立即加密备份」或保存任意 Key 时自动生成）")
+            + "\n读写通道：" + (vs.storageGranted ? "外部存储权限已授权 ✓"
+                : (vs.shizukuReady ? "Shizuku 兜底通道已就绪 ✓" : "待授存储权限（可点权限向导或 Shizuku 一键授权）"));
+        addInfoText(c, vaultCard, vaultDesc, light, sheet.px(6));
+
+        LinearLayout vRow = new LinearLayout(c);
+        addToggleBtn(c, vRow, "立即加密备份", true, light, sheet.px(46), 0, new View.OnClickListener() {
+            public void onClick(View v) {
+                HanConfigVault.VaultResult r = HanConfigVault.backupNow(c);
+                sheet.showInlineFeedback(r.message, r.ok);
+                if (!r.ok && !HanConfigVault.hasStoragePermission(c) && act != null) {
+                    act.onOpenSetupWizard();
+                    return;
+                }
+                if (refresh != null) refresh.run();
+            }
+        });
+        addNavChip(c, vRow, "立即恢复配置", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+            public void onClick(View v) {
+                HanConfigVault.VaultResult r = HanConfigVault.restoreNow(c);
+                if (r.ok) {
+                    DshGoService.reloadConfig(c);
+                    if (act != null) act.onReloadVoiceSettings();
+                }
+                sheet.showInlineFeedback(r.message, r.ok);
+                if (refresh != null) refresh.run();
+            }
+        });
+        addNavChip(c, vRow, "复制备份路径", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("HanSpace Vault", vs.path));
+                        sheet.showInlineFeedback("已复制备份路径：" + vs.path, true);
+                    }
+                } catch (Throwable ignored) { }
+            }
+        });
+        LinearLayout.LayoutParams vrLp = new LinearLayout.LayoutParams(-1, -2);
+        vrLp.topMargin = sheet.px(10);
+        vaultCard.addView(vRow, vrLp);
+        sheet.addSection(vaultCard, 12);
+
+        // ── Card 3: NetEase & In-Car Music Metadata / Lyrics Sync Diagnostics ──
+        boolean nlOk = Build.VERSION.SDK_INT < 21 || MediaWatcher.hasNotificationAccess(c);
+        boolean szOk = BydShizukuBridge.isReady(c);
+        LinearLayout mediaCard = sheet.sectionCard("音乐同步体检（网易云 / QQ / 汽水 / 酷我）");
+        addInfoText(c, mediaCard,
+            "通知读取权（MediaListener）：" + (nlOk ? "已开启 ✓（支持歌名、歌手、封面与状态栏歌词同步）" : "未开启（暂停/切歌键仍可用，但歌名与歌词无法读取）")
+                + "\nShizuku 媒体会话兜底：" + (szOk ? "已就绪 ✓（即使系统限制通知权限也能同步曲目）" : "未连接（可选）"),
+            light, sheet.px(6));
+        LinearLayout mBtnRow = new LinearLayout(c);
+        addToggleBtn(c, mBtnRow, nlOk ? "重新同步当前播放曲目" : "一键开启网易云/音乐同步", !nlOk, light, sheet.px(46), 0, new View.OnClickListener() {
+            public void onClick(View v) {
+                if (Build.VERSION.SDK_INT >= 21) {
+                    boolean autoOk = MediaWatcher.tryAutoEnableNotificationAccess(c, new Runnable() {
+                        public void run() {
+                            if (sheet.isShowing() && refresh != null) refresh.run();
+                        }
+                    });
+                    if (autoOk) {
+                        sheet.showInlineFeedback("已开启并刷新媒体同步，切回音乐播放即可显示歌名与歌词", true);
+                        return;
+                    }
+                    try {
+                        c.startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        sheet.showInlineFeedback("请在系统列表中勾选「汉Space · 媒体同步」", true);
+                    } catch (Throwable ignored) {
+                        sheet.showInlineFeedback("当前车机隐藏了通知权页面，建议先在「车控与 Shizuku」一键授权", false);
+                    }
+                }
+            }
+        });
+        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(-1, -2);
+        mbLp.topMargin = sheet.px(10);
+        mediaCard.addView(mBtnRow, mbLp);
+        sheet.addSection(mediaCard, 12);
     }
 
     private static String channelStatusText(Context c) {

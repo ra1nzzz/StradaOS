@@ -160,6 +160,12 @@ public class HanSpaceActivity extends Activity {
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
         prefs = HanPrefs.open(this);
+        try {
+            HanConfigVault.VaultResult restored = HanConfigVault.restoreIfNeeded(this);
+            if (restored != null && restored.ok && restored.restored) {
+                toast("已自动恢复本地备份配置（" + restored.summary + "）");
+            }
+        } catch (Throwable ignored) { }
         I18n.init(this, prefs);
         Mirage.init(this, prefs);
         ensureDefaultPrefs();
@@ -208,6 +214,20 @@ public class HanSpaceActivity extends Activity {
         initMediaPipelines();
         registerTimeReceiver();
         handleDebugIntent(getIntent());
+
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (isFinishing()) return;
+                try {
+                    HanOtaUpdater.maybeAutoCheckQuietly(HanSpaceActivity.this, new HanOtaUpdater.CheckCallback() {
+                        public void onResult(HanOtaUpdater.CheckResult res) {
+                            if (isFinishing() || res == null || !res.hasUpdate || res.release == null) return;
+                            toast("发现汉Space 新版本 v" + res.release.versionName + "，可在「设置 → 更新与配置备份」一键升级");
+                        }
+                    });
+                } catch (Throwable ignored) { }
+            }
+        }, 6000L);
     }
 
     @Override
@@ -215,11 +235,24 @@ public class HanSpaceActivity extends Activity {
         super.onResume();
         immersive();
         try { HanFloatingCapsuleService.setHanSpaceForeground(this, true); } catch (Throwable ignored) { }
+        try {
+            HanConfigVault.VaultResult vr = HanConfigVault.restoreIfNeeded(this);
+            if (vr != null && vr.ok && vr.restored) {
+                DshGoService.reloadConfig(this);
+                toast("已自动恢复本地备份配置（" + vr.summary + "）");
+            }
+        } catch (Throwable ignored) { }
+        if (mediaWatcher != null && SDK >= 21) {
+            try { mediaWatcher.refresh(); } catch (Throwable ignored) { }
+        }
+        try { MediaListener.syncActiveNotifications(); } catch (Throwable ignored) { }
         startGps();
         if (hanSpaceView != null) {
             hanSpaceView.updateClock(new Date());
             hanSpaceView.refreshAll();
+            updateNavHud();
         }
+        try { ChinaCarNav.requestGuideInfo(this); } catch (Throwable ignored) { }
         maybeRefreshWeather(false);
         ui.removeCallbacks(clockAndProgressTick);
         ui.post(clockAndProgressTick);
@@ -348,6 +381,15 @@ public class HanSpaceActivity extends Activity {
                 stopGps();
                 startGps();
                 seedLastLocation();
+                try {
+                    HanConfigVault.VaultResult vr = HanConfigVault.restoreIfNeeded(this);
+                    if (vr != null && vr.ok && vr.restored) {
+                        DshGoService.reloadConfig(this);
+                        toast("已自动恢复本地备份配置（" + vr.summary + "）");
+                    } else if (HanConfigVault.hasLocalCredentials(prefs)) {
+                        HanConfigVault.backupAsync(this);
+                    }
+                } catch (Throwable ignored) { }
             }
         }
     }
@@ -564,21 +606,33 @@ public class HanSpaceActivity extends Activity {
         public void onHudUpdate(final ChinaCarNav.HudState state) {
             ui.post(new Runnable() {
                 public void run() {
-                    if (hanSpaceView == null) return;
-                    if (state != null && state.navigating) {
-                        String dist = state.segRemainDisM > 0 ? (state.segRemainDisM >= 1000
-                            ? String.format(Locale.US, "%.1f km", state.segRemainDisM / 1000f)
-                            : state.segRemainDisM + " m") : "";
-                        hanSpaceView.updateNavHudRich(state, state.maneuverArrow, dist,
-                            state.nextRoadName, state.etaText, state.limitedSpeedKmh);
-                    } else {
-                        hanSpaceView.updateNavHud("", "", "", "", 0);
-                        BydClusterHudBridge.clearHud(HanSpaceActivity.this);
-                    }
+                    renderExternalNavHud(state);
                 }
             });
         }
     };
+
+    private void renderExternalNavHud(ChinaCarNav.HudState state) {
+        if (hanSpaceView == null) return;
+        if (state != null && state.navigating) {
+            String arrow = (state.maneuverArrow != null && state.maneuverArrow.trim().length() > 0)
+                ? state.maneuverArrow : "↑";
+            String dist = state.segRemainDisM > 0 ? (state.segRemainDisM >= 1000
+                ? String.format(Locale.US, "%.1f km", state.segRemainDisM / 1000f)
+                : state.segRemainDisM + " m") : "";
+            String street = (state.nextRoadName != null && state.nextRoadName.trim().length() > 0)
+                ? state.nextRoadName.trim()
+                : ((state.curRoadName != null && state.curRoadName.trim().length() > 0)
+                    ? state.curRoadName.trim() : "高德导航中");
+            String eta = (state.etaText != null && state.etaText.trim().length() > 0)
+                ? state.etaText.trim()
+                : ChinaCarNav.formatRemainSummary(state.routeRemainDisM, state.routeRemainTimeS);
+            hanSpaceView.updateNavHudRich(state, arrow, dist, street, eta, state.limitedSpeedKmh);
+        } else {
+            hanSpaceView.updateNavHud("", "", "", "", 0);
+            BydClusterHudBridge.clearHud(HanSpaceActivity.this);
+        }
+    }
 
     private void startByd() {
         if (bydStarted) return;
@@ -840,6 +894,12 @@ public class HanSpaceActivity extends Activity {
         if (hanSpaceView == null) return;
         Nav.Route r = Nav.active;
         if (r == null) {
+            ChinaCarNav.HudState ext = ChinaCarNav.lastHud;
+            if (ext != null && ext.navigating
+                    && (System.currentTimeMillis() - ext.updatedAtMs) < 120_000L) {
+                renderExternalNavHud(ext);
+                return;
+            }
             hanSpaceView.updateNavHud("", "", "", "", 0);
             return;
         }
@@ -992,6 +1052,12 @@ public class HanSpaceActivity extends Activity {
                     }
                 });
                 mediaWatcher.start();
+                final MediaWatcher mw = mediaWatcher;
+                ChinaCarMedia.setMediaControllerHook(new ChinaCarMedia.MediaControllerHook() {
+                    public boolean dispatchTransport(String action) {
+                        return mw != null && mw.hasSession() && mw.commandAction(action);
+                    }
+                });
             } catch (Throwable ignored) {
                 mediaWatcher = null;
             }
@@ -1014,8 +1080,19 @@ public class HanSpaceActivity extends Activity {
     private void showTrack(NowPlaying.Track t) {
         if (t == null) return;
         long now = SystemClock.elapsedRealtime();
+
+        if (t.liveLyric != null && t.liveLyric.length() > 0 && hanSpaceView != null) {
+            hanSpaceView.updateLiveLyric(t.liveLyric);
+        }
+
         boolean hasContent = t.title != null || t.artist != null;
-        if (curOrigin != null && !curOrigin.equals(t.origin) && !hasContent && !t.clear) return;
+        if (curOrigin != null && !curOrigin.equals(t.origin) && !hasContent && !t.clear) {
+            if (t.artSet && t.art != null && curArt == null && curTitle != null) {
+                curArt = t.art;
+                renderTrack();
+            }
+            return;
+        }
 
         if (t.clear) {
             if (curOrigin != null && !curOrigin.equals(t.origin)) return;
@@ -1039,6 +1116,7 @@ public class HanSpaceActivity extends Activity {
         }
         if (t.title != null) curTitle = t.title;
         if (t.artist != null) curArtist = t.artist;
+        else if (newTrack) curArtist = null;
         if (t.source != null) curSource = t.source;
         if (t.durationMs > 0L) durMs = t.durationMs;
         if (t.artSet) curArt = t.art;
@@ -1074,22 +1152,24 @@ public class HanSpaceActivity extends Activity {
     private void renderTrack() {
         if (hanSpaceView == null) return;
         boolean on = isMusicPlaying();
-        Bitmap art = curArt != null ? curArt : (curTitle != null && curArtist != null ? onlineCover() : null);
+        Bitmap art = curArt != null ? curArt : (curTitle != null && curTitle.length() > 0 ? onlineCover() : null);
         hanSpaceView.updateTrack(curTitle, curArtist, curSource, art, on, posKnown ? currentTrackPosMs() : 0L, durMs);
     }
 
     private Bitmap onlineCover() {
-        if (curTitle == null || curArtist == null) return null;
-        final String key = CoverFetch.key(curArtist, curTitle);
+        if (curTitle == null || curTitle.length() == 0) return null;
+        final String artistSafe = curArtist != null ? curArtist : "";
+        final String key = CoverFetch.key(artistSafe, curTitle);
         if (key.equals(coverKey)) return coverArt;
         if (key.equals(coverAsked)) return null;
         coverAsked = key;
         ui.postDelayed(new Runnable() {
             public void run() {
-                if (curArt != null || curTitle == null || curArtist == null || !key.equals(CoverFetch.key(curArtist, curTitle))) {
+                String nowArtist = curArtist != null ? curArtist : "";
+                if (curArt != null || curTitle == null || !key.equals(CoverFetch.key(nowArtist, curTitle))) {
                     return;
                 }
-                CoverFetch.fetch(HanSpaceActivity.this, curArtist, curTitle, new CoverFetch.Listener() {
+                CoverFetch.fetch(HanSpaceActivity.this, nowArtist, curTitle, new CoverFetch.Listener() {
                     public void onCover(final String k, final Bitmap art) {
                         if (art == null) return;
                         ui.post(new Runnable() {
@@ -1102,31 +1182,30 @@ public class HanSpaceActivity extends Activity {
                     }
                 });
             }
-        }, 2500L);
+        }, 1800L);
         return null;
     }
 
     private void sendMediaKey(int keyCode) {
-        if (mediaWatcher != null && mediaWatcher.hasSession()) {
-            int which = keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ? 1
-                : keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? -1 : 0;
-            if (mediaWatcher.command(which)) return;
+        final String action;
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT) {
+            action = "next";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+            action = "previous";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) {
+            action = "play";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+            action = "pause";
+        } else {
+            action = "toggle";
         }
-        long t = SystemClock.uptimeMillis();
-        KeyEvent down = new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0);
-        KeyEvent up = new KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0);
-        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        if (am != null && SDK >= 19) {
-            try {
-                am.dispatchMediaKeyEvent(down);
-                am.dispatchMediaKeyEvent(up);
-                return;
-            } catch (Throwable ignored) { }
-        }
-        try {
-            sendOrderedBroadcast(new Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, down), null);
-            sendOrderedBroadcast(new Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, up), null);
-        } catch (Throwable ignored) { }
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    ChinaCarMedia.sendMediaAction(HanSpaceActivity.this, action, -1, 8);
+                } catch (Throwable ignored) { }
+            }
+        }, "HanMediaKey").start();
     }
 
     private void openMusicApp() {
@@ -1340,7 +1419,7 @@ public class HanSpaceActivity extends Activity {
     }
 
     private void launchHomeActivity(ResolveInfo r) {
-        NotifArt.factoryAllowed = true;
+        NotifArt.allowFactoryLauncherTemporarily();
         try {
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setComponent(new ComponentName(r.activityInfo.packageName, r.activityInfo.name))
@@ -1374,8 +1453,12 @@ public class HanSpaceActivity extends Activity {
             if (isFinishing()) return;
             if (hanSpaceView != null) {
                 hanSpaceView.updateClock(new Date());
-                if (posKnown && durMs > 0L) {
-                    hanSpaceView.updateProgress(currentTrackPosMs(), durMs, isMusicPlaying());
+                boolean playingNow = isMusicPlaying();
+                if (posKnown && (durMs > 0L || playingNow)) {
+                    hanSpaceView.updateProgress(currentTrackPosMs(), durMs, playingNow);
+                }
+                if (mediaWatcher != null && SDK >= 21 && (curTitle == null || curTitle.length() == 0) && playingNow) {
+                    mediaWatcher.pollShizukuMediaSessionIfNeeded(false);
                 }
             }
             ui.postDelayed(this, 1000L);

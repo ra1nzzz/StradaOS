@@ -321,16 +321,22 @@ public class HanMapCard extends FrameLayout {
                 ? (rich.segRemainDisM >= 1000 ? String.format(java.util.Locale.US, "%.1f km", rich.segRemainDisM / 1000f) : (rich.segRemainDisM + " m"))
                 : "");
         String effStreet = (street != null && street.trim().length() > 0) ? street
-            : (rich != null && rich.nextRoadName != null && rich.nextRoadName.length() > 0
-                ? ("进入 " + rich.nextRoadName) : "");
+            : (rich != null && rich.nextRoadName != null && rich.nextRoadName.trim().length() > 0
+                ? ("进入 " + rich.nextRoadName.trim())
+                : (rich != null && rich.curRoadName != null && rich.curRoadName.trim().length() > 0
+                    ? rich.curRoadName.trim()
+                    : (rich != null && rich.navigating ? "高德导航中" : "")));
         String effEta = (eta != null && eta.trim().length() > 0) ? eta
-            : (rich != null && rich.etaText != null ? rich.etaText : "");
+            : (rich != null && rich.etaText != null && rich.etaText.trim().length() > 0
+                ? rich.etaText.trim()
+                : (rich != null ? ChinaCarNav.formatRemainSummary(rich.routeRemainDisM, rich.routeRemainTimeS) : ""));
         int effLimit = speedLimit > 0 ? speedLimit
             : (rich != null && rich.limitedSpeedKmh > 0 ? rich.limitedSpeedKmh : 0);
 
         final boolean active = (effStreet != null && effStreet.trim().length() > 0)
             || (effDist != null && effDist.trim().length() > 0)
-            || (effEta != null && effEta.trim().length() > 0);
+            || (effEta != null && effEta.trim().length() > 0)
+            || (rich != null && rich.navigating);
         boolean stateChanged = (active != hasHud);
         hasHud = active;
         if (active) {

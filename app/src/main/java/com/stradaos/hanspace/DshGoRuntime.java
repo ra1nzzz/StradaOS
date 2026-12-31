@@ -209,7 +209,12 @@ public final class DshGoRuntime {
         sb.append("3. 支持使用 `whale_persona_voice` 切换鲸鱼娘人设/专业模式、调整表情情绪、切换语音模式、自定义唤醒词（默认「你好大肥鱼」，支持 `set_wake_word`/`get_wake_config`）或立即停止播报。\n");
         sb.append("4. 支持使用 `byd_xiaodi_cabin_system` 提供完整小迪车控与系统平替（氛围灯/阅读灯/后备箱/外后视镜折叠/屏幕亮度旋转息屏亮屏/行车记录仪抓拍锁定/收音机/拨号/精确音量/返回桌面/转交原厂小迪）。\n");
         sb.append("5. 高风险操作（门锁、后备箱开关、清除故障码）必须经由 SafetyGate 在停稳状态下由驾驶员确认；外后视镜折叠仅限 <=10km/h；若被拦截，如实告知原因。\n");
-        sb.append("6. 严禁泄露任何 API Key、Bearer Token 或实时语音密钥。\n");
+        sb.append("6. 诚实播报原则：调用任何工具后，必须严格以工具返回的 ok 字段与 message 为准；若 ok=false，必须如实告知车主操作未生效及具体原因，严禁虚报成功！\n");
+        if (cfg.hasConfiguredRemoteHost()) {
+            sb.append("7. 已接入 DSH-Go 远程智能体主机（").append(DshGoProviders.scrubSecrets(cfg.resolvedRemoteUrl()))
+              .append("）：本车硬件与座舱操作（空调/天窗/车窗/座椅/导航/音乐/仪表/车况）优先调用本地车控工具；涉及电脑/服务器/智能家居/脚本/搜索/复杂多步代理任务时，调用 `dshgo_remote_agent` 委托给 DSH-Go 执行并汇报结果。\n");
+        }
+        sb.append("8. 严禁泄露任何 API Key、Bearer Token 或实时语音密钥。\n");
         if (statusSummary.length() > 0) {
             sb.append("当前车辆快照：").append(DshGoProviders.scrubSecrets(statusSummary)).append("\n");
         }
@@ -240,7 +245,17 @@ public final class DshGoRuntime {
 
             DshGoProviders.Config cfg = this.config.copy();
 
-            // Branch 1: remote DSH-Go host.
+            // Branch 1A: unified "车机功能 + DSHGO" mode — execute local BYD car intents instantly (<15ms),
+            // and forward all extended/general/computer/agent tasks directly to the DSH-Go host!
+            if (cfg.isCarDshGo()) {
+                DshGoOfflineIntent.IntentCall localCarIntent = DshGoOfflineIntent.match(userPrompt);
+                if (localCarIntent != null) {
+                    return runOffline(userPrompt, pendingCommit, events, toolCallsLog, listener);
+                }
+                return runRemote(cfg, userPrompt, cancelled, events, toolCallsLog, listener);
+            }
+
+            // Branch 1B: pure remote DSH-Go host.
             if (cfg.isRemote()) {
                 return runRemote(cfg, userPrompt, cancelled, events, toolCallsLog, listener);
             }
@@ -454,80 +469,84 @@ public final class DshGoRuntime {
 
     private RunResult runRemote(DshGoProviders.Config cfg, String userPrompt, AtomicBoolean cancelled,
                                 JSONArray events, JSONArray toolCallsLog, EventListener listener) {
-        String url = cfg.resolvedRemoteUrl() + "/api/dsh/v1/prompt";
-        HttpURLConnection conn = null;
-        try {
-            JSONObject body = new JSONObject();
-            put(body, "prompt", userPrompt);
-            put(body, "session_id", getSessionId());
-            byte[] payload = body.toString().getBytes("UTF-8");
-
-            conn = Net.open(url, (int) Math.min(deadlineMs, DshGoProviders.DEFAULT_TIMEOUT_MS));
-            activeConn[0] = conn;
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("Accept", "application/json");
-            if (DshGoProviders.nonEmpty(cfg.remoteToken)) {
-                conn.setRequestProperty("Authorization", "Bearer " + cfg.remoteToken.trim());
-            }
-            conn.setFixedLengthStreamingMode(payload.length);
-            OutputStream os = conn.getOutputStream();
-            os.write(payload);
-            os.flush();
-            os.close();
-
-            if (cancelled.get()) {
-                return failResult("已取消远程请求。", new StringBuilder(), new StringBuilder(),
-                        toolCallsLog, 1, events, listener);
-            }
-
-            int code = conn.getResponseCode();
-            InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-            String respText = readAll(in);
-            if (code < 200 || code >= 300) {
-                return failResult("远程主机错误 HTTP " + code + ": " + DshGoProviders.scrubSecrets(respText),
-                        new StringBuilder(), new StringBuilder(), toolCallsLog, 1, events, listener);
-            }
-            JSONObject root = new JSONObject(respText);
-            boolean ok = root.optBoolean("ok", true);
-            String text = DshGoProviders.scrubSecrets(root.optString("text", ""));
-            String reasoning = DshGoProviders.scrubSecrets(root.optString("reasoning", ""));
-            String error = DshGoProviders.scrubSecrets(root.optString("error", ""));
-            int steps = root.optInt("steps", 1);
-            JSONArray remoteTcs = root.optJSONArray("toolCalls");
-            if (remoteTcs != null) {
-                for (int i = 0; i < remoteTcs.length(); i++) toolCallsLog.put(remoteTcs.opt(i));
-            }
-            if (reasoning.length() > 0 && listener != null) listener.onReasoningDelta(reasoning);
-            if (text.length() > 0 && listener != null) listener.onTextDelta(text);
-            if (!ok) {
-                return failResult(error.length() > 0 ? error : "远程任务失败",
-                        new StringBuilder(text), new StringBuilder(reasoning), toolCallsLog, steps, events, listener);
-            }
-            List<JSONObject> commit = new ArrayList<JSONObject>();
-            JSONObject um = new JSONObject();
-            put(um, "role", "user");
-            put(um, "content", DshGoProviders.scrubSecrets(userPrompt));
-            JSONObject am = new JSONObject();
-            put(am, "role", "assistant");
-            put(am, "content", text);
-            commit.add(um);
-            commit.add(am);
-            commitTurn(commit);
-            recordEvent(events, "done", "remote", true);
-            RunResult res = new RunResult(true, text, reasoning, toolCallsLog, steps, events, "", false);
-            if (listener != null) listener.onDone(res);
-            return res;
-        } catch (Throwable t) {
-            return failResult("远程连接失败：" + DshGoProviders.scrubSecrets(String.valueOf(t.getMessage())),
+        if (!cfg.hasConfiguredRemoteHost()) {
+            return failResult("尚未配置 DSH-Go 主机地址：请在「AI 设置 → 车机功能+DSHGO」中填入你的 DSH-Go 地址（例如 http://192.168.1.10:8080）。",
                     new StringBuilder(), new StringBuilder(), toolCallsLog, 1, events, listener);
-        } finally {
-            if (conn != null) {
-                try { conn.disconnect(); } catch (Throwable ignored) { }
-            }
-            activeConn[0] = null;
         }
+        recordEvent(events, "remote_call", "host", cfg.resolvedRemoteUrl());
+        JSONObject vctx = buildVehicleContextJson();
+        String bridgeUrl = resolveLocalBridgeUrl(cfg);
+        DshGoProviders.RemoteDshGoResult r = DshGoProviders.callRemoteDshGo(
+                cfg,
+                userPrompt,
+                getSessionId(),
+                vctx,
+                bridgeUrl,
+                cancelled,
+                activeConn,
+                (int) Math.min(deadlineMs, DshGoProviders.DEFAULT_TIMEOUT_MS));
+
+        if (r.toolCalls != null) {
+            for (int i = 0; i < r.toolCalls.length(); i++) {
+                toolCallsLog.put(r.toolCalls.opt(i));
+            }
+        }
+        if (r.reasoning.length() > 0 && listener != null) listener.onReasoningDelta(r.reasoning);
+        if (r.text.length() > 0 && listener != null) listener.onTextDelta(r.text);
+        if (!r.ok) {
+            String errMsg = r.error.length() > 0 ? r.error : "远程 DSH-Go 任务失败";
+            return failResult(errMsg, new StringBuilder(r.text), new StringBuilder(r.reasoning),
+                    toolCallsLog, r.steps, events, listener);
+        }
+        List<JSONObject> commit = new ArrayList<JSONObject>();
+        JSONObject um = new JSONObject();
+        put(um, "role", "user");
+        put(um, "content", DshGoProviders.scrubSecrets(userPrompt));
+        JSONObject am = new JSONObject();
+        put(am, "role", "assistant");
+        put(am, "content", r.text);
+        commit.add(um);
+        commit.add(am);
+        commitTurn(commit);
+        recordEvent(events, "done", "remote", true);
+        RunResult res = new RunResult(true, r.text, r.reasoning, toolCallsLog, r.steps, events, "", false);
+        if (listener != null) listener.onDone(res);
+        return res;
+    }
+
+    private JSONObject buildVehicleContextJson() {
+        try {
+            JSONObject st = DshGoVehicleTools.getAdapter().queryVehicleStatus("summary");
+            if (st != null && st.length() > 0) return st;
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    static String resolveLocalBridgeUrl(DshGoProviders.Config cfg) {
+        if (cfg == null) return "";
+        int port = (cfg.bridgePort >= 1024 && cfg.bridgePort <= 65535)
+                ? cfg.bridgePort : DshGoProviders.DEFAULT_BRIDGE_PORT;
+        String ip = detectLanIpv4();
+        if (ip == null || ip.length() == 0) ip = "127.0.0.1";
+        return "http://" + ip + ":" + port;
+    }
+
+    private static String detectLanIpv4() {
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> ifaces = java.net.NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                java.net.NetworkInterface ni = ifaces.nextElement();
+                if (ni == null || !ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
+                java.util.Enumeration<java.net.InetAddress> addrs = ni.getInetAddresses();
+                while (addrs != null && addrs.hasMoreElements()) {
+                    java.net.InetAddress a = addrs.nextElement();
+                    if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress() && a.isSiteLocalAddress()) {
+                        return a.getHostAddress();
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return "";
     }
 
     public void cancel() {

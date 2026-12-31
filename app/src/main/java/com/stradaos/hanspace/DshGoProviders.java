@@ -48,6 +48,7 @@ public final class DshGoProviders {
     public static final String PREF_REALTIME_VAD_SILENCE_MS = "dshgo_realtime_vad_silence_ms";
     public static final String PREF_REALTIME_VAD_ENERGY = "dshgo_realtime_vad_energy";
     public static final String PREF_REALTIME_IDLE_TIMEOUT_SEC = "dshgo_realtime_idle_sec";
+    public static final String PREF_REALTIME_ECHO_GUARD = "dshgo_realtime_echo_guard";
     public static final String PREF_VOICE_AUTO_FALLBACK = "dshgo_voice_auto_fallback";
     public static final String PREF_WAKE_WORD = "dshgo_wake_word";
     public static final String PREF_WAKE_ENABLED = "dshgo_wake_enabled";
@@ -83,6 +84,8 @@ public final class DshGoProviders {
     public static final String MODE_EMBEDDED = "embedded";
     public static final String MODE_OFFLINE = "offline";
     public static final String MODE_REMOTE = "remote";
+    /** Unified mode: native BYD car tools fast-path + remote DSH-Go agent orchestration. */
+    public static final String MODE_CAR_DSHGO = "car_dshgo";
 
     public static final int DEFAULT_BRIDGE_PORT = 18765;
     public static final int DEFAULT_TIMEOUT_MS = 60000;
@@ -130,6 +133,7 @@ public final class DshGoProviders {
         public int realtimeVadSilenceMs;
         public int realtimeVadEnergy;
         public int realtimeIdleTimeoutSec;
+        public boolean realtimeEchoGuard;
         public boolean voiceAutoFallback;
         public String wakeWord;
         public boolean wakeEnabled;
@@ -154,9 +158,10 @@ public final class DshGoProviders {
             this.realtimeApiKey = "";
             this.realtimeVoice = DEFAULT_REALTIME_VOICE;
             this.realtimeWebSearch = true;
-            this.realtimeVadSilenceMs = 300;
-            this.realtimeVadEnergy = 2500;
+            this.realtimeVadSilenceMs = 600;
+            this.realtimeVadEnergy = 3000;
             this.realtimeIdleTimeoutSec = 60;
+            this.realtimeEchoGuard = true;
             this.voiceAutoFallback = true;
             this.wakeWord = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
             this.wakeEnabled = true;
@@ -195,6 +200,7 @@ public final class DshGoProviders {
             c.realtimeVadSilenceMs = this.realtimeVadSilenceMs;
             c.realtimeVadEnergy = this.realtimeVadEnergy;
             c.realtimeIdleTimeoutSec = this.realtimeIdleTimeoutSec;
+            c.realtimeEchoGuard = this.realtimeEchoGuard;
             c.voiceAutoFallback = this.voiceAutoFallback;
             c.wakeWord = this.wakeWord;
             c.wakeEnabled = this.wakeEnabled;
@@ -212,8 +218,21 @@ public final class DshGoProviders {
             return MODE_OFFLINE.equals(normalizeMode(mode));
         }
 
+        public boolean isCarDshGo() {
+            return MODE_CAR_DSHGO.equals(normalizeMode(mode));
+        }
+
         public boolean isRemote() {
-            return MODE_REMOTE.equals(normalizeMode(mode)) || "dshgo_remote".equals(providerId);
+            String nm = normalizeMode(mode);
+            return MODE_REMOTE.equals(nm) || MODE_CAR_DSHGO.equals(nm) || "dshgo_remote".equals(providerId);
+        }
+
+        public boolean hasConfiguredRemoteHost() {
+            String u = trimSlash(remoteBaseUrl);
+            if (!nonEmpty(u)) return false;
+            // True when explicitly pointed at a LAN/remote host, or when remote/car_dshgo mode is selected.
+            if (isRemote()) return true;
+            return !"http://127.0.0.1:18766".equals(u);
         }
 
         public String resolvedBaseUrl() {
@@ -242,6 +261,7 @@ public final class DshGoProviders {
         }
 
         public String displayName() {
+            if (isCarDshGo()) return "车机功能 + DSHGO";
             String[] p = findPreset(providerId);
             return p != null ? p[1] : (nonEmpty(providerId) ? providerId : "自定义");
         }
@@ -305,6 +325,7 @@ public final class DshGoProviders {
         if (!nonEmpty(mode)) return MODE_EMBEDDED;
         String m = mode.trim().toLowerCase(java.util.Locale.US);
         if (MODE_OFFLINE.equals(m)) return MODE_OFFLINE;
+        if (MODE_CAR_DSHGO.equals(m)) return MODE_CAR_DSHGO;
         if (MODE_REMOTE.equals(m)) return MODE_REMOTE;
         return MODE_EMBEDDED;
     }
@@ -347,9 +368,10 @@ public final class DshGoProviders {
         String rtVoice = p.getString(PREF_REALTIME_VOICE, DEFAULT_REALTIME_VOICE);
         c.realtimeVoice = nonEmpty(rtVoice) ? rtVoice.trim() : DEFAULT_REALTIME_VOICE;
         c.realtimeWebSearch = p.getBoolean(PREF_REALTIME_WEB_SEARCH, true);
-        c.realtimeVadSilenceMs = clampInt(p.getInt(PREF_REALTIME_VAD_SILENCE_MS, 300), 100, 1500);
-        c.realtimeVadEnergy = clampInt(p.getInt(PREF_REALTIME_VAD_ENERGY, 2500), 100, 5000);
+        c.realtimeVadSilenceMs = clampInt(p.getInt(PREF_REALTIME_VAD_SILENCE_MS, 600), 100, 1500);
+        c.realtimeVadEnergy = clampInt(p.getInt(PREF_REALTIME_VAD_ENERGY, 3000), 100, 5000);
         c.realtimeIdleTimeoutSec = clampInt(p.getInt(PREF_REALTIME_IDLE_TIMEOUT_SEC, 60), 0, 600);
+        c.realtimeEchoGuard = p.getBoolean(PREF_REALTIME_ECHO_GUARD, true);
         c.voiceAutoFallback = p.getBoolean(PREF_VOICE_AUTO_FALLBACK, true);
         c.wakeWord = DshGoWakeWordMatcher.normalizeWakeWordCsvString(
                 p.getString(PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD));
@@ -395,6 +417,7 @@ public final class DshGoProviders {
         e.putInt(PREF_REALTIME_VAD_SILENCE_MS, clampInt(cfg.realtimeVadSilenceMs, 100, 1500));
         e.putInt(PREF_REALTIME_VAD_ENERGY, clampInt(cfg.realtimeVadEnergy, 100, 5000));
         e.putInt(PREF_REALTIME_IDLE_TIMEOUT_SEC, clampInt(cfg.realtimeIdleTimeoutSec, 0, 600));
+        e.putBoolean(PREF_REALTIME_ECHO_GUARD, cfg.realtimeEchoGuard);
         e.putBoolean(PREF_VOICE_AUTO_FALLBACK, cfg.voiceAutoFallback);
         e.putString(PREF_WAKE_WORD, DshGoWakeWordMatcher.normalizeWakeWordCsvString(cfg.wakeWord));
         e.putBoolean(PREF_WAKE_ENABLED, cfg.wakeEnabled);
@@ -747,6 +770,319 @@ public final class DshGoProviders {
         } finally {
             try { in.close(); } catch (Throwable ignored) { }
         }
+    }
+
+    // ── Remote DSH-Go Agent HTTP client & probe (L1 pure HTTP; no cycle with DshGoRuntime) ──
+
+    public static final class RemoteDshGoResult {
+        public final boolean ok;
+        public final String text;
+        public final String reasoning;
+        public final String error;
+        public final int steps;
+        public final JSONArray toolCalls;
+        public final String endpointUsed;
+
+        public RemoteDshGoResult(boolean ok, String text, String reasoning, String error,
+                                 int steps, JSONArray toolCalls, String endpointUsed) {
+            this.ok = ok;
+            this.text = text != null ? text : "";
+            this.reasoning = reasoning != null ? reasoning : "";
+            this.error = error != null ? error : "";
+            this.steps = steps;
+            this.toolCalls = toolCalls != null ? toolCalls : new JSONArray();
+            this.endpointUsed = endpointUsed != null ? endpointUsed : "";
+        }
+    }
+
+    /**
+     * Calls a remote DSH-Go agent host.
+     * - Standard DSH-Go host: POST {base}/api/dsh/v1/prompt (with optional vehicle_context & car_bridge_url)
+     * - OpenAI-compatible DSH-Go gateway: if baseUrl ends with /v1 or /chat/completions, or if /api/dsh/v1/prompt returns 404,
+     *   transparently falls back to POST /v1/chat/completions.
+     */
+    public static RemoteDshGoResult callRemoteDshGo(Config cfg, String prompt, String sessionId,
+                                                    JSONObject vehicleContext, String carBridgeUrl,
+                                                    AtomicBoolean cancelled, HttpURLConnection[] connHolder,
+                                                    int timeoutMs) {
+        if (cfg == null) {
+            return new RemoteDshGoResult(false, "", "", "DSH-Go 配置为空", 1, null, "");
+        }
+        String base = cfg.resolvedRemoteUrl();
+        if (!nonEmpty(base)) {
+            return new RemoteDshGoResult(false, "", "", "尚未配置 DSH-Go 主机地址", 1, null, "");
+        }
+        String lower = base.toLowerCase(Locale.US);
+        boolean preferOpenAi = lower.endsWith("/v1") || lower.endsWith("/chat/completions");
+        int effTimeout = timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
+        String token = cfg.remoteToken != null ? cfg.remoteToken.trim() : "";
+
+        if (!preferOpenAi) {
+            String url = base.endsWith("/api/dsh/v1/prompt") ? base : (base + "/api/dsh/v1/prompt");
+            HttpURLConnection conn = null;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("prompt", prompt != null ? prompt : "");
+                if (nonEmpty(sessionId)) body.put("session_id", sessionId);
+                if (vehicleContext != null && vehicleContext.length() > 0) {
+                    body.put("vehicle_context", vehicleContext);
+                }
+                if (nonEmpty(carBridgeUrl)) {
+                    body.put("car_bridge_url", carBridgeUrl);
+                    body.put("car_mcp_url", trimSlash(carBridgeUrl) + "/mcp");
+                }
+                byte[] payload = body.toString().getBytes("UTF-8");
+
+                conn = Net.open(url, effTimeout);
+                if (connHolder != null && connHolder.length > 0) connHolder[0] = conn;
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                conn.setRequestProperty("Accept", "application/json");
+                if (nonEmpty(token)) {
+                    conn.setRequestProperty("Authorization", "Bearer " + token);
+                }
+                conn.setFixedLengthStreamingMode(payload.length);
+                OutputStream os = conn.getOutputStream();
+                os.write(payload);
+                os.flush();
+                os.close();
+
+                if (cancelled != null && cancelled.get()) {
+                    return new RemoteDshGoResult(false, "", "", "已取消远程请求。", 1, null, url);
+                }
+                int code = conn.getResponseCode();
+                InputStream in = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                String respText = readStreamAll(in);
+                if (code == 404) {
+                    // Fall through to OpenAI-compatible DSH-Go gateway fallback below.
+                    preferOpenAi = true;
+                } else if (code < 200 || code >= 300) {
+                    return new RemoteDshGoResult(false, "", "",
+                            "DSH-Go 主机错误 HTTP " + code + ": " + scrubSecrets(respText), 1, null, url);
+                } else {
+                    JSONObject root = new JSONObject(respText);
+                    boolean ok = root.optBoolean("ok", true);
+                    String text = scrubSecrets(optStr(root, "text"));
+                    if (!nonEmpty(text)) text = scrubSecrets(optStr(root, "reply"));
+                    if (!nonEmpty(text)) text = scrubSecrets(optStr(root, "output"));
+                    String reasoning = scrubSecrets(optStr(root, "reasoning"));
+                    String error = scrubSecrets(optStr(root, "error"));
+                    int steps = root.optInt("steps", 1);
+                    JSONArray tcs = root.optJSONArray("toolCalls");
+                    return new RemoteDshGoResult(ok, text, reasoning, error, steps, tcs, url);
+                }
+            } catch (Throwable t) {
+                return new RemoteDshGoResult(false, "", "",
+                        "DSH-Go 连接失败：" + scrubSecrets(String.valueOf(t.getMessage())), 1, null, url);
+            } finally {
+                if (connHolder != null && connHolder.length > 0 && connHolder[0] == conn) connHolder[0] = null;
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) { }
+                }
+            }
+        }
+
+        // OpenAI-compatible DSH-Go gateway (/v1/chat/completions)
+        String oaBase = lower.endsWith("/v1") || lower.endsWith("/chat/completions") ? base : (base + "/v1");
+        try {
+            JSONArray msgs = new JSONArray();
+            if (vehicleContext != null && vehicleContext.length() > 0) {
+                JSONObject sys = new JSONObject();
+                sys.put("role", "system");
+                sys.put("content", "来自比亚迪汉 DM-i 车机的委托任务，当前车况：" + scrubSecrets(vehicleContext.toString()));
+                msgs.put(sys);
+            }
+            JSONObject um = new JSONObject();
+            um.put("role", "user");
+            um.put("content", prompt != null ? prompt : "");
+            msgs.put(um);
+            String modelName = nonEmpty(cfg.model) && !"dsh-remote".equals(cfg.model) ? cfg.model : "dsh-go";
+            ChatResult cr = streamChat(oaBase, token, modelName, msgs, null, 2048, effTimeout, cancelled, connHolder, null);
+            if (cr.cancelled) {
+                return new RemoteDshGoResult(false, "", "", "已取消远程请求。", 1, null, buildCompletionsUrl(oaBase));
+            }
+            return new RemoteDshGoResult(true, scrubSecrets(cr.content), scrubSecrets(cr.reasoningContent),
+                    "", 1, null, buildCompletionsUrl(oaBase));
+        } catch (Throwable t) {
+            return new RemoteDshGoResult(false, "", "",
+                    "DSH-Go 连接失败：" + scrubSecrets(String.valueOf(t.getMessage())), 1, null, buildCompletionsUrl(oaBase));
+        }
+    }
+
+    /** Probing helper for UI "测试 DSH-Go 连接" button (checks capabilities/health/models). */
+    public static String testRemoteDshGo(String rawBaseUrl, String rawToken) {
+        String base = trimSlash(rawBaseUrl);
+        if (!nonEmpty(base)) return "请先填写 DSH-Go 主机地址";
+        String token = rawToken != null ? rawToken.trim() : "";
+        String[] paths = {"/dsh-go/v1/capabilities", "/health", "/v1/models"};
+        String lastErr = "";
+        for (int i = 0; i < paths.length; i++) {
+            String url = base.endsWith(paths[i]) ? base : (base + paths[i]);
+            HttpURLConnection conn = null;
+            try {
+                conn = Net.open(url, 4500);
+                conn.setRequestMethod("GET");
+                if (nonEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
+                int code = conn.getResponseCode();
+                if (code >= 200 && code < 300) {
+                    return "OK: DSH-Go 主机连通正常 (" + paths[i] + " HTTP " + code + ")";
+                }
+                if (code == 401 || code == 403) {
+                    return "认证失败 (HTTP " + code + ")：请检查访问令牌 Token";
+                }
+                lastErr = "HTTP " + code;
+            } catch (Throwable t) {
+                lastErr = scrubSecrets(String.valueOf(t.getMessage()));
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) { }
+                }
+            }
+        }
+        return "连接失败：" + (nonEmpty(lastErr) ? lastErr : "主机无响应");
+    }
+
+    // ── Pure-Java 16kHz WAV encoder + StepAudio 2.5 ASR short-clip transcription (for DiLink wake word) ──
+
+    /** Builds a standard 44-byte RIFF/WAVE header + 16kHz 16-bit mono PCM payload. */
+    public static byte[] buildWav16kMono(byte[] pcm16, int pcmLen) {
+        int len = (pcm16 == null || pcmLen <= 0) ? 0 : Math.min(pcmLen, pcm16.length);
+        byte[] out = new byte[44 + len];
+        int sampleRate = 16000;
+        int channels = 1;
+        int bitsPerSample = 16;
+        int byteRate = sampleRate * channels * bitsPerSample / 8;
+        int blockAlign = channels * bitsPerSample / 8;
+        int chunkSize = 36 + len;
+        out[0] = 'R'; out[1] = 'I'; out[2] = 'F'; out[3] = 'F';
+        writeLeInt(out, 4, chunkSize);
+        out[8] = 'W'; out[9] = 'A'; out[10] = 'V'; out[11] = 'E';
+        out[12] = 'f'; out[13] = 'm'; out[14] = 't'; out[15] = ' ';
+        writeLeInt(out, 16, 16);
+        writeLeShort(out, 20, 1); // PCM
+        writeLeShort(out, 22, channels);
+        writeLeInt(out, 24, sampleRate);
+        writeLeInt(out, 28, byteRate);
+        writeLeShort(out, 32, blockAlign);
+        writeLeShort(out, 34, bitsPerSample);
+        out[36] = 'd'; out[37] = 'a'; out[38] = 't'; out[39] = 'a';
+        writeLeInt(out, 40, len);
+        if (len > 0) System.arraycopy(pcm16, 0, out, 44, len);
+        return out;
+    }
+
+    private static void writeLeInt(byte[] b, int off, int v) {
+        b[off] = (byte) (v & 0xFF);
+        b[off + 1] = (byte) ((v >> 8) & 0xFF);
+        b[off + 2] = (byte) ((v >> 16) & 0xFF);
+        b[off + 3] = (byte) ((v >> 24) & 0xFF);
+    }
+
+    private static void writeLeShort(byte[] b, int off, int v) {
+        b[off] = (byte) (v & 0xFF);
+        b[off + 1] = (byte) ((v >> 8) & 0xFF);
+    }
+
+    /** Returns true when a StepFun / OpenAI / SiliconFlow API key is available for short-clip cloud ASR wake. */
+    public static boolean hasCloudAsrConfig(Config cfg) {
+        return resolveCloudAsrSpec(cfg) != null;
+    }
+
+    /** Returns {endpointUrl, apiKey, model, isStepFun("1"/"0")} or null if no cloud ASR key is configured. */
+    public static String[] resolveCloudAsrSpec(Config cfg) {
+        if (cfg == null) return null;
+        if (nonEmpty(cfg.realtimeApiKey)) {
+            String rt = cfg.realtimeWsUrl != null ? cfg.realtimeWsUrl.toLowerCase(Locale.US) : "";
+            if (rt.contains("openai.com")) {
+                return new String[]{"https://api.openai.com/v1/audio/transcriptions", cfg.realtimeApiKey.trim(), "whisper-1", "0"};
+            }
+            return new String[]{"https://api.stepfun.com/v1/audio/transcriptions", cfg.realtimeApiKey.trim(), "stepaudio-2.5-asr", "1"};
+        }
+        if (nonEmpty(cfg.apiKey)) {
+            String pid = cfg.providerId != null ? cfg.providerId.trim().toLowerCase(Locale.US) : "";
+            if ("stepfun".equals(pid)) {
+                return new String[]{"https://api.stepfun.com/v1/audio/transcriptions", cfg.apiKey.trim(), "stepaudio-2.5-asr", "1"};
+            }
+            if ("openai".equals(pid)) {
+                return new String[]{"https://api.openai.com/v1/audio/transcriptions", cfg.apiKey.trim(), "whisper-1", "0"};
+            }
+            if ("siliconflow".equals(pid)) {
+                return new String[]{"https://api.siliconflow.cn/v1/audio/transcriptions", cfg.apiKey.trim(), "FunAudioLLM/SenseVoiceSmall", "0"};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Uploads a short 16kHz mono WAV clip to StepFun StepAudio 2.5 ASR (or OpenAI-compatible ASR)
+     * with wake-word hotwords boost. Returns recognized text or empty string on error.
+     */
+    public static String transcribeAudioWav(Config cfg, byte[] wavBytes, String wakeWordsCsv, int timeoutMs) {
+        String[] spec = resolveCloudAsrSpec(cfg);
+        if (spec == null || wavBytes == null || wavBytes.length <= 44) return "";
+        String url = spec[0];
+        String apiKey = spec[1];
+        String model = spec[2];
+        boolean isStepFun = "1".equals(spec[3]);
+
+        String boundary = "----HanSpaceAsr" + System.currentTimeMillis();
+        HttpURLConnection conn = null;
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(wavBytes.length + 1024);
+            writeFormField(bos, boundary, "model", model);
+            writeFormField(bos, boundary, "response_format", "json");
+            if (isStepFun && nonEmpty(wakeWordsCsv)) {
+                JSONArray hw = new JSONArray();
+                List<String> words = DshGoWakeWordMatcher.normalizeWakeWordCsv(wakeWordsCsv);
+                for (int i = 0; i < words.size() && i < 8; i++) hw.put(words.get(i));
+                hw.put("大肥鱼");
+                writeFormField(bos, boundary, "hotwords", hw.toString());
+            } else if (!isStepFun) {
+                writeFormField(bos, boundary, "language", "zh");
+            }
+            bos.write(("--" + boundary + "\r\n").getBytes("UTF-8"));
+            bos.write("Content-Disposition: form-data; name=\"file\"; filename=\"wake.wav\"\r\n".getBytes("UTF-8"));
+            bos.write("Content-Type: audio/wav\r\n\r\n".getBytes("UTF-8"));
+            bos.write(wavBytes);
+            bos.write(("\r\n--" + boundary + "--\r\n").getBytes("UTF-8"));
+            byte[] body = bos.toByteArray();
+
+            conn = Net.open(url, timeoutMs > 0 ? timeoutMs : 5000);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            conn.setFixedLengthStreamingMode(body.length);
+            OutputStream os = conn.getOutputStream();
+            os.write(body);
+            os.flush();
+            os.close();
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "";
+            String resp = readStreamAll(conn.getInputStream());
+            if (!nonEmpty(resp)) return "";
+            String tr = resp.trim();
+            if (tr.startsWith("{")) {
+                JSONObject o = new JSONObject(tr);
+                return optStr(o, "text").trim();
+            }
+            return tr;
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private static void writeFormField(ByteArrayOutputStream bos, String boundary, String name, String val) throws IOException {
+        bos.write(("--" + boundary + "\r\n").getBytes("UTF-8"));
+        bos.write(("Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n").getBytes("UTF-8"));
+        bos.write((val != null ? val : "").getBytes("UTF-8"));
+        bos.write("\r\n".getBytes("UTF-8"));
     }
 
     static String trimSlash(String s) {

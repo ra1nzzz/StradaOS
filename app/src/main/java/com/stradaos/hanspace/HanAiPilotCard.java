@@ -512,6 +512,7 @@ public class HanAiPilotCard extends LinearLayout {
         DshGoProviders.Config cfg = DshGoProviders.loadConfig(getContext());
         if (voiceEngine != null) {
             voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(cfg.voiceMode));
+            voiceEngine.setStrictEchoGuard(cfg.realtimeEchoGuard);
         }
         reloadWakeConfig();
     }
@@ -555,16 +556,36 @@ public class HanAiPilotCard extends LinearLayout {
         updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
     }
 
+    private String lastSubmittedPrompt = "";
+    private long lastSubmittedAtMs = 0L;
+
     public void submitPrompt(String rawPrompt) {
         final String prompt = rawPrompt != null ? rawPrompt.trim() : "";
         if (prompt.length() == 0) return;
 
+        long nowMs = System.currentTimeMillis();
+        if (prompt.equals(lastSubmittedPrompt) && (nowMs - lastSubmittedAtMs) < 1200L) {
+            return;
+        }
+        lastSubmittedPrompt = prompt;
+        lastSubmittedAtMs = nowMs;
+
         if (voiceEngine != null) {
             DshGoLocalReflex.Decision dec = voiceEngine.getReflex().evaluate(
-                prompt, speakingActive, busy, false, System.currentTimeMillis());
+                prompt, speakingActive, busy, false, nowMs);
             if (dec.kind == DshGoLocalReflex.CommandKind.STOP_SPEECH) {
                 interruptSpeech();
                 return;
+            }
+            // If StepAudio 3 Realtime call is active, route text into the same session so local TTS
+            // and Realtime never answer the same command twice.
+            if (realtimeActive || voiceEngine.isRealtimeSessionActive()) {
+                activeRealtimeReply = null;
+                appendEntry(new ChatEntry(true, prompt));
+                if (voiceEngine.sendRealtimeTextTurn(prompt)) {
+                    avatarView.setExpression(WhaleAvatarEngine.ExpressionKind.THINKING_UP, 0.7f);
+                    return;
+                }
             }
         }
         if (busy) {
@@ -822,8 +843,10 @@ public class HanAiPilotCard extends LinearLayout {
                 public void onError(final String msg) {
                     ui.post(new Runnable() {
                         public void run() {
-                            micActive = false;
-                            emitOrb(0f, "error");
+                            if (!realtimeActive) {
+                                micActive = false;
+                                emitOrb(0f, "error");
+                            }
                             if (msg != null && msg.length() > 0) {
                                 Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
                             }
@@ -909,6 +932,16 @@ public class HanAiPilotCard extends LinearLayout {
                         }
                     });
                 }
+
+                public void onRealtimeResponseDone(final String responseId, final String status) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            activeRealtimeReply = null;
+                            speakingActive = false;
+                            avatarView.setSyntheticSpeaking(false);
+                        }
+                    });
+                }
             });
             voiceEngine.setApprovalHandler(new DshGoSafetyGate.ApprovalHandler() {
                 public boolean approve(final String toolName, final JSONObject args, final String reason, final long timeoutMs) {
@@ -989,6 +1022,9 @@ public class HanAiPilotCard extends LinearLayout {
                     });
                 }
             });
+            DshGoProviders.Config initCfg = DshGoProviders.loadConfig(getContext());
+            voiceEngine.setVoiceMode(DshGoVoiceEngine.normalizeVoiceMode(mode != null ? mode : initCfg.voiceMode));
+            voiceEngine.setStrictEchoGuard(initCfg.realtimeEchoGuard);
             voiceEngine.setWakeConfig(wakeWordCsv, wakeEnabled, continuousSec, allowNoWakeQuick);
             if (wakeEnabled) voiceEngine.startWakeStandby();
         } catch (Throwable ignored) {
@@ -1161,6 +1197,7 @@ public class HanAiPilotCard extends LinearLayout {
                     .putBoolean(DshGoProviders.PREF_NOWAKE_QUICK, cbNoWake.isChecked())
                     .putInt(DshGoProviders.PREF_CONTINUOUS_DIALOG_SEC, sec)
                     .apply();
+                HanConfigVault.backupAsync(c);
                 reloadWakeConfig();
                 sheet.dismiss();
                 Toast.makeText(c, "已保存唤醒词：" + norm, Toast.LENGTH_SHORT).show();

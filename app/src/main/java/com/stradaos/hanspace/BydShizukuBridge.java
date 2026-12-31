@@ -343,6 +343,8 @@ public final class BydShizukuBridge {
                 cmds.add("pm grant " + pkg + " android.permission.RECORD_AUDIO");
                 cmds.add("pm grant " + pkg + " android.permission.ACCESS_FINE_LOCATION");
                 cmds.add("pm grant " + pkg + " android.permission.ACCESS_COARSE_LOCATION");
+                cmds.add("pm grant " + pkg + " android.permission.READ_EXTERNAL_STORAGE");
+                cmds.add("pm grant " + pkg + " android.permission.WRITE_EXTERNAL_STORAGE");
                 for (int i = 0; i < BydHanDmiProfile.BYD_PERMISSIONS.length; i++) {
                     cmds.add("pm grant " + pkg + " " + BydHanDmiProfile.BYD_PERMISSIONS[i]);
                 }

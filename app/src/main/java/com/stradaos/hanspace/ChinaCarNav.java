@@ -43,17 +43,24 @@ public final class ChinaCarNav {
 
     public static final String ACTION_AMAP_RECV = "AUTONAVI_STANDARD_BROADCAST_RECV";
     public static final String ACTION_AMAP_SEND = "AUTONAVI_STANDARD_BROADCAST_SEND";
+    public static final String ACTION_AMAP_SEND_ALT = "com.autonavi.amapauto.broadcast.send";
+    public static final String ACTION_BYD_MAP_SEND = "com.byd.automap.broadcast.send";
 
     public static final int KEY_TYPE_GUIDE_INFO = 10001;
     public static final int KEY_TYPE_STATE_CHANGE = 10019;
     public static final int KEY_TYPE_EXIT_NAVI = 10021;
+    public static final int KEY_TYPE_REQUEST_GUIDE_INFO = 10030;
     public static final int KEY_TYPE_TRAFFIC_TOGGLE = 10034;
     public static final int KEY_TYPE_KEYWORD_SEARCH = 10036;
     public static final int KEY_TYPE_COORD_NAVI = 10038;
     public static final int KEY_TYPE_SPECIAL_DEST = 10040;
+    public static final int KEY_TYPE_LANE_INFO = 13012;
+    public static final int KEY_TYPE_TRAFFIC_LIGHT = 60073;
 
     private static final int RECEIVER_EXPORTED_FLAG = 2; // Context.RECEIVER_EXPORTED (API 33+)
     private static final String SOURCE_APP = "StradaOS";
+    private static final long BROADCAST_PRIORITY_WINDOW_MS = 8000L;
+    private static volatile long lastBroadcastHudAtMs;
 
     public static final class HudState {
         public String curRoadName = "";
@@ -385,7 +392,51 @@ public final class ChinaCarNav {
         return sendAmapBroadcast(ctx, KEY_TYPE_TRAFFIC_TOGGLE, "", "", 0.0, 0.0, 0, on);
     }
 
-    // ── Live Amap Auto HUD broadcast receiver ──
+    // ── Live Amap Auto HUD broadcast receiver + Notification fallback ──
+
+    /** Actively asks BYD AutoMap / Amap Auto to re-broadcast current TBT guide info (KEY_TYPE 10030). */
+    public static boolean requestGuideInfo(Context ctx) {
+        if (ctx == null) return false;
+        return sendAmapBroadcast(ctx, KEY_TYPE_REQUEST_GUIDE_INFO, "", "", 0.0, 0.0, 0, false);
+    }
+
+    /** Returns true if the package is a known Chinese navigation app whose ongoing notification carries TBT info. */
+    public static boolean isKnownNavPackage(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.trim();
+        for (int i = 0; i < CN_NAV_PKGS.length; i++) {
+            if (CN_NAV_PKGS[i].equals(p)) return true;
+        }
+        String low = p.toLowerCase(Locale.US);
+        return low.contains("autonavi") || low.contains("automap") || low.contains("naviauto")
+                || low.contains("wecarnavi") || low.equals("com.baidu.baidumap");
+    }
+
+    /** Synthesizes concise Chinese remaining distance + time summary when ETA_TEXT is absent in 10001. */
+    public static String formatRemainSummary(int routeRemainDisM, int routeRemainTimeS) {
+        StringBuilder sb = new StringBuilder();
+        if (routeRemainDisM > 0) {
+            sb.append("剩 ");
+            if (routeRemainDisM >= 1000) {
+                sb.append(String.format(Locale.US, "%.1fkm", routeRemainDisM / 1000f));
+            } else {
+                sb.append(routeRemainDisM).append("m");
+            }
+        }
+        if (routeRemainTimeS > 0) {
+            int mins = Math.max(1, (routeRemainTimeS + 30) / 60);
+            if (sb.length() > 0) sb.append(" · ");
+            if (mins >= 60) {
+                int h = mins / 60;
+                int m = mins % 60;
+                sb.append(h).append("小时");
+                if (m > 0) sb.append(m).append("分");
+            } else {
+                sb.append(mins).append("分钟");
+            }
+        }
+        return sb.toString();
+    }
 
     public static synchronized void registerHudReceiver(Context ctx, final HudListener listener) {
         if (ctx == null) return;
@@ -394,15 +445,23 @@ public final class ChinaCarNav {
         BroadcastReceiver rx = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (intent == null || !ACTION_AMAP_SEND.equals(intent.getAction())) return;
+                if (intent == null) return;
+                String act = intent.getAction();
+                if (!ACTION_AMAP_SEND.equals(act) && !ACTION_AMAP_SEND_ALT.equals(act)
+                        && !ACTION_BYD_MAP_SEND.equals(act)) {
+                    return;
+                }
                 HudState st = parseHudIntent(intent);
                 if (st == null) return;
+                lastBroadcastHudAtMs = System.currentTimeMillis();
                 lastHud = st;
                 HudListener l = hudListener;
                 if (l != null) l.onHudUpdate(st);
             }
         };
         IntentFilter filter = new IntentFilter(ACTION_AMAP_SEND);
+        filter.addAction(ACTION_AMAP_SEND_ALT);
+        filter.addAction(ACTION_BYD_MAP_SEND);
         Context app = ctx.getApplicationContext();
         if (app == null) app = ctx;
         try {
@@ -433,6 +492,141 @@ public final class ChinaCarNav {
             if (app == null) app = ctx;
             app.unregisterReceiver(rx);
         } catch (Throwable ignored) { }
+    }
+
+    /**
+     * Fallback TBT ingestion from AutoNavi / BYD AutoMap / Baidu ongoing notifications (via MediaListener).
+     * Never overrides fresh (< 8s) rich AUTONAVI_STANDARD_BROADCAST_SEND (KEY_TYPE 10001) telemetry.
+     */
+    public static void onNavNotification(String pkg, String title, String text, String subText, boolean ongoing) {
+        if (!isKnownNavPackage(pkg)) return;
+        long now = System.currentTimeMillis();
+        if (lastBroadcastHudAtMs > 0L && (now - lastBroadcastHudAtMs) < BROADCAST_PRIORITY_WINDOW_MS) {
+            return;
+        }
+        HudState parsed = parseNavNotification(pkg, title, text, subText, ongoing);
+        if (parsed == null) return;
+        parsed.updatedAtMs = now;
+        lastHud = parsed;
+        HudListener l = hudListener;
+        if (l != null) l.onHudUpdate(parsed);
+    }
+
+    /** Clears notification-sourced HUD state when the nav app dismisses its ongoing navigation notification. */
+    public static void onNavNotificationRemoved(String pkg) {
+        if (!isKnownNavPackage(pkg)) return;
+        long now = System.currentTimeMillis();
+        if (lastBroadcastHudAtMs > 0L && (now - lastBroadcastHudAtMs) < BROADCAST_PRIORITY_WINDOW_MS) {
+            return;
+        }
+        HudState cur = lastHud;
+        if (cur != null && cur.navigating) {
+            HudState ended = cur.copy();
+            ended.navigating = false;
+            ended.updatedAtMs = now;
+            lastHud = ended;
+            HudListener l = hudListener;
+            if (l != null) l.onHudUpdate(ended);
+        }
+    }
+
+    /**
+     * Pure JVM-testable parser extracting TBT arrow, maneuver distance, next road, and remaining ETA
+     * from AutoNavi / BYD AutoMap / Baidu Map ongoing navigation notifications.
+     */
+    public static HudState parseNavNotification(String pkg, String title, String text, String subText, boolean ongoing) {
+        if (!isKnownNavPackage(pkg)) return null;
+        String ti = safeTrim(title);
+        String tx = safeTrim(text);
+        String su = safeTrim(subText);
+        if (ti.length() == 0 && tx.length() == 0) return null;
+        String combined = ti + " " + tx + " " + su;
+        // Require either ongoing navigation flag or unmistakable turn/distance/ETA keywords
+        boolean looksLikeNav = ongoing
+                || combined.contains("导航") || combined.contains("剩余")
+                || combined.contains("左转") || combined.contains("右转")
+                || combined.contains("直行") || combined.contains("掉头")
+                || combined.contains("进入") || combined.contains("预计")
+                || combined.contains("米") || combined.contains("公里");
+        if (!looksLikeNav) return null;
+        // Ignore generic idle/update notifications from map apps
+        if ((combined.contains("更新") || combined.contains("离线地图") || combined.contains("下载"))
+                && !combined.contains("导航") && !combined.contains("剩余") && !combined.contains("进入")) {
+            return null;
+        }
+
+        HudState st = new HudState();
+        st.navigating = true;
+        st.maneuverArrow = inferArrowFromChineseText(combined);
+        st.segRemainDisM = extractFirstDistanceMeters(ti.length() > 0 ? ti : tx);
+
+        // Extract ETA / remaining text (e.g., "剩余 12.5公里 25分钟" or "距目的地 8.3公里 预计16分钟")
+        String eta = "";
+        if (tx.contains("剩余") || tx.contains("预计") || tx.contains("分钟") || tx.contains("小时")) {
+            eta = tx;
+        } else if (su.contains("剩余") || su.contains("预计") || su.contains("分钟")) {
+            eta = su;
+        }
+        st.etaText = eta;
+
+        // Extract road / instruction label
+        String road = "";
+        int enterIdx = combined.indexOf("进入");
+        if (enterIdx >= 0 && enterIdx + 2 < combined.length()) {
+            String tail = combined.substring(enterIdx + 2).trim();
+            int cut = findClauseEnd(tail);
+            road = (cut > 0 ? tail.substring(0, cut) : tail).trim();
+        }
+        if (road.length() == 0) {
+            road = ti.length() > 0 ? ti : tx;
+        }
+        if (road.length() > 28) road = road.substring(0, 28);
+        st.nextRoadName = road;
+        st.curRoadName = road;
+        return st;
+    }
+
+    private static int findClauseEnd(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '，' || c == ',' || c == '·' || c == ' ' || c == '；' || c == '|' || c == '\n') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String inferArrowFromChineseText(String text) {
+        if (text == null) return "↑";
+        if (text.contains("右掉头")) return "↷";
+        if (text.contains("掉头")) return "↶";
+        if (text.contains("左前方") || text.contains("靠左")) return "↖";
+        if (text.contains("右前方") || text.contains("靠右")) return "↗";
+        if (text.contains("左后方")) return "↙";
+        if (text.contains("右后方")) return "↘";
+        if (text.contains("左转")) return "←";
+        if (text.contains("右转")) return "→";
+        if (text.contains("环岛")) return "◎";
+        if (text.contains("目的地") || text.contains("到达")) return "⚑";
+        return "↑";
+    }
+
+    private static int extractFirstDistanceMeters(String text) {
+        if (text == null || text.length() == 0) return -1;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d+(?:\\.\\d+)?)\\s*(公里|km|KM|米|m|M)")
+                .matcher(text);
+        if (m.find()) {
+            try {
+                double v = Double.parseDouble(m.group(1));
+                String u = m.group(2);
+                if ("公里".equals(u) || "km".equalsIgnoreCase(u)) {
+                    return (int) Math.round(v * 1000.0);
+                }
+                return (int) Math.round(v);
+            } catch (Throwable ignored) { }
+        }
+        return -1;
     }
 
     /**
@@ -477,18 +671,29 @@ public final class ChinaCarNav {
     }
 
     /**
-     * Parses KEY_TYPE 10001 (guide info) or 10019 (navigation state change) from an Amap Auto broadcast.
+     * Parses AutoNavi standard broadcasts:
+     * - KEY_TYPE 10001 (guide info)
+     * - KEY_TYPE 10019 (navigation state change)
+     * - KEY_TYPE 13012 (lane info JSON / string)
+     * - KEY_TYPE 60073 (traffic light countdown)
      */
     public static HudState parseHudIntent(Intent intent) {
         if (intent == null) return null;
         int keyType = intent.getIntExtra("KEY_TYPE", -1);
-        if (keyType != KEY_TYPE_GUIDE_INFO && keyType != KEY_TYPE_STATE_CHANGE) return null;
+        if (keyType != KEY_TYPE_GUIDE_INFO
+                && keyType != KEY_TYPE_STATE_CHANGE
+                && keyType != KEY_TYPE_LANE_INFO
+                && keyType != KEY_TYPE_TRAFFIC_LIGHT) {
+            return null;
+        }
         HudState prev = lastHud;
         HudState st = prev != null ? prev.copy() : new HudState();
         st.updatedAtMs = System.currentTimeMillis();
         if (keyType == KEY_TYPE_GUIDE_INFO) {
             if (intent.hasExtra("CUR_ROAD_NAME")) st.curRoadName = nonNull(intent.getStringExtra("CUR_ROAD_NAME"));
+            else if (intent.hasExtra("EXTRA_CUR_ROAD_NAME")) st.curRoadName = nonNull(intent.getStringExtra("EXTRA_CUR_ROAD_NAME"));
             if (intent.hasExtra("NEXT_ROAD_NAME")) st.nextRoadName = nonNull(intent.getStringExtra("NEXT_ROAD_NAME"));
+            else if (intent.hasExtra("EXTRA_NEXT_ROAD_NAME")) st.nextRoadName = nonNull(intent.getStringExtra("EXTRA_NEXT_ROAD_NAME"));
             if (intent.hasExtra("SEG_REMAIN_DIS")) st.segRemainDisM = intent.getIntExtra("SEG_REMAIN_DIS", st.segRemainDisM);
             if (intent.hasExtra("ROUTE_REMAIN_DIS")) st.routeRemainDisM = intent.getIntExtra("ROUTE_REMAIN_DIS", st.routeRemainDisM);
             if (intent.hasExtra("ROUTE_REMAIN_TIME")) st.routeRemainTimeS = intent.getIntExtra("ROUTE_REMAIN_TIME", st.routeRemainTimeS);
@@ -496,7 +701,12 @@ public final class ChinaCarNav {
             if (intent.hasExtra("LIMITED_SPEED")) st.limitedSpeedKmh = intent.getIntExtra("LIMITED_SPEED", st.limitedSpeedKmh);
             if (intent.hasExtra("CAMERA_DIST")) st.cameraDistM = intent.getIntExtra("CAMERA_DIST", st.cameraDistM);
             if (intent.hasExtra("CAMERA_SPEED")) st.cameraSpeedKmh = intent.getIntExtra("CAMERA_SPEED", st.cameraSpeedKmh);
-            if (intent.hasExtra("ETA_TEXT")) st.etaText = nonNull(intent.getStringExtra("ETA_TEXT"));
+            if (intent.hasExtra("ETA_TEXT")) {
+                st.etaText = nonNull(intent.getStringExtra("ETA_TEXT"));
+            }
+            if (safeTrim(st.etaText).length() == 0 && (st.routeRemainDisM > 0 || st.routeRemainTimeS > 0)) {
+                st.etaText = formatRemainSummary(st.routeRemainDisM, st.routeRemainTimeS);
+            }
             if (intent.hasExtra("ROUNG_ABOUT_NUM")) {
                 // Intentional: AutoNavi Standard Broadcast spells roundabout exit count as ROUNG_ABOUT_NUM.
                 st.roundaboutNum = intent.getIntExtra("ROUNG_ABOUT_NUM", st.roundaboutNum);
@@ -520,17 +730,45 @@ public final class ChinaCarNav {
             } else if (intent.hasExtra("NEW_ICON")) {
                 int nic = intent.getIntExtra("NEW_ICON", -1);
                 if (nic > 0) iconVal = nic;
+            } else if (intent.hasExtra("ICON_TYPE")) {
+                int it = intent.getIntExtra("ICON_TYPE", -1);
+                if (it > 0) iconVal = it;
             }
             st.icon = iconVal;
             st.maneuverArrow = mapAutoNaviIconToArrow(st.icon);
+            if (st.maneuverArrow.length() == 0) st.maneuverArrow = "↑";
             st.navigating = true;
+        } else if (keyType == KEY_TYPE_LANE_INFO) {
+            String raw = readLaneExtra(intent, "EXTRA_DRIVE_WAY");
+            if (raw.length() == 0) raw = readLaneExtra(intent, "DRIVE_WAYS");
+            if (raw.length() == 0) raw = readLaneExtra(intent, "LANE_INFO");
+            if (raw.length() > 0) {
+                st.laneInfo = raw;
+                st.navigating = true;
+            } else {
+                return null;
+            }
+        } else if (keyType == KEY_TYPE_TRAFFIC_LIGHT) {
+            int sec = intent.getIntExtra("EXTRA_WAIT_TIME",
+                    intent.getIntExtra("TRAFFIC_LIGHT_COUNTDOWN", -1));
+            if (sec > 0) {
+                String base = formatRemainSummary(st.routeRemainDisM, st.routeRemainTimeS);
+                st.etaText = base.length() > 0 ? ("红绿灯 " + sec + "s · " + base) : ("红绿灯 " + sec + "s");
+                st.navigating = true;
+            } else {
+                return null;
+            }
         } else {
             int state = intent.hasExtra("EXTRA_STATE")
                     ? intent.getIntExtra("EXTRA_STATE", -1)
                     : intent.getIntExtra("TYPE", -1);
             st.navState = state;
-            if (state == 8 || state == 10) st.navigating = true;
-            else if (state == 9 || state == 12 || state == 4) st.navigating = false;
+            if (state == 8 || state == 10) {
+                st.navigating = true;
+                if (st.maneuverArrow.length() == 0) st.maneuverArrow = "↑";
+            } else if (state == 9 || state == 12 || state == 4 || state == 2) {
+                st.navigating = false;
+            }
         }
         return st;
     }

@@ -205,14 +205,24 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             int temp = clamp((int) Math.round(args.optDouble("temp_c", 22)),
                 BydHanDmiProfile.AC_MIN_TEMP_C, BydHanDmiProfile.AC_MAX_TEMP_C);
             String zone = args.optString("zone", "both").toLowerCase(Locale.US);
+            ensureAcPowerBeforeTemp();
             if ("driver".equals(zone)) {
                 r = BydHal.setAcTemp(app, 1, temp);
             } else if ("passenger".equals(zone)) {
                 r = BydHal.setAcTemp(app, 2, temp);
             } else {
                 BydHal.OpResult r1 = BydHal.setAcTemp(app, 1, temp);
+                sleepQuietly(120L);
                 BydHal.OpResult r2 = BydHal.setAcTemp(app, 2, temp);
-                r = r1.ok && r2.ok ? opOk("双区空调温度已调至 " + temp + "°C。") : (!r1.ok ? r1 : r2);
+                if (r1.ok && r2.ok) {
+                    r = opOk("双区空调温度已调至 " + temp + "°C。");
+                } else if (r1.ok) {
+                    r = opOk("主驾空调已调至 " + temp + "°C（副驾联动或未单独响应）。");
+                } else if (r2.ok) {
+                    r = opOk("副驾空调已调至 " + temp + "°C（主驾未单独响应）。");
+                } else {
+                    r = r1;
+                }
             }
             if (args.has("wind_level") && r.ok) {
                 BydHal.setAcWindLevel(app, args.optInt("wind_level", 3));
@@ -220,13 +230,16 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         } else if ("temp_up".equals(action) || "temp_down".equals(action)) {
             int delta = "temp_up".equals(action) ? 1 : -1;
             BydHal.Snapshot s = snap();
+            ensureAcPowerBeforeTemp();
             int baseL = s.acTempLeftC != null ? s.acTempLeftC.intValue() : 22;
             int baseR = s.acTempRightC != null ? s.acTempRightC.intValue() : baseL;
             int nl = clamp(baseL + delta, BydHanDmiProfile.AC_MIN_TEMP_C, BydHanDmiProfile.AC_MAX_TEMP_C);
             int nr = clamp(baseR + delta, BydHanDmiProfile.AC_MIN_TEMP_C, BydHanDmiProfile.AC_MAX_TEMP_C);
             BydHal.OpResult r1 = BydHal.setAcTemp(app, 1, nl);
+            sleepQuietly(120L);
             BydHal.OpResult r2 = BydHal.setAcTemp(app, 2, nr);
-            r = r1.ok && r2.ok ? opOk("空调温度已调至 " + nl + "°C。") : (!r1.ok ? r1 : r2);
+            r = (r1.ok && r2.ok) ? opOk("空调温度已调至 " + nl + "°C。")
+                : (r1.ok ? opOk("主驾空调已调至 " + nl + "°C。") : (!r1.ok ? r1 : r2));
         } else if ("set_wind".equals(action)) {
             int lv = clamp(args.optInt("wind_level", 3), BydHanDmiProfile.AC_MIN_WIND, BydHanDmiProfile.AC_MAX_WIND);
             r = BydHal.setAcWindLevel(app, lv);
@@ -387,7 +400,7 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         String artist = args.optString("artist", "");
         String kw = args.optString("keyword", "");
         String playlist = args.optString("playlist", "");
-        ChinaCarMedia.LaunchResult r = ChinaCarMedia.playSodaMusic(app, mode, song, artist, kw, playlist);
+        ChinaCarMedia.LaunchResult r = ChinaCarMedia.playChinaMusic(app, mode, song, artist, kw, playlist);
         JSONObject o = new JSONObject();
         put(o, "ok", r.ok);
         put(o, "pkg", r.pkg);
@@ -1183,6 +1196,61 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         put(o, "xiaodi_installed", BydCarActions.isStockXiaoDiInstalled(app));
         put(o, "message", "已读取氛围灯、阅读灯、后备箱、后视镜与原车小迪状态。");
         return o;
+    }
+
+    @Override
+    public JSONObject delegateToDshGo(JSONObject args) {
+        String task = args != null ? args.optString("task", args.optString("prompt", "")).trim() : "";
+        boolean includeCtx = args == null || args.optBoolean("include_vehicle_context", true);
+        JSONObject o = new JSONObject();
+        if (task.length() == 0) {
+            put(o, "ok", false);
+            put(o, "message", "请说明要交由 DSH-Go 主机执行的任务。");
+            return o;
+        }
+        DshGoProviders.Config cfg = DshGoProviders.loadConfig(app);
+        if (!cfg.hasConfiguredRemoteHost()) {
+            put(o, "ok", false);
+            put(o, "message", "尚未配置 DSH-Go 主机地址：请在「AI 设置 → 车机功能+DSHGO」中填入 DSH-Go 地址。");
+            return o;
+        }
+        JSONObject vctx = null;
+        if (includeCtx) {
+            try {
+                vctx = queryVehicleStatus("summary");
+            } catch (Throwable ignored) { }
+        }
+        String bridgeUrl = DshGoRuntime.resolveLocalBridgeUrl(cfg);
+        DshGoProviders.RemoteDshGoResult r = DshGoProviders.callRemoteDshGo(
+                cfg, task, "hanspace_tool", vctx, bridgeUrl, null, null, DshGoProviders.DEFAULT_TIMEOUT_MS);
+        put(o, "ok", r.ok);
+        put(o, "endpoint", r.endpointUsed);
+        put(o, "steps", r.steps);
+        if (r.reasoning.length() > 0) put(o, "reasoning", r.reasoning);
+        if (r.toolCalls != null && r.toolCalls.length() > 0) put(o, "tool_calls", r.toolCalls);
+        put(o, "message", r.ok
+                ? (r.text.length() > 0 ? r.text : "DSH-Go 主机已完成任务。")
+                : (r.error.length() > 0 ? r.error : "DSH-Go 远程任务执行失败。"));
+        return o;
+    }
+
+    private void ensureAcPowerBeforeTemp() {
+        try {
+            if (BydHal.isDemoMode(app)) return;
+            BydHal.Snapshot s = snap();
+            if (Boolean.FALSE.equals(s.acOn)) {
+                BydHal.setAcPower(app, true);
+                sleepQuietly(180L);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private String firstInstalledPkg(String[] pkgs) {

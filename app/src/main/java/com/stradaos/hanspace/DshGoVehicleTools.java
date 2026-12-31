@@ -9,9 +9,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Registry of all 23 BYD Han DM-i & China ecosystem tools, OpenAI/MCP JSON schemas,
- * pluggable DshGoVehicleAdapter interface (with built-in DemoAdapter fallback), and
- * SafetyGate-enforced execution entrypoint.
+ * Registry of all 24 BYD Han DM-i, China ecosystem, and DSH-Go remote agent tools,
+ * OpenAI/MCP JSON schemas, pluggable DshGoVehicleAdapter interface (with built-in DemoAdapter fallback),
+ * and SafetyGate-enforced execution entrypoint.
  */
 public final class DshGoVehicleTools {
 
@@ -40,6 +40,7 @@ public final class DshGoVehicleTools {
         JSONObject composeCockpitLayout(JSONObject args);
         JSONObject controlWhalePersonaVoice(JSONObject args);
         JSONObject controlXiaoDiCabinSystem(JSONObject args);
+        JSONObject delegateToDshGo(JSONObject args);
     }
 
     public static final String[] TOOL_NAMES = {
@@ -65,7 +66,8 @@ public final class DshGoVehicleTools {
         "byd_split_interconnect",
         "cockpit_layout_compose",
         "whale_persona_voice",
-        "byd_xiaodi_cabin_system"
+        "byd_xiaodi_cabin_system",
+        "dshgo_remote_agent"
     };
 
     private static final DemoAdapter DEFAULT_DEMO = new DemoAdapter();
@@ -198,6 +200,8 @@ public final class DshGoVehicleTools {
             return adapter.controlWhalePersonaVoice(args);
         } else if ("byd_xiaodi_cabin_system".equals(name)) {
             return adapter.controlXiaoDiCabinSystem(args);
+        } else if ("dshgo_remote_agent".equals(name)) {
+            return adapter.delegateToDshGo(args);
         }
         JSONObject unknown = new JSONObject();
         put(unknown, "ok", false);
@@ -407,6 +411,12 @@ public final class DshGoVehicleTools {
                         "volume_pct", prop("integer", "精确音量 0-100"),
                         "phone_number", prop("string", "拨号号码"),
                         "contact_name", prop("string", "联系人名称"))));
+
+        arr.put(def("dshgo_remote_agent",
+                "将复杂任务（联网深度检索、文档/日程/智能家居/外部脚本、多步工具编排）委托给用户自建的远程 DSH-Go Agent 主机执行，并自动附带当前比亚迪汉 DM-i 车况与本地车控 MCP 桥接地址。",
+                schema(new String[]{"task"},
+                        "task", prop("string", "要交由远程 DSH-Go 执行的完整任务指令"),
+                        "include_vehicle_context", prop("boolean", "是否附带实时车况摘要（默认 true）"))));
 
         return arr;
     }
@@ -1606,6 +1616,22 @@ public final class DshGoVehicleTools {
             }
             put(o, "ok", true);
             put(o, "message", msg);
+            return o;
+        }
+
+        @Override
+        public JSONObject delegateToDshGo(JSONObject args) {
+            String task = args != null ? args.optString("task", args.optString("prompt", "")).trim() : "";
+            JSONObject o = new JSONObject();
+            if (task.length() == 0) {
+                put(o, "ok", false);
+                put(o, "message", "请提供要交由 DSH-Go 执行的任务内容。");
+                return o;
+            }
+            put(o, "ok", true);
+            put(o, "demo", true);
+            put(o, "task", task);
+            put(o, "message", "【DSH-Go 演示】已将任务「" + task + "」委派给远程 DSH-Go 主机处理完成。");
             return o;
         }
     }

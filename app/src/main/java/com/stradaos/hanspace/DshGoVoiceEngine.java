@@ -23,11 +23,14 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -50,13 +53,17 @@ public final class DshGoVoiceEngine {
     private static final int FALLBACK_RATE_16K = 16000;
     private static final int FRAME_BYTES_16K = 640; // 20ms @ 16kHz mono PCM16
 
-    private static final float BARGE_IN_RMS_THRESHOLD = 0.055f;
-    private static final int BARGE_IN_FRAMES = 3;
+    private static final float BARGE_IN_RMS_THRESHOLD = 0.12f;
+    private static final int BARGE_IN_FRAMES = 5;
+    private static final long ECHO_TAIL_GUARD_MS = 850L;
+    private static final int ECHO_BARGE_STREAK_FRAMES = 10;
     private static final long STANDBY_BACKOFF_MIN_MS = 400L;
     private static final long STANDBY_BACKOFF_MAX_MS = 2000L;
-    private static final long STANDBY_RESUME_DELAY_MS = 350L;
+    private static final long STANDBY_RESUME_DELAY_MS = 400L;
     private static final long IDLE_WATCHDOG_TICK_MS = 5000L;
-    private static final long TOOL_AUDIO_WAIT_MS = 2500L;
+    private static final long TOOL_AUDIO_WAIT_MS = 2000L;
+    private static final long WAKE_DEDUP_WINDOW_MS = 1400L;
+    private static final long VAD_WAKE_COOLDOWN_MS = 2400L;
 
     public interface Listener {
         void onStateChanged(String state);
@@ -81,6 +88,7 @@ public final class DshGoVoiceEngine {
         void onRealtimeThinkingDelta(String delta);
         void onRealtimeToolEvent(String toolName, boolean done, String summary);
         void onRealtimeFallbackToLocal(String reason);
+        void onRealtimeResponseDone(String responseId, String status);
     }
 
     private final Context appCtx;
@@ -99,23 +107,40 @@ public final class DshGoVoiceEngine {
     private volatile int continuousDialogSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
     private volatile boolean allowNoWakeQuick = true;
     private volatile long continuousUntilMs = 0L;
+    private volatile boolean strictEchoGuard = true;
 
+    private final AtomicBoolean released = new AtomicBoolean(false);
     private final AtomicBoolean listening = new AtomicBoolean(false);
     private final AtomicBoolean speaking = new AtomicBoolean(false);
     private final AtomicBoolean realtimeSessionActive = new AtomicBoolean(false);
     private final AtomicBoolean wakeStandbyActive = new AtomicBoolean(false);
     private final AtomicBoolean standbyUnavailableNotified = new AtomicBoolean(false);
+    private final AtomicInteger sessionGen = new AtomicInteger(0);
     private final AtomicInteger ttsSeq = new AtomicInteger(0);
     private final AtomicInteger activeToolCount = new AtomicInteger(0);
+    private final AtomicBoolean pendingToolResponseCreate = new AtomicBoolean(false);
+    private final AtomicInteger vadWakeGen = new AtomicInteger(0);
 
     private volatile long realtimeStartMs = 0L;
     private volatile long lastActivityMs = 0L;
+    private volatile long lastPlaybackWriteMs = 0L;
+    private volatile float lastSpeakerRms = 0f;
     private volatile int activeIdleTimeoutSec = 60;
     private volatile CountDownLatch audioDoneLatch;
+    private volatile CountDownLatch responseDoneLatch;
     private volatile int activeCaptureRate = SAMPLE_RATE_IN;
+    private volatile String lastWakeKey = "";
+    private volatile long lastWakeAtMs = 0L;
+    private volatile String lastAssistantSpoken = "";
+    private volatile long lastAssistantSpokenAtMs = 0L;
+    private volatile String standbyStatusDetail = "";
 
     private long standbyBackoffMs = STANDBY_BACKOFF_MIN_MS;
     private SpeechRecognizer standbyRecognizer;
+    private AudioRecord vadWakeRecord;
+    private NoiseSuppressor vadWakeNs;
+    private Thread vadWakeThread;
+    private final ExecutorService asrProbeExec = Executors.newSingleThreadExecutor();
     private boolean standbyPausedForTts;
     private final Runnable standbyRestartTask = new Runnable() {
         @Override public void run() { startStandbyRecognizerNow(); }
@@ -137,11 +162,83 @@ public final class DshGoVoiceEngine {
     public DshGoVoiceEngine(Context ctx, Listener listener) {
         this.appCtx = ctx != null ? ctx.getApplicationContext() : null;
         this.listener = listener;
+        if (this.appCtx != null) {
+            try {
+                this.strictEchoGuard = DshGoProviders.loadConfig(this.appCtx).realtimeEchoGuard;
+            } catch (Throwable ignored) { }
+        }
         initTts();
     }
 
     public static String normalizeVoiceMode(String mode) {
         return DshGoProviders.normalizeVoiceMode(mode);
+    }
+
+    public void setStrictEchoGuard(boolean strict) {
+        this.strictEchoGuard = strict;
+    }
+
+    public boolean isStrictEchoGuard() {
+        return strictEchoGuard;
+    }
+
+    public String getStandbyStatusDetail() {
+        return standbyStatusDetail;
+    }
+
+    /**
+     * Pure JVM-testable adaptive cabin echo gate for full-duplex car audio (default non-strict threshold).
+     */
+    public static boolean shouldGateEchoFrame(boolean playbackActive, float micRms,
+                                              float speakerRms, int loudStreakFrames) {
+        return shouldGateEchoFrame(playbackActive, false, micRms, speakerRms, loudStreakFrames);
+    }
+
+    /**
+     * Pure JVM-testable car cabin echo gate:
+     * - When {@code strictGuard == true} (default for 12-speaker BYD Dynaudio cabins), ALL frames
+     *   captured during assistant playback + 850ms drain tail are replaced with digital silence so
+     *   StepAudio 3 never hears its own voice as a new command.
+     * - When {@code strictGuard == false}, allows sustained loud human barge-in above an adaptive floor.
+     */
+    public static boolean shouldGateEchoFrame(boolean playbackActive, boolean strictGuard,
+                                              float micRms, float speakerRms, int loudStreakFrames) {
+        if (!playbackActive) return false;
+        if (strictGuard) return true;
+        float adaptiveFloor = Math.max(0.24f, Math.min(0.65f, speakerRms * 1.85f));
+        return !(micRms >= adaptiveFloor && loudStreakFrames >= ECHO_BARGE_STREAK_FRAMES);
+    }
+
+    /**
+     * Secondary text-level self-echo filter: returns true if an input transcript closely echoes what
+     * the assistant just spoke within the past 4.5 seconds.
+     */
+    public static boolean isLikelySelfEchoTranscript(String heard, String lastAssistantSpoken, long ageMs) {
+        if (heard == null || lastAssistantSpoken == null || ageMs < 0L || ageMs > 4500L) return false;
+        String h = normalizeEchoCompare(heard);
+        String a = normalizeEchoCompare(lastAssistantSpoken);
+        if (h.length() < 4 || a.length() < 4) return false;
+        return a.contains(h) || (h.length() >= 8 && h.contains(a));
+    }
+
+    private static String normalizeEchoCompare(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (Character.isLetterOrDigit(ch) || (ch >= '\u4E00' && ch <= '\u9FFF')) {
+                sb.append(Character.toLowerCase(ch));
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Clamps server_vad silence duration for moving car cabins (>= 600ms) so natural mid-sentence
+     * pauses ("把空调…调到22度") are never split into two competing responses.
+     */
+    public static int effectiveVadSilenceMs(int configuredMs) {
+        return Math.max(600, Math.min(3000, configuredMs));
     }
 
     /** Linear interpolation upsampler from 16kHz mono PCM16LE to 24kHz mono PCM16LE. */
@@ -204,25 +301,27 @@ public final class DshGoVoiceEngine {
     public boolean isContinuousWindowActive() { return System.currentTimeMillis() < continuousUntilMs; }
 
     public boolean simulateWakePhrase(String phrase) {
-        if (!wakeEnabled) return false;
+        if (!wakeEnabled || released.get()) return false;
         DshGoWakeWordMatcher.MatchResult mr =
                 DshGoWakeWordMatcher.match(phrase, wakeWordsCsv, allowNoWakeQuick);
         if (!mr.matched) {
             if (isContinuousWindowActive() && phrase != null && phrase.trim().length() > 0) {
                 openContinuousWindow();
-                emitWakeTriggered("", phrase.trim(), false);
+                emitWakeTriggeredDedup("", phrase.trim(), false);
                 return true;
             }
             return false;
         }
         openContinuousWindow();
-        emitWakeTriggered(mr.matchedWakeWord, mr.remainderCommand, mr.noWakeQuickCommand);
+        emitWakeTriggeredDedup(mr.matchedWakeWord, mr.remainderCommand, mr.noWakeQuickCommand);
         return true;
     }
 
     public void startWakeStandby() {
+        if (released.get()) return;
         if (!wakeEnabled) {
-            emitStandby(false, "语音唤醒已关闭");
+            standbyStatusDetail = "语音唤醒已关闭";
+            emitStandby(false, standbyStatusDetail);
             return;
         }
         if (appCtx == null) return;
@@ -231,24 +330,31 @@ public final class DshGoVoiceEngine {
         standbyBackoffMs = STANDBY_BACKOFF_MIN_MS;
         main.post(new Runnable() {
             @Override public void run() {
-                if (!wakeStandbyActive.get() || realtimeSessionActive.get()) return;
+                if (released.get() || !wakeStandbyActive.get() || realtimeSessionActive.get() || listening.get()) return;
+                boolean sysAsr = false;
                 try {
-                    if (!SpeechRecognizer.isRecognitionAvailable(appCtx)) {
-                        wakeStandbyActive.set(false);
-                        if (standbyUnavailableNotified.compareAndSet(false, true)) {
-                            emitStandby(false, "离线唤醒待命(模拟/按键可用)");
-                        }
-                        return;
-                    }
-                } catch (Throwable t) {
-                    wakeStandbyActive.set(false);
-                    if (standbyUnavailableNotified.compareAndSet(false, true)) {
-                        emitStandby(false, "离线唤醒待命(模拟/按键可用)");
-                    }
+                    sysAsr = SpeechRecognizer.isRecognitionAvailable(appCtx);
+                } catch (Throwable ignored) { }
+                if (sysAsr) {
+                    standbyStatusDetail = "系统语音唤醒待命：" + wakeWordsCsv;
+                    emitStandby(true, standbyStatusDetail);
+                    startStandbyRecognizerNow();
                     return;
                 }
-                emitStandby(true, "唤醒待命：" + wakeWordsCsv);
-                startStandbyRecognizerNow();
+                // BYD DiLink 4.0 China ROM typically has no Android SpeechRecognizer (no GMS).
+                // Fall back to zero-idle-cost 16kHz local PCM VAD + StepAudio 2.5 ASR short-clip wake!
+                DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
+                if (DshGoProviders.hasCloudAsrConfig(cfg)) {
+                    standbyStatusDetail = "DiLink VAD+ASR 唤醒待命：" + wakeWordsCsv;
+                    emitStandby(true, standbyStatusDetail);
+                    startVadWakeStandbyNow();
+                    return;
+                }
+                wakeStandbyActive.set(false);
+                standbyStatusDetail = "DiLink 无系统语音服务（配置阶跃 Key 可启用「" + wakeWordsCsv + "」语音唤醒）";
+                if (standbyUnavailableNotified.compareAndSet(false, true)) {
+                    emitStandby(false, standbyStatusDetail);
+                }
             }
         });
     }
@@ -257,31 +363,43 @@ public final class DshGoVoiceEngine {
         wakeStandbyActive.set(false);
         standbyPausedForTts = false;
         main.removeCallbacks(standbyRestartTask);
+        stopVadWakeStandbyNow();
         main.post(new Runnable() {
             @Override public void run() { stopStandbyRecognizerNow(); }
         });
-        emitStandby(false, "唤醒待命已停止");
+        standbyStatusDetail = "唤醒待命已停止";
+        emitStandby(false, standbyStatusDetail);
     }
 
     public void startListening() {
+        if (released.get()) return;
         if (!listening.compareAndSet(false, true)) return;
+        final int gen = sessionGen.incrementAndGet();
         main.removeCallbacks(standbyRestartTask);
+        stopVadWakeStandbyNow();
         main.post(new Runnable() {
             @Override public void run() { stopStandbyRecognizerNow(); }
         });
+        // Ensure local Android TTS never speaks simultaneously with a new listening/realtime turn.
+        chunker.reset();
+        if (tts != null) {
+            try { tts.stop(); } catch (Throwable ignored) { }
+        }
+        speaking.set(false);
         emitState("listening");
 
         String mode = normalizeVoiceMode(voiceMode);
         if (MODE_HYBRID.equals(mode)) {
             startHybridRecognizer();
         } else {
-            startRealtimeSession(MODE_AUTO.equals(mode));
+            startRealtimeSession(MODE_AUTO.equals(mode), gen);
         }
     }
 
     public void stopListening() {
         if (!listening.compareAndSet(true, false)) return;
-        if (realtimeSessionActive.get()) {
+        sessionGen.incrementAndGet();
+        if (realtimeSessionActive.get() || rtClient != null) {
             stopRealtimeSession("已结束实时语音通话");
             return;
         }
@@ -292,11 +410,15 @@ public final class DshGoVoiceEngine {
     }
 
     public void stopRealtimeSession(String reason) {
+        sessionGen.incrementAndGet();
         boolean wasActive = realtimeSessionActive.getAndSet(false);
         listening.set(false);
         speaking.set(false);
+        lastPlaybackWriteMs = 0L;
+        lastSpeakerRms = 0f;
+        pendingToolResponseCreate.set(false);
         main.removeCallbacks(idleWatchdogTask);
-        releaseAudioDoneLatch();
+        releaseLatches();
         stopMicCapture();
         DshGoRealtimeClient c = rtClient;
         rtClient = null;
@@ -318,10 +440,21 @@ public final class DshGoVoiceEngine {
         DshGoRealtimeClient c = rtClient;
         if (c == null || !c.isConnected() || !realtimeSessionActive.get()) return false;
         touchActivity();
+        if (audioTrack != null && speaking.get()) {
+            try {
+                audioTrack.pause();
+                audioTrack.flush();
+                audioTrack.play();
+            } catch (Throwable ignored) { }
+        }
+        speaking.set(false);
+        lastPlaybackWriteMs = 0L;
         return c.sendUserTextMessage(text);
     }
 
     public void speakStreamingDelta(String delta) {
+        // Never layer local Android TTS on top of an active full-duplex StepAudio 3 Realtime call.
+        if (released.get() || realtimeSessionActive.get()) return;
         List<String> clauses = chunker.pushDelta(delta);
         for (String c : clauses) {
             speakClause(c);
@@ -329,6 +462,10 @@ public final class DshGoVoiceEngine {
     }
 
     public void flushSpeech() {
+        if (released.get() || realtimeSessionActive.get()) {
+            chunker.reset();
+            return;
+        }
         List<String> clauses = chunker.flush();
         for (String c : clauses) {
             speakClause(c);
@@ -337,13 +474,16 @@ public final class DshGoVoiceEngine {
 
     public void interruptSpeech() {
         chunker.reset();
-        releaseAudioDoneLatch();
+        releaseLatches();
         boolean wasSpeaking = speaking.getAndSet(false);
+        lastPlaybackWriteMs = 0L;
+        lastSpeakerRms = 0f;
         if (tts != null) {
             try { tts.stop(); } catch (Throwable ignored) { }
         }
-        if (rtClient != null && rtClient.isConnected()) {
-            rtClient.cancelResponse();
+        DshGoRealtimeClient c = rtClient;
+        if (c != null && c.isConnected() && c.hasActiveResponse()) {
+            c.cancelResponse();
         }
         if (audioTrack != null) {
             try {
@@ -360,19 +500,24 @@ public final class DshGoVoiceEngine {
     }
 
     public void release() {
+        released.set(true);
+        sessionGen.incrementAndGet();
         listening.set(false);
         speaking.set(false);
         realtimeSessionActive.set(false);
         wakeStandbyActive.set(false);
         standbyPausedForTts = false;
+        pendingToolResponseCreate.set(false);
         main.removeCallbacks(standbyRestartTask);
         main.removeCallbacks(idleWatchdogTask);
-        releaseAudioDoneLatch();
+        releaseLatches();
         stopMicCapture();
+        stopVadWakeStandbyNow();
         stopHybridRecognizer();
         main.post(new Runnable() {
             @Override public void run() { stopStandbyRecognizerNow(); }
         });
+        try { asrProbeExec.shutdownNow(); } catch (Throwable ignored) { }
         DshGoRealtimeClient c = rtClient;
         rtClient = null;
         if (c != null) {
@@ -393,6 +538,19 @@ public final class DshGoVoiceEngine {
         lastActivityMs = System.currentTimeMillis();
     }
 
+    private void releaseLatches() {
+        CountDownLatch al = audioDoneLatch;
+        if (al != null) {
+            al.countDown();
+            audioDoneLatch = null;
+        }
+        CountDownLatch rl = responseDoneLatch;
+        if (rl != null) {
+            rl.countDown();
+            responseDoneLatch = null;
+        }
+    }
+
     private void releaseAudioDoneLatch() {
         CountDownLatch l = audioDoneLatch;
         if (l != null) {
@@ -401,8 +559,16 @@ public final class DshGoVoiceEngine {
         }
     }
 
+    private void releaseResponseDoneLatch() {
+        CountDownLatch l = responseDoneLatch;
+        if (l != null) {
+            l.countDown();
+            responseDoneLatch = null;
+        }
+    }
+
     private void onIdleWatchdogTick() {
-        if (!realtimeSessionActive.get()) return;
+        if (released.get() || !realtimeSessionActive.get()) return;
         long now = System.currentTimeMillis();
         int elapsed = (int) Math.max(0L, (now - realtimeStartMs) / 1000L);
         long idleMs = Math.max(0L, now - lastActivityMs);
@@ -427,31 +593,46 @@ public final class DshGoVoiceEngine {
         if (!wakeStandbyActive.get()) return;
         standbyPausedForTts = true;
         main.removeCallbacks(standbyRestartTask);
+        stopVadWakeStandbyNow();
         main.post(new Runnable() {
             @Override public void run() { stopStandbyRecognizerNow(); }
         });
     }
 
     private void scheduleStandbyResumeIfNeeded() {
-        if (!wakeStandbyActive.get() || listening.get() || speaking.get() || realtimeSessionActive.get()) return;
+        if (released.get() || listening.get() || speaking.get() || realtimeSessionActive.get()) return;
+        if (!wakeEnabled) return;
+        if (!wakeStandbyActive.get()) {
+            // Re-arm standby automatically after realtime voice closes (e.g. if key was added later).
+            wakeStandbyActive.set(true);
+        }
         standbyPausedForTts = false;
         main.removeCallbacks(standbyRestartTask);
         main.postDelayed(standbyRestartTask, STANDBY_RESUME_DELAY_MS);
     }
 
     private void startStandbyRecognizerNow() {
-        if (!wakeStandbyActive.get() || listening.get() || speaking.get()
+        if (released.get() || !wakeStandbyActive.get() || listening.get() || speaking.get()
                 || realtimeSessionActive.get() || standbyPausedForTts || appCtx == null) {
             return;
         }
         try {
             if (!SpeechRecognizer.isRecognitionAvailable(appCtx)) {
+                DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
+                if (DshGoProviders.hasCloudAsrConfig(cfg)) {
+                    standbyStatusDetail = "DiLink VAD+ASR 唤醒待命：" + wakeWordsCsv;
+                    emitStandby(true, standbyStatusDetail);
+                    startVadWakeStandbyNow();
+                    return;
+                }
                 wakeStandbyActive.set(false);
+                standbyStatusDetail = "DiLink 无系统语音服务（配置阶跃 Key 可启用「" + wakeWordsCsv + "」语音唤醒）";
                 if (standbyUnavailableNotified.compareAndSet(false, true)) {
-                    emitStandby(false, "离线唤醒待命(模拟/按键可用)");
+                    emitStandby(false, standbyStatusDetail);
                 }
                 return;
             }
+            stopVadWakeStandbyNow();
             stopStandbyRecognizerNow();
             standbyRecognizer = SpeechRecognizer.createSpeechRecognizer(appCtx);
             standbyRecognizer.setRecognitionListener(new RecognitionListener() {
@@ -462,7 +643,7 @@ public final class DshGoVoiceEngine {
                 @Override public void onEndOfSpeech() { }
                 @Override public void onError(int error) {
                     stopStandbyRecognizerNow();
-                    if (!wakeStandbyActive.get() || listening.get() || speaking.get()
+                    if (released.get() || !wakeStandbyActive.get() || listening.get() || speaking.get()
                             || realtimeSessionActive.get() || standbyPausedForTts) return;
                     long delay = standbyBackoffMs;
                     standbyBackoffMs = Math.min(STANDBY_BACKOFF_MAX_MS, standbyBackoffMs * 2L);
@@ -471,24 +652,38 @@ public final class DshGoVoiceEngine {
                 }
                 @Override public void onResults(Bundle results) {
                     stopStandbyRecognizerNow();
+                    // Guard against race where realtime/active listening already started while standby was delivering.
+                    if (released.get() || !wakeStandbyActive.get() || listening.get()
+                            || speaking.get() || realtimeSessionActive.get() || standbyPausedForTts) {
+                        return;
+                    }
                     standbyBackoffMs = STANDBY_BACKOFF_MIN_MS;
                     ArrayList<String> list = results != null
                             ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
                     if (list != null && !list.isEmpty()) {
-                        String heard = list.get(0);
-                        DshGoWakeWordMatcher.MatchResult mr =
-                                DshGoWakeWordMatcher.match(heard, wakeWordsCsv, allowNoWakeQuick);
-                        if (mr.matched) {
-                            openContinuousWindow();
-                            emitWakeTriggered(mr.matchedWakeWord, mr.remainderCommand, mr.noWakeQuickCommand);
-                        } else if (isContinuousWindowActive() && heard != null && heard.trim().length() > 0) {
-                            openContinuousWindow();
-                            emitWakeTriggered("", heard.trim(), false);
-                        }
+                        handleStandbyTranscript(list.get(0), false);
                     }
                     scheduleStandbyResumeIfNeeded();
                 }
-                @Override public void onPartialResults(Bundle partialResults) { }
+                @Override public void onPartialResults(Bundle partialResults) {
+                    if (released.get() || !wakeStandbyActive.get() || listening.get()
+                            || speaking.get() || realtimeSessionActive.get() || standbyPausedForTts) {
+                        return;
+                    }
+                    ArrayList<String> list = partialResults != null
+                            ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                    if (list != null && !list.isEmpty()) {
+                        String partial = list.get(0);
+                        DshGoWakeWordMatcher.MatchResult mr =
+                                DshGoWakeWordMatcher.match(partial, wakeWordsCsv, false);
+                        if (mr.matched && mr.remainderCommand.length() == 0) {
+                            stopStandbyRecognizerNow();
+                            standbyBackoffMs = STANDBY_BACKOFF_MIN_MS;
+                            openContinuousWindow();
+                            emitWakeTriggeredDedup(mr.matchedWakeWord, "", false);
+                        }
+                    }
+                }
                 @Override public void onEvent(int eventType, Bundle params) { }
             });
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -498,7 +693,7 @@ public final class DshGoVoiceEngine {
             standbyRecognizer.startListening(intent);
         } catch (Throwable t) {
             stopStandbyRecognizerNow();
-            if (wakeStandbyActive.get() && !listening.get() && !speaking.get()
+            if (!released.get() && wakeStandbyActive.get() && !listening.get() && !speaking.get()
                     && !realtimeSessionActive.get() && !standbyPausedForTts) {
                 long delay = standbyBackoffMs;
                 standbyBackoffMs = Math.min(STANDBY_BACKOFF_MAX_MS, standbyBackoffMs * 2L);
@@ -506,6 +701,193 @@ public final class DshGoVoiceEngine {
                 main.postDelayed(standbyRestartTask, delay);
             }
         }
+    }
+
+    private void handleStandbyTranscript(String heard, boolean fromVadAsr) {
+        if (heard == null || heard.trim().length() == 0) return;
+        DshGoWakeWordMatcher.MatchResult mr =
+                DshGoWakeWordMatcher.match(heard, wakeWordsCsv, allowNoWakeQuick);
+        if (mr.matched) {
+            if (fromVadAsr) stopVadWakeStandbyNow();
+            openContinuousWindow();
+            emitWakeTriggeredDedup(mr.matchedWakeWord, mr.remainderCommand, mr.noWakeQuickCommand);
+        } else if (isContinuousWindowActive()) {
+            if (fromVadAsr) stopVadWakeStandbyNow();
+            openContinuousWindow();
+            emitWakeTriggeredDedup("", heard.trim(), false);
+        }
+    }
+
+    /**
+     * Zero-GMS BYD DiLink 4.0 wake standby:
+     * Continuously monitors 16kHz PCM energy locally (0 network cost in silence/driving noise),
+     * and uploads only short speech clips (0.55s..2.8s) to StepAudio 2.5 ASR with wake-word hotwords.
+     */
+    private void startVadWakeStandbyNow() {
+        if (appCtx == null || released.get() || !wakeStandbyActive.get()
+                || listening.get() || speaking.get() || realtimeSessionActive.get() || standbyPausedForTts) {
+            return;
+        }
+        stopVadWakeStandbyNow();
+        final int myVadGen = vadWakeGen.incrementAndGet();
+        final DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
+        if (!DshGoProviders.hasCloudAsrConfig(cfg)) return;
+
+        int minBuf = AudioRecord.getMinBufferSize(
+                FALLBACK_RATE_16K, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        if (minBuf <= 0) {
+            standbyStatusDetail = "麦克风 16kHz 不可用，请检查录音权限";
+            emitStandby(false, standbyStatusDetail);
+            return;
+        }
+        AudioRecord ar = null;
+        try {
+            int bufSize = Math.max(minBuf, FRAME_BYTES_16K * 6);
+            ar = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    FALLBACK_RATE_16K, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+            if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
+                ar.release();
+                ar = new AudioRecord(MediaRecorder.AudioSource.MIC,
+                        FALLBACK_RATE_16K, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+            }
+            if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
+                ar.release();
+                standbyStatusDetail = "麦克风初始化失败（请检查录音权限）";
+                emitStandby(false, standbyStatusDetail);
+                return;
+            }
+            vadWakeRecord = ar;
+            try {
+                if (NoiseSuppressor.isAvailable()) {
+                    vadWakeNs = NoiseSuppressor.create(ar.getAudioSessionId());
+                    if (vadWakeNs != null) vadWakeNs.setEnabled(true);
+                }
+            } catch (Throwable ignored) { }
+
+            final AudioRecord localAr = ar;
+            localAr.startRecording();
+            vadWakeThread = new Thread(new Runnable() {
+                @Override public void run() {
+                    byte[] frame = new byte[FRAME_BYTES_16K];
+                    // 15 frames (300ms) circular pre-roll so the first syllable ("你好") is never clipped.
+                    final int preRollSlots = 15;
+                    byte[][] preRoll = new byte[preRollSlots][FRAME_BYTES_16K];
+                    int preRollIdx = 0;
+                    int preRollCount = 0;
+
+                    float noiseFloor = 0.022f;
+                    int voiceStreak = 0;
+                    int silenceStreak = 0;
+                    boolean capturing = false;
+                    long lastProbeAtMs = 0L;
+                    ByteArrayOutputStream utt = new ByteArrayOutputStream(FALLBACK_RATE_16K * 6);
+
+                    while (!released.get() && wakeStandbyActive.get()
+                            && !listening.get() && !speaking.get() && !realtimeSessionActive.get()
+                            && !standbyPausedForTts
+                            && vadWakeGen.get() == myVadGen
+                            && vadWakeRecord == localAr) {
+                        int n;
+                        try {
+                            n = localAr.read(frame, 0, frame.length);
+                        } catch (Throwable e) {
+                            break;
+                        }
+                        if (n <= 0) continue;
+                        float rms = computePcm16Rms(frame, n);
+                        float triggerThresh = Math.max(0.048f, Math.min(0.22f, noiseFloor * 2.5f));
+                        float holdThresh = triggerThresh * 0.65f;
+
+                        if (!capturing) {
+                            // Copy into pre-roll ring.
+                            System.arraycopy(frame, 0, preRoll[preRollIdx], 0, Math.min(n, FRAME_BYTES_16K));
+                            preRollIdx = (preRollIdx + 1) % preRollSlots;
+                            if (preRollCount < preRollSlots) preRollCount++;
+
+                            if (rms >= triggerThresh) {
+                                voiceStreak++;
+                                if (voiceStreak >= 5) { // 100ms sustained speech
+                                    long now = System.currentTimeMillis();
+                                    if (now - lastProbeAtMs >= VAD_WAKE_COOLDOWN_MS) {
+                                        capturing = true;
+                                        silenceStreak = 0;
+                                        utt.reset();
+                                        int startSlot = (preRollIdx - preRollCount + preRollSlots) % preRollSlots;
+                                        for (int k = 0; k < preRollCount; k++) {
+                                            utt.write(preRoll[(startSlot + k) % preRollSlots], 0, FRAME_BYTES_16K);
+                                        }
+                                    }
+                                    voiceStreak = 0;
+                                }
+                            } else {
+                                voiceStreak = 0;
+                                // Slow adaptive noise floor tracking (cabin road/AC/music baseline).
+                                noiseFloor = noiseFloor * 0.97f + Math.min(0.10f, rms) * 0.03f;
+                                if (noiseFloor < 0.012f) noiseFloor = 0.012f;
+                            }
+                        } else {
+                            utt.write(frame, 0, n);
+                            if (rms < holdThresh) {
+                                silenceStreak++;
+                            } else {
+                                silenceStreak = 0;
+                            }
+                            int bytesSoFar = utt.size();
+                            // End utterance on 480ms silence (24 frames) or max 2.8s (89600 bytes @ 16kHz PCM16).
+                            if (silenceStreak >= 24 || bytesSoFar >= (FALLBACK_RATE_16K * 2 * 28 / 10)) {
+                                capturing = false;
+                                silenceStreak = 0;
+                                // Require at least 0.55s (17600 bytes) to ignore cabin knocks/beeps.
+                                if (bytesSoFar >= (FALLBACK_RATE_16K * 2 * 55 / 100)) {
+                                    lastProbeAtMs = System.currentTimeMillis();
+                                    final byte[] pcmCopy = utt.toByteArray();
+                                    final String snapWakeCsv = wakeWordsCsv;
+                                    try {
+                                        asrProbeExec.execute(new Runnable() {
+                                            @Override public void run() {
+                                                if (released.get() || listening.get() || realtimeSessionActive.get()
+                                                        || vadWakeGen.get() != myVadGen) return;
+                                                byte[] wav = DshGoProviders.buildWav16kMono(pcmCopy, pcmCopy.length);
+                                                DshGoProviders.Config liveCfg = DshGoProviders.loadConfig(appCtx);
+                                                String text = DshGoProviders.transcribeAudioWav(liveCfg, wav, snapWakeCsv, 4500);
+                                                if (text != null && text.trim().length() > 0
+                                                        && !released.get() && !listening.get() && !realtimeSessionActive.get()
+                                                        && vadWakeGen.get() == myVadGen) {
+                                                    handleStandbyTranscript(text.trim(), true);
+                                                }
+                                            }
+                                        });
+                                    } catch (Throwable ignored) { }
+                                }
+                                utt.reset();
+                            }
+                        }
+                    }
+                }
+            }, "dshgo-vad-wake");
+            vadWakeThread.setDaemon(true);
+            vadWakeThread.start();
+        } catch (Throwable t) {
+            if (ar != null) {
+                try { ar.release(); } catch (Throwable ignored) { }
+            }
+            stopVadWakeStandbyNow();
+        }
+    }
+
+    private void stopVadWakeStandbyNow() {
+        vadWakeGen.incrementAndGet();
+        AudioRecord ar = vadWakeRecord;
+        vadWakeRecord = null;
+        if (ar != null) {
+            try { ar.stop(); } catch (Throwable ignored) { }
+            try { ar.release(); } catch (Throwable ignored) { }
+        }
+        if (vadWakeNs != null) {
+            try { vadWakeNs.release(); } catch (Throwable ignored) { }
+            vadWakeNs = null;
+        }
+        vadWakeThread = null;
     }
 
     private void stopStandbyRecognizerNow() {
@@ -530,18 +912,21 @@ public final class DshGoVoiceEngine {
                             if (Build.VERSION.SDK_INT >= 15) {
                                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                                     @Override public void onStart(String utteranceId) {
+                                        if (realtimeSessionActive.get()) return;
                                         speaking.set(true);
                                         pauseStandbyForTts();
                                         emitState("speaking");
                                         emitTtsRms(0.45f);
                                     }
                                     @Override public void onDone(String utteranceId) {
+                                        if (realtimeSessionActive.get()) return;
                                         speaking.set(false);
                                         emitTtsRms(0f);
                                         emitState(listening.get() ? "listening" : "idle");
                                         scheduleStandbyResumeIfNeeded();
                                     }
                                     @Override public void onError(String utteranceId) {
+                                        if (realtimeSessionActive.get()) return;
                                         speaking.set(false);
                                         emitTtsRms(0f);
                                         scheduleStandbyResumeIfNeeded();
@@ -559,7 +944,7 @@ public final class DshGoVoiceEngine {
     @SuppressWarnings("deprecation")
     private void speakClause(String clause) {
         if (clause == null || clause.trim().isEmpty()) return;
-        if (!ttsReady || tts == null) return;
+        if (!ttsReady || tts == null || realtimeSessionActive.get()) return;
         speaking.set(true);
         emitState("speaking");
         String uttId = "dshgo_v_" + ttsSeq.incrementAndGet();
@@ -576,8 +961,9 @@ public final class DshGoVoiceEngine {
         }
     }
 
-    private void startMicCapture() {
-        if (appCtx == null) return;
+    private void startMicCapture(final int expectedGen) {
+        if (appCtx == null || released.get()) return;
+        stopMicCapture();
         int chosenRate = SAMPLE_RATE_IN;
         int minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE_IN, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -630,15 +1016,20 @@ public final class DshGoVoiceEngine {
             } catch (Throwable ignored) { }
 
             final int readBytes = (activeCaptureRate == SAMPLE_RATE_IN) ? FRAME_BYTES_24K : FRAME_BYTES_16K;
-            audioRecord.startRecording();
+            final byte[] silence24k = new byte[FRAME_BYTES_24K];
+            final AudioRecord localRecord = audioRecord;
+            localRecord.startRecording();
             captureThread = new Thread(new Runnable() {
                 @Override public void run() {
                     byte[] pcm = new byte[readBytes];
                     int bargeFrames = 0;
-                    while (listening.get() && audioRecord != null) {
+                    int loudStreak = 0;
+                    while (!released.get() && listening.get()
+                            && sessionGen.get() == expectedGen
+                            && audioRecord == localRecord) {
                         int n;
                         try {
-                            n = audioRecord.read(pcm, 0, pcm.length);
+                            n = localRecord.read(pcm, 0, pcm.length);
                         } catch (Throwable e) {
                             break;
                         }
@@ -646,29 +1037,53 @@ public final class DshGoVoiceEngine {
                         float rms = computePcm16Rms(pcm, n);
                         emitMicRms(rms);
 
-                        if (speaking.get()) {
-                            if (rms >= BARGE_IN_RMS_THRESHOLD) {
-                                bargeFrames++;
-                                if (bargeFrames >= BARGE_IN_FRAMES) {
+                        boolean rtOn = realtimeSessionActive.get();
+                        if (!rtOn) {
+                            // Non-realtime local TTS mode only: allow local RMS barge-in.
+                            if (speaking.get()) {
+                                if (rms >= BARGE_IN_RMS_THRESHOLD) {
+                                    bargeFrames++;
+                                    if (bargeFrames >= BARGE_IN_FRAMES) {
+                                        bargeFrames = 0;
+                                        touchActivity();
+                                        interruptSpeech();
+                                        emitBargeIn();
+                                    }
+                                } else {
                                     bargeFrames = 0;
-                                    touchActivity();
-                                    interruptSpeech();
-                                    emitBargeIn();
                                 }
                             } else {
                                 bargeFrames = 0;
                             }
-                        } else {
-                            bargeFrames = 0;
+                            continue;
                         }
 
-                        if (realtimeSessionActive.get() && rtClient != null && rtClient.isConnected()) {
-                            if (activeCaptureRate == FALLBACK_RATE_16K) {
-                                byte[] up = resample16kTo24k(pcm, n);
-                                if (up.length > 0) rtClient.appendInputAudio(up, up.length);
-                            } else {
-                                rtClient.appendInputAudio(pcm, n);
-                            }
+                        // Realtime mode: NEVER trigger client-side response.cancel from noisy cabin RMS!
+                        // Let StepAudio 3 server_vad be the single barge-in authority, and apply an
+                        // adaptive echo gate while Dynaudio speakers are playing/draining so the model
+                        // never hears its own voice and never spawns duplicate phantom responses.
+                        DshGoRealtimeClient c = rtClient;
+                        if (c == null || !c.isConnected()) continue;
+
+                        long nowMs = System.currentTimeMillis();
+                        boolean playbackActive = speaking.get()
+                                || (lastPlaybackWriteMs > 0L && (nowMs - lastPlaybackWriteMs) < ECHO_TAIL_GUARD_MS);
+                        boolean strict = strictEchoGuard;
+                        if (playbackActive && !strict) {
+                            float floor = Math.max(0.24f, Math.min(0.65f, lastSpeakerRms * 1.85f));
+                            if (rms >= floor) loudStreak++;
+                            else loudStreak = 0;
+                        } else {
+                            loudStreak = 0;
+                        }
+
+                        if (shouldGateEchoFrame(playbackActive, strict, rms, lastSpeakerRms, loudStreak)) {
+                            c.appendInputAudio(silence24k, silence24k.length);
+                        } else if (activeCaptureRate == FALLBACK_RATE_16K) {
+                            byte[] up = resample16kTo24k(pcm, n);
+                            if (up.length > 0) c.appendInputAudio(up, up.length);
+                        } else {
+                            c.appendInputAudio(pcm, n);
                         }
                     }
                 }
@@ -700,12 +1115,18 @@ public final class DshGoVoiceEngine {
     }
 
     private void startHybridRecognizer() {
-        if (appCtx == null) return;
+        if (appCtx == null || released.get()) return;
         main.post(new Runnable() {
             @Override public void run() {
+                if (released.get() || realtimeSessionActive.get()) return;
                 try {
                     if (!SpeechRecognizer.isRecognitionAvailable(appCtx)) {
-                        emitError("当前车机/模拟器未安装系统语音识别服务，请使用文字或实时语音模式");
+                        DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
+                        if (DshGoProviders.hasCloudAsrConfig(cfg)) {
+                            startCloudAsrSingleShot(cfg, sessionGen.get());
+                            return;
+                        }
+                        emitError("当前车机未安装系统语音识别服务，请配置阶跃 Key 或使用文字输入");
                         listening.set(false);
                         emitState("idle");
                         return;
@@ -728,6 +1149,7 @@ public final class DshGoVoiceEngine {
                         }
                         @Override public void onResults(Bundle results) {
                             listening.set(false);
+                            if (released.get() || realtimeSessionActive.get()) return;
                             ArrayList<String> list = results != null
                                     ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
                             if (list != null && !list.isEmpty()) {
@@ -759,6 +1181,90 @@ public final class DshGoVoiceEngine {
         });
     }
 
+    /**
+     * One-shot 16kHz PCM VAD -> StepAudio 2.5 ASR recognizer for zero-GMS BYD DiLink 4.0 head units
+     * when running in local/hybrid mode or after realtime fallback.
+     */
+    private void startCloudAsrSingleShot(final DshGoProviders.Config cfg, final int expectedGen) {
+        emitState("listening");
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                AudioRecord ar = null;
+                try {
+                    int minBuf = AudioRecord.getMinBufferSize(
+                            FALLBACK_RATE_16K, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    if (minBuf <= 0) {
+                        emitError("麦克风初始化失败");
+                        return;
+                    }
+                    int bufSize = Math.max(minBuf, FRAME_BYTES_16K * 6);
+                    ar = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                            FALLBACK_RATE_16K, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
+                        ar.release();
+                        ar = new AudioRecord(MediaRecorder.AudioSource.MIC,
+                                FALLBACK_RATE_16K, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    }
+                    if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
+                        emitError("麦克风权限未授予或被占用");
+                        return;
+                    }
+                    ar.startRecording();
+                    byte[] frame = new byte[FRAME_BYTES_16K];
+                    ByteArrayOutputStream utt = new ByteArrayOutputStream(FALLBACK_RATE_16K * 10);
+                    long startMs = System.currentTimeMillis();
+                    boolean heardSpeech = false;
+                    int silenceFrames = 0;
+                    while (!released.get() && listening.get() && sessionGen.get() == expectedGen) {
+                        int n = ar.read(frame, 0, frame.length);
+                        if (n <= 0) continue;
+                        float rms = computePcm16Rms(frame, n);
+                        emitMicRms(rms);
+                        utt.write(frame, 0, n);
+                        if (rms >= 0.042f) {
+                            heardSpeech = true;
+                            silenceFrames = 0;
+                        } else if (heardSpeech) {
+                            silenceFrames++;
+                        }
+                        long elapsed = System.currentTimeMillis() - startMs;
+                        if ((heardSpeech && silenceFrames >= 38) || (!heardSpeech && elapsed >= 4500L) || elapsed >= 7500L) {
+                            break;
+                        }
+                    }
+                    try { ar.stop(); } catch (Throwable ignored) { }
+                    try { ar.release(); } catch (Throwable ignored) { }
+                    ar = null;
+                    emitMicRms(0f);
+                    if (released.get() || sessionGen.get() != expectedGen) return;
+                    if (!heardSpeech || utt.size() < 9600) {
+                        return;
+                    }
+                    emitState("thinking");
+                    byte[] pcm = utt.toByteArray();
+                    byte[] wav = DshGoProviders.buildWav16kMono(pcm, pcm.length);
+                    String text = DshGoProviders.transcribeAudioWav(cfg, wav, wakeWordsCsv, 6000);
+                    if (!released.get() && sessionGen.get() == expectedGen && text != null && text.trim().length() > 0) {
+                        emitFinal(text.trim());
+                    }
+                } catch (Throwable e) {
+                    emitError("语音识别失败：" + DshGoProviders.scrubSecrets(String.valueOf(e.getMessage())));
+                } finally {
+                    if (ar != null) {
+                        try { ar.stop(); } catch (Throwable ignored) { }
+                        try { ar.release(); } catch (Throwable ignored) { }
+                    }
+                    listening.set(false);
+                    emitMicRms(0f);
+                    emitState(speaking.get() ? "speaking" : "idle");
+                    scheduleStandbyResumeIfNeeded();
+                }
+            }
+        }, "dshgo-cloud-asr");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void stopHybridRecognizer() {
         main.post(new Runnable() {
             @Override public void run() { stopHybridRecognizerNow(); }
@@ -773,9 +1279,10 @@ public final class DshGoVoiceEngine {
         }
     }
 
-    private void startRealtimeSession(final boolean isAutoMode) {
-        if (appCtx == null) return;
+    private void startRealtimeSession(final boolean isAutoMode, final int myGen) {
+        if (appCtx == null || released.get()) return;
         final DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
+        strictEchoGuard = cfg.realtimeEchoGuard;
         final boolean allowFallback = isAutoMode || cfg.voiceAutoFallback;
         if (!DshGoProviders.nonEmpty(cfg.realtimeWsUrl) || !DshGoProviders.nonEmpty(cfg.realtimeApiKey)) {
             if (allowFallback) {
@@ -789,21 +1296,38 @@ public final class DshGoVoiceEngine {
             return;
         }
         activeIdleTimeoutSec = cfg.realtimeIdleTimeoutSec;
+        lastAssistantSpoken = "";
+        lastAssistantSpokenAtMs = 0L;
+
+        // Close any leftover client before dialing a fresh session.
+        DshGoRealtimeClient stale = rtClient;
+        if (stale != null) {
+            rtClient = null;
+            try { stale.close(); } catch (Throwable ignored) { }
+        }
 
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 DshGoRealtimeClient client = null;
                 try {
+                    final DshGoRealtimeClient[] selfRef = new DshGoRealtimeClient[1];
+                    final StringBuilder currentAssistantTurn = new StringBuilder();
                     client = new DshGoRealtimeClient(cfg.realtimeWsUrl, cfg.realtimeApiKey, new DshGoRealtimeClient.Listener() {
                         @Override public void onConnected() { }
                         @Override public void onSessionUpdated() { }
                         @Override public void onAudioDelta(byte[] pcm16) {
+                            if (released.get() || !realtimeSessionActive.get() || rtClient != selfRef[0]) return;
                             touchActivity();
                             speaking.set(true);
                             if (audioDoneLatch == null) {
                                 audioDoneLatch = new CountDownLatch(1);
                             }
+                            if (responseDoneLatch == null) {
+                                responseDoneLatch = new CountDownLatch(1);
+                            }
                             float rms = computePcm16Rms(pcm16, pcm16.length);
+                            lastSpeakerRms = rms;
+                            lastPlaybackWriteMs = System.currentTimeMillis();
                             emitTtsRms(rms);
                             if (listener != null) listener.onAssistantAudioDelta(pcm16, pcm16.length);
                             if (audioTrack != null) {
@@ -811,26 +1335,45 @@ public final class DshGoVoiceEngine {
                             }
                         }
                         @Override public void onTranscriptDelta(String delta) {
+                            if (released.get() || !realtimeSessionActive.get() || rtClient != selfRef[0]) return;
                             touchActivity();
+                            if (delta != null && delta.length() > 0) {
+                                currentAssistantTurn.append(delta);
+                                lastAssistantSpoken = currentAssistantTurn.toString();
+                                lastAssistantSpokenAtMs = System.currentTimeMillis();
+                            }
                             if (listener != null) listener.onAssistantTranscriptDelta(delta);
                         }
                         @Override public void onInputTranscript(String transcript) {
+                            if (released.get() || !realtimeSessionActive.get() || rtClient != selfRef[0]) return;
+                            long ageMs = System.currentTimeMillis() - lastAssistantSpokenAtMs;
+                            if (strictEchoGuard && isLikelySelfEchoTranscript(transcript, lastAssistantSpoken, ageMs)) {
+                                // Drop residual cabin echo if any slipped through.
+                                return;
+                            }
                             touchActivity();
                             // Realtime mode emits user transcript ONLY via RealtimeEventListener (never emitFinal).
                             emitRealtimeUserTranscript(transcript);
                         }
                         @Override public void onFunctionCall(String callId, String name, String arguments) {
-                            handleRealtimeToolCall(callId, name, arguments);
+                            if (released.get() || !realtimeSessionActive.get() || rtClient != selfRef[0]) return;
+                            handleRealtimeToolCall(selfRef[0], myGen, callId, name, arguments);
                         }
                         @Override public void onError(String message) {
+                            if (released.get() || rtClient != selfRef[0]) return;
                             emitError(message);
                         }
                         @Override public void onClosed() {
+                            if (rtClient != selfRef[0] && rtClient != null) return;
+                            if (rtClient == selfRef[0]) rtClient = null;
                             if (realtimeSessionActive.getAndSet(false)) {
                                 listening.set(false);
                                 speaking.set(false);
+                                lastPlaybackWriteMs = 0L;
+                                lastSpeakerRms = 0f;
+                                pendingToolResponseCreate.set(false);
                                 main.removeCallbacks(idleWatchdogTask);
-                                releaseAudioDoneLatch();
+                                releaseLatches();
                                 stopMicCapture();
                                 emitTtsRms(0f);
                                 emitState("idle");
@@ -839,12 +1382,16 @@ public final class DshGoVoiceEngine {
                             }
                         }
                     });
+                    selfRef[0] = client;
                     client.setLifecycleListener(new DshGoRealtimeClient.LifecycleListener() {
                         @Override public void onSessionCreated(String sessionId) { touchActivity(); }
                         @Override public void onSpeechStarted() {
+                            if (released.get() || rtClient != selfRef[0]) return;
                             touchActivity();
-                            releaseAudioDoneLatch();
+                            releaseLatches();
                             speaking.set(false);
+                            lastPlaybackWriteMs = 0L;
+                            lastSpeakerRms = 0f;
                             if (audioTrack != null) {
                                 try {
                                     audioTrack.pause();
@@ -857,36 +1404,64 @@ public final class DshGoVoiceEngine {
                         }
                         @Override public void onSpeechStopped() { touchActivity(); }
                         @Override public void onThinkingDelta(String delta) {
+                            if (released.get() || rtClient != selfRef[0]) return;
                             touchActivity();
                             emitRealtimeThinking(delta);
                         }
                         @Override public void onAudioDone(String responseId) {
+                            if (released.get() || rtClient != selfRef[0]) return;
                             touchActivity();
                             releaseAudioDoneLatch();
                             speaking.set(false);
+                            lastPlaybackWriteMs = System.currentTimeMillis();
+                            lastSpeakerRms = 0f;
                             emitTtsRms(0f);
                             if (realtimeSessionActive.get()) emitState("listening");
                         }
                         @Override public void onResponseDone(String responseId, String status) {
+                            if (released.get() || rtClient != selfRef[0]) return;
                             touchActivity();
-                            releaseAudioDoneLatch();
+                            releaseLatches();
                             speaking.set(false);
+                            lastSpeakerRms = 0f;
+                            if (currentAssistantTurn.length() > 0) {
+                                lastAssistantSpoken = currentAssistantTurn.toString();
+                                lastAssistantSpokenAtMs = System.currentTimeMillis();
+                                currentAssistantTurn.setLength(0);
+                            }
                             emitTtsRms(0f);
+                            emitRealtimeResponseDone(responseId, status);
                             if (realtimeSessionActive.get()) emitState("listening");
                         }
                     });
 
+                    if (released.get() || !listening.get() || sessionGen.get() != myGen) {
+                        client.close();
+                        return;
+                    }
                     rtClient = client;
                     client.connect(10000);
+                    if (released.get() || !listening.get() || sessionGen.get() != myGen) {
+                        if (rtClient == client) rtClient = null;
+                        client.close();
+                        return;
+                    }
                     client.awaitSessionCreated(3000L);
                     JSONArray tools = DshGoVehicleTools.toolSchemas();
                     DshGoRuntime activeRt = DshGoRuntime.getActive();
                     String instr = activeRt != null ? activeRt.buildSystemPrompt() : "";
+                    int safeSilenceMs = effectiveVadSilenceMs(cfg.realtimeVadSilenceMs);
+                    int safeEnergy = Math.max(3000, cfg.realtimeVadEnergy);
                     boolean updated = client.sendSessionUpdate(
                             instr, tools, cfg.realtimeVoice, cfg.realtimeWebSearch,
-                            cfg.realtimeVadSilenceMs, cfg.realtimeVadEnergy, 5000L);
+                            safeSilenceMs, safeEnergy, 5000L);
                     if (!updated) {
                         throw new RuntimeException("session.updated 等待超时");
+                    }
+                    if (released.get() || !listening.get() || sessionGen.get() != myGen) {
+                        if (rtClient == client) rtClient = null;
+                        client.close();
+                        return;
                     }
 
                     // Open AudioTrack and 24kHz AudioRecord ONLY after session.updated succeeds.
@@ -895,7 +1470,7 @@ public final class DshGoVoiceEngine {
                     long now = System.currentTimeMillis();
                     realtimeStartMs = now;
                     lastActivityMs = now;
-                    startMicCapture();
+                    startMicCapture(myGen);
                     emitRealtimeState(true, "StepAudio 3 实时通话中", 0);
                     main.removeCallbacks(idleWatchdogTask);
                     main.postDelayed(idleWatchdogTask, IDLE_WATCHDOG_TICK_MS);
@@ -904,6 +1479,7 @@ public final class DshGoVoiceEngine {
                         try { client.close(); } catch (Throwable ignored) { }
                     }
                     if (rtClient == client) rtClient = null;
+                    if (released.get() || sessionGen.get() != myGen) return;
                     realtimeSessionActive.set(false);
                     stopMicCapture();
                     String reason = "实时语音连接失败，已自动降级到本地 ASR："
@@ -923,10 +1499,11 @@ public final class DshGoVoiceEngine {
         t.start();
     }
 
-    private void handleRealtimeToolCall(final String callId, final String toolName, final String rawArgs) {
-        final DshGoRealtimeClient client = rtClient;
-        if (client == null || !client.isConnected()) return;
+    private void handleRealtimeToolCall(final DshGoRealtimeClient client, final int expectedGen,
+                                        final String callId, final String toolName, final String rawArgs) {
+        if (client == null || !client.isConnected() || released.get()) return;
         activeToolCount.incrementAndGet();
+        pendingToolResponseCreate.set(true);
         touchActivity();
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
@@ -946,17 +1523,31 @@ public final class DshGoVoiceEngine {
                     String summary = result != null ? result.optString("message", toolName) : toolName;
                     emitRealtimeTool(toolName, true, summary);
 
-                    client.sendToolOutputOnly(callId, result);
-                    CountDownLatch latch = audioDoneLatch;
-                    if (speaking.get() && latch != null) {
-                        try { latch.await(TOOL_AUDIO_WAIT_MS, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { }
+                    if (!released.get() && sessionGen.get() == expectedGen && client.isConnected()) {
+                        client.sendToolOutputOnly(callId, result);
                     }
-                    client.sendResponseCreate();
                 } catch (Throwable e) {
                     emitRealtimeTool(toolName, true, "工具执行异常");
                 } finally {
                     touchActivity();
-                    activeToolCount.decrementAndGet();
+                    int remaining = activeToolCount.decrementAndGet();
+                    // Coalesce parallel & staggered tool calls into ONE single response.create after response.done.
+                    if (remaining <= 0) {
+                        if (!released.get() && sessionGen.get() == expectedGen
+                                && realtimeSessionActive.get() && rtClient == client && client.isConnected()) {
+                            client.awaitResponseIdle(TOOL_AUDIO_WAIT_MS);
+                            CountDownLatch al = audioDoneLatch;
+                            if (speaking.get() && al != null) {
+                                try { al.await(800L, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { }
+                            }
+                            if (activeToolCount.get() == 0
+                                    && pendingToolResponseCreate.compareAndSet(true, false)
+                                    && !released.get() && sessionGen.get() == expectedGen
+                                    && realtimeSessionActive.get() && rtClient == client && client.isConnected()) {
+                                client.sendResponseCreateIfIdle();
+                            }
+                        }
+                    }
                 }
             }
         }, "dshgo-rt-tool");
@@ -966,7 +1557,15 @@ public final class DshGoVoiceEngine {
 
     @SuppressWarnings("deprecation")
     private void initAudioTrack() {
-        if (audioTrack != null) return;
+        if (audioTrack != null) {
+            try {
+                audioTrack.flush();
+                if (audioTrack.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) {
+                    audioTrack.play();
+                }
+            } catch (Throwable ignored) { }
+            return;
+        }
         try {
             int minBuf = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE_OUT, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -1030,7 +1629,14 @@ public final class DshGoVoiceEngine {
         if (l != null) l.onError(msg);
     }
 
-    private void emitWakeTriggered(final String wakeWord, final String remainder, final boolean noWakeQuick) {
+    private void emitWakeTriggeredDedup(final String wakeWord, final String remainder, final boolean noWakeQuick) {
+        String key = (wakeWord != null ? wakeWord : "") + "|" + (remainder != null ? remainder.trim() : "");
+        long now = System.currentTimeMillis();
+        if (key.equals(lastWakeKey) && (now - lastWakeAtMs) < WAKE_DEDUP_WINDOW_MS) {
+            return;
+        }
+        lastWakeKey = key;
+        lastWakeAtMs = now;
         final WakeListener wl = this.wakeListener;
         if (wl != null) {
             main.post(new Runnable() {
@@ -1089,6 +1695,15 @@ public final class DshGoVoiceEngine {
         if (rl != null) {
             main.post(new Runnable() {
                 @Override public void run() { rl.onRealtimeFallbackToLocal(reason); }
+            });
+        }
+    }
+
+    private void emitRealtimeResponseDone(final String responseId, final String status) {
+        final RealtimeEventListener rl = this.realtimeEventListener;
+        if (rl != null) {
+            main.post(new Runnable() {
+                @Override public void run() { rl.onRealtimeResponseDone(responseId, status); }
             });
         }
     }

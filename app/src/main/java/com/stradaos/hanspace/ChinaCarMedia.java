@@ -600,8 +600,148 @@ public final class ChinaCarMedia {
         }
     }
 
+    // ── MediaController transport hook (wired by HanSpaceActivity to avoid L2->L3 cycle with MediaWatcher) ──
+
+    public interface MediaControllerHook {
+        boolean dispatchTransport(String action);
+    }
+
+    private static volatile MediaControllerHook controllerHook;
+
+    public static void setMediaControllerHook(MediaControllerHook hook) {
+        controllerHook = hook;
+    }
+
+    /**
+     * Multi-app China music launcher/player: prefers SodaMusic when installed (with BYD AutoVoice search),
+     * otherwise gracefully uses the user's selected/installed China player (NetEase Cloud Music, Kuwo,
+     * QQ Music, Kugou, BYD Music) instead of failing with "未安装汽水音乐车机版".
+     */
+    public static LaunchResult playChinaMusic(Context ctx, String mode,
+                                              String song, String artist,
+                                              String keyword, String playlist) {
+        if (ctx == null) return new LaunchResult(false, "", "音乐", "Context 不可用");
+        String s = safeTrim(song);
+        String a = safeTrim(artist);
+        String kw = safeTrim(keyword);
+        String pl = safeTrim(playlist);
+        String query = kw.length() > 0 ? kw : (a + " " + s).trim();
+        boolean isGenericPlay = query.length() == 0 && pl.length() == 0
+                || "音乐".equals(query) || "歌".equals(query) || "歌曲".equals(query) || "网易云".equals(query) || "网易云音乐".equals(query);
+
+        PackageManager pm = ctx.getPackageManager();
+        if (pm != null && isPkgInstalled(pm, SODA_PKG) && !query.contains("网易云")) {
+            return playSodaMusic(ctx, mode, song, artist, keyword, playlist);
+        }
+
+        // Determine preferred installed China music player (saved music_app first, then NetEase/Kuwo/QQ/Kugou/Soda/BYD).
+        String savedPkg = "";
+        try {
+            savedPkg = safeTrim(ctx.getSharedPreferences(HanPrefs.PREF_FILE, Context.MODE_PRIVATE).getString("music_app", ""));
+        } catch (Throwable ignored) { }
+
+        if (isGenericPlay) {
+            LaunchResult playRes = sendMediaAction(ctx, "play", -1, 1);
+            if (savedPkg.length() > 0 && pm != null && isPkgInstalled(pm, savedPkg)) {
+                AudioManager am = null;
+                try { am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE); } catch (Throwable ignored) { }
+                if (am == null || !am.isMusicActive()) {
+                    launchPackage(ctx, pm, savedPkg);
+                    final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+                    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                        @Override public void run() { sendMediaAction(appCtx, "play", -1, 1); }
+                    }, 900L);
+                }
+                return new LaunchResult(true, savedPkg, friendlyMusicLabel(savedPkg), "已恢复 " + friendlyMusicLabel(savedPkg) + " 播放");
+            }
+            if (playRes.ok) return playRes;
+        }
+
+        if (pm != null && isPkgInstalled(pm, KUWO_PKG) && (savedPkg.length() == 0 || KUWO_PKG.equals(savedPkg))) {
+            launchPackage(ctx, pm, KUWO_PKG);
+            final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            final Intent ki = buildKuwoPlayIntent(kw.length() > 0 ? kw : s, a);
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() {
+                    try { appCtx.sendBroadcast(ki); } catch (Throwable ignored) { }
+                }
+            }, 1000L);
+            return new LaunchResult(true, KUWO_PKG, "酷我音乐",
+                    query.length() > 0 ? ("已请求酷我音乐播放：" + query) : "已打开酷我音乐并继续播放");
+        }
+
+        String targetPkg = (savedPkg.length() > 0 && pm != null && isPkgInstalled(pm, savedPkg)) ? savedPkg : "";
+        if (targetPkg.length() == 0 && pm != null) {
+            String[] order = {
+                "com.netease.cloudmusic.iot", "com.netease.cloudmusic",
+                "com.tencent.qqmusiccar", "com.tencent.qqmusic",
+                "com.kugou.android.auto", "com.kugou.android",
+                "com.luna.music.car", "com.luna.music",
+                "cn.kuwo.kwmusiccar", "com.byd.mediacenter", "com.byd.music"
+            };
+            for (int i = 0; i < order.length; i++) {
+                if (isPkgInstalled(pm, order[i])) {
+                    targetPkg = order[i];
+                    break;
+                }
+            }
+        }
+        if (targetPkg.length() > 0 && pm != null) {
+            String lbl = friendlyMusicLabel(targetPkg);
+            if (query.length() > 0) {
+                try {
+                    Intent search = new Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH");
+                    search.setPackage(targetPkg);
+                    search.putExtra("query", query);
+                    search.putExtra(android.app.SearchManager.QUERY, query);
+                    search.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (search.resolveActivity(pm) != null) {
+                        ctx.startActivity(search);
+                        return new LaunchResult(true, targetPkg, lbl, "已请求 " + lbl + " 搜索播放：" + query);
+                    }
+                } catch (Throwable ignored) { }
+            }
+            if (launchPackage(ctx, pm, targetPkg)) {
+                final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+                new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                    @Override public void run() { sendMediaAction(appCtx, "play", -1, 1); }
+                }, 900L);
+                return new LaunchResult(true, targetPkg, lbl,
+                        query.length() > 0 ? ("已打开 " + lbl + "（请点选播放：" + query + "）") : ("已打开 " + lbl + " 并恢复播放"));
+            }
+        }
+        return playSodaMusic(ctx, mode, song, artist, keyword, playlist);
+    }
+
+    private static boolean isPkgInstalled(PackageManager pm, String pkg) {
+        try {
+            return pm.getLaunchIntentForPackage(pkg) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String friendlyMusicLabel(String pkg) {
+        if (pkg == null) return "音乐";
+        if (pkg.contains("netease")) return "网易云音乐";
+        if (pkg.contains("qqmusic")) return "QQ音乐";
+        if (pkg.contains("kuwo")) return "酷我音乐";
+        if (pkg.contains("kugou")) return "酷狗音乐";
+        if (pkg.contains("luna")) return "汽水音乐";
+        if (pkg.contains("ximalaya")) return "喜马拉雅";
+        if (pkg.contains("byd")) return "比亚迪音乐";
+        return "音乐";
+    }
+
     // ── System media keys & volume control ──
 
+    /**
+     * 4-layer reliable car media control for BYD DiLink 4.0 (NetEase / QQ / Kuwo / Soda / BYD Music):
+     * 1. Active MediaController.TransportControls (via MediaControllerHook)
+     * 2. Shizuku UID 2000 `input keyevent` (works across processes even when NotificationListener is off)
+     * 3. AudioManager.dispatchMediaKeyEvent (+ KEYCODE_MEDIA_PLAY_PAUSE fallback when PLAY is ignored)
+     * 4. Targeted ACTION_MEDIA_BUTTON broadcast to the user's saved music app package
+     */
     public static LaunchResult sendMediaAction(Context ctx, String action, int volumePct, int step) {
         if (ctx == null) return new LaunchResult(false, "", "", "Context 不可用");
         String act = normalizeAppName(action);
@@ -616,23 +756,23 @@ public final class ChinaCarMedia {
         int steps = step <= 0 ? 1 : (step > 5 ? 5 : step);
         try {
             if ("play".equals(act) || "播放".equals(act) || "resume".equals(act) || "继续播放".equals(act)) {
-                dispatchMediaKey(ctx, am, KeyEvent.KEYCODE_MEDIA_PLAY);
+                dispatchReliableMediaTransport(ctx, am, "play", KeyEvent.KEYCODE_MEDIA_PLAY);
                 return new LaunchResult(true, "", "媒体控制", "已播放");
             }
             if ("pause".equals(act) || "暂停".equals(act) || "stop".equals(act) || "停止".equals(act)) {
-                dispatchMediaKey(ctx, am, KeyEvent.KEYCODE_MEDIA_PAUSE);
+                dispatchReliableMediaTransport(ctx, am, "pause", KeyEvent.KEYCODE_MEDIA_PAUSE);
                 return new LaunchResult(true, "", "媒体控制", "已暂停");
             }
             if ("toggle".equals(act) || "playpause".equals(act) || "播放暂停".equals(act)) {
-                dispatchMediaKey(ctx, am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                dispatchReliableMediaTransport(ctx, am, "toggle", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
                 return new LaunchResult(true, "", "媒体控制", "已切换播放/暂停");
             }
             if ("next".equals(act) || "下一首".equals(act) || "nexttrack".equals(act)) {
-                dispatchMediaKey(ctx, am, KeyEvent.KEYCODE_MEDIA_NEXT);
+                dispatchReliableMediaTransport(ctx, am, "next", KeyEvent.KEYCODE_MEDIA_NEXT);
                 return new LaunchResult(true, "", "媒体控制", "已切换下一首");
             }
             if ("previous".equals(act) || "prev".equals(act) || "上一首".equals(act) || "previoustrack".equals(act)) {
-                dispatchMediaKey(ctx, am, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                dispatchReliableMediaTransport(ctx, am, "previous", KeyEvent.KEYCODE_MEDIA_PREVIOUS);
                 return new LaunchResult(true, "", "媒体控制", "已切换上一首");
             }
             if ("volumeup".equals(act) || "volup".equals(act) || "音量加".equals(act) || "大声".equals(act)) {
@@ -658,7 +798,7 @@ public final class ChinaCarMedia {
                 int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
                 if (cur > 0) {
                     try {
-                        ctx.getSharedPreferences("launcher", 0).edit().putInt(PREF_LAST_VOL, cur).apply();
+                        ctx.getSharedPreferences(HanPrefs.PREF_FILE, 0).edit().putInt(PREF_LAST_VOL, cur).apply();
                     } catch (Throwable ignored) { }
                 }
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
@@ -668,7 +808,7 @@ public final class ChinaCarMedia {
                 int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
                 int restore = Math.max(1, Math.round(max * 0.4f));
                 try {
-                    SharedPreferences sp = ctx.getSharedPreferences("launcher", 0);
+                    SharedPreferences sp = ctx.getSharedPreferences(HanPrefs.PREF_FILE, 0);
                     int saved = sp.getInt(PREF_LAST_VOL, 0);
                     if (saved > 0 && saved <= max) restore = saved;
                 } catch (Throwable ignored) { }
@@ -679,6 +819,62 @@ public final class ChinaCarMedia {
         } catch (Throwable e) {
             return new LaunchResult(false, "", "媒体控制", "媒体控制失败: " + e.getMessage());
         }
+    }
+
+    private static void dispatchReliableMediaTransport(Context ctx, AudioManager am, String canonical, int keyCode) {
+        // Layer 1: Active MediaController.TransportControls (proven working on NetEase Cloud Music!)
+        MediaControllerHook hook = controllerHook;
+        if (hook != null) {
+            try {
+                if (hook.dispatchTransport(canonical)) return;
+            } catch (Throwable ignored) { }
+        }
+
+        // Layer 2: Shizuku UID 2000 `input keyevent` (reliable system-level media key injection on DiLink 4.0)
+        boolean wasActive = false;
+        try { wasActive = am.isMusicActive(); } catch (Throwable ignored) { }
+        if (BydShizukuBridge.isReady(ctx)) {
+            try {
+                int effKey = keyCode;
+                if ("play".equals(canonical) && !wasActive) {
+                    // NetEase & many CN players respond more reliably to KEYCODE_MEDIA_PLAY_PAUSE (85) when paused.
+                    BydShizukuBridge.ShellResult r1 = BydShizukuBridge.execShell("input keyevent " + KeyEvent.KEYCODE_MEDIA_PLAY);
+                    try { Thread.sleep(160L); } catch (InterruptedException ignored) { }
+                    if (!am.isMusicActive()) {
+                        BydShizukuBridge.execShell("input keyevent " + KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                    }
+                    if (r1 != null && r1.exitCode == 0) return;
+                } else {
+                    BydShizukuBridge.ShellResult r = BydShizukuBridge.execShell("input keyevent " + effKey);
+                    if (r != null && r.exitCode == 0) return;
+                }
+            } catch (Throwable ignored) { }
+        }
+
+        // Layer 3: AudioManager.dispatchMediaKeyEvent (+ PLAY_PAUSE fallback if PLAY ignored when paused)
+        dispatchMediaKey(ctx, am, keyCode);
+        if ("play".equals(canonical) && !wasActive) {
+            try { Thread.sleep(160L); } catch (InterruptedException ignored) { }
+            if (!am.isMusicActive()) {
+                dispatchMediaKey(ctx, am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            }
+        }
+
+        // Layer 4: Targeted ACTION_MEDIA_BUTTON broadcast to saved music player package (e.g. NetEase)
+        try {
+            String savedPkg = safeTrim(ctx.getSharedPreferences(HanPrefs.PREF_FILE, Context.MODE_PRIVATE).getString("music_app", ""));
+            if (savedPkg.length() > 0) {
+                long now = SystemClock.uptimeMillis();
+                Intent iDown = new Intent(Intent.ACTION_MEDIA_BUTTON);
+                iDown.setPackage(savedPkg);
+                iDown.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+                ctx.sendBroadcast(iDown);
+                Intent iUp = new Intent(Intent.ACTION_MEDIA_BUTTON);
+                iUp.setPackage(savedPkg);
+                iUp.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+                ctx.sendBroadcast(iUp);
+            }
+        } catch (Throwable ignored) { }
     }
 
     // ── China album cover fallback (iTunes CN + NetEase Cloud Music) ──

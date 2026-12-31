@@ -80,6 +80,9 @@ public final class DshGoRealtimeClient {
     private final Set<String> activeResponseIds = new HashSet<String>();
     private final LinkedHashSet<String> discardedResponseIds = new LinkedHashSet<String>();
     private final LinkedHashSet<String> emittedCallIds = new LinkedHashSet<String>();
+    private String currentResponseId = "";
+    private boolean responseInProgress = false;
+    private long responseCreateSentAtMs = 0L;
 
     private Socket socket;
     private BufferedInputStream in;
@@ -104,6 +107,34 @@ public final class DshGoRealtimeClient {
                 || lower.contains("api.stepfun.ai")
                 || lower.contains("stepaudio")
                 || lower.contains("step-");
+    }
+
+    /**
+     * Pure JVM-testable classifier for benign Realtime RTT race errors (e.g. client sent
+     * response.cancel just as server emitted response.done, or server_vad auto-created a response
+     * milliseconds before client sent response.create).
+     */
+    public static boolean isBenignRaceError(String code, String message) {
+        String c = code != null ? code.toLowerCase(Locale.US) : "";
+        String m = message != null ? message.toLowerCase(Locale.US) : "";
+        if (c.contains("response_cancel_not_active") || c.contains("no_active_response")
+                || c.contains("conversation_already_has_active_response")) {
+            return true;
+        }
+        return m.contains("no ongoing")
+                || m.contains("no active response")
+                || m.contains("cancellation failed")
+                || m.contains("cancel failed")
+                || m.contains("already has an active response")
+                || m.contains("active response in progress");
+    }
+
+    private static boolean isAlreadyActiveResponseError(String code, String message) {
+        String c = code != null ? code.toLowerCase(Locale.US) : "";
+        String m = message != null ? message.toLowerCase(Locale.US) : "";
+        return c.contains("conversation_already_has_active_response")
+                || m.contains("already has an active response")
+                || m.contains("active response in progress");
     }
 
     public static JSONObject buildSessionUpdateJson(String instructions, JSONArray tools, String voice) {
@@ -218,6 +249,33 @@ public final class DshGoRealtimeClient {
 
     public boolean isConnected() {
         return connected.get();
+    }
+
+    public boolean hasActiveResponse() {
+        synchronized (stateLock) {
+            return responseInProgress || !activeResponseIds.isEmpty();
+        }
+    }
+
+    /**
+     * Blocks until the current server response finishes ({@code response.done} / cancel / close)
+     * or {@code timeoutMs} elapses. Used before sending {@code response.create} after tool outputs.
+     */
+    public boolean awaitResponseIdle(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        synchronized (stateLock) {
+            while ((responseInProgress || !activeResponseIds.isEmpty()) && connected.get() && !closing.get()) {
+                long rem = deadline - System.currentTimeMillis();
+                if (rem <= 0L) return false;
+                try {
+                    stateLock.wait(rem);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return !responseInProgress && activeResponseIds.isEmpty();
+        }
     }
 
     public synchronized void connect(int timeoutMs) throws IOException {
@@ -358,10 +416,22 @@ public final class DshGoRealtimeClient {
         return sendText(o.toString());
     }
 
+    /**
+     * Cancels the currently active server response, if any.
+     * Avoids sending {@code response.cancel} when no server response is in progress so StepAudio 3
+     * does not emit spurious "no ongoing response" errors.
+     */
     public boolean cancelResponse() {
+        boolean hadActive;
         synchronized (stateLock) {
+            hadActive = responseInProgress || !activeResponseIds.isEmpty();
             discardActiveResponsesLocked();
+            responseInProgress = false;
+            currentResponseId = "";
+            responseCreateSentAtMs = 0L;
+            stateLock.notifyAll();
         }
+        if (!hadActive) return false;
         JSONObject o = new JSONObject();
         put(o, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(o, "type", "response.cancel");
@@ -381,6 +451,26 @@ public final class DshGoRealtimeClient {
     }
 
     public boolean sendResponseCreate() {
+        synchronized (stateLock) {
+            responseCreateSentAtMs = System.currentTimeMillis();
+        }
+        JSONObject createResp = new JSONObject();
+        put(createResp, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
+        put(createResp, "type", "response.create");
+        return sendText(createResp.toString());
+    }
+
+    /**
+     * Sends {@code response.create} only when no response is active or recently requested,
+     * preventing duplicate overlapping responses after multi-tool execution or server_vad triggers.
+     */
+    public boolean sendResponseCreateIfIdle() {
+        long now = System.currentTimeMillis();
+        synchronized (stateLock) {
+            if (responseInProgress || !activeResponseIds.isEmpty()) return false;
+            if (responseCreateSentAtMs > 0L && (now - responseCreateSentAtMs) < 2000L) return false;
+            responseCreateSentAtMs = now;
+        }
         JSONObject createResp = new JSONObject();
         put(createResp, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(createResp, "type", "response.create");
@@ -389,11 +479,14 @@ public final class DshGoRealtimeClient {
 
     public boolean sendToolOutput(String callId, JSONObject output) {
         if (!sendToolOutputOnly(callId, output)) return false;
-        return sendResponseCreate();
+        return sendResponseCreateIfIdle();
     }
 
     public boolean sendUserTextMessage(String text) {
         if (text == null || text.trim().isEmpty()) return false;
+        if (hasActiveResponse()) {
+            cancelResponse();
+        }
         JSONObject contentPart = new JSONObject();
         put(contentPart, "type", "input_text");
         put(contentPart, "text", DshGoProviders.scrubSecrets(text.trim()));
@@ -425,6 +518,13 @@ public final class DshGoRealtimeClient {
     public void close() {
         if (!closing.compareAndSet(false, true)) return;
         boolean wasConnected = connected.getAndSet(false);
+        synchronized (stateLock) {
+            activeResponseIds.clear();
+            currentResponseId = "";
+            responseInProgress = false;
+            responseCreateSentAtMs = 0L;
+            stateLock.notifyAll();
+        }
         sessionCreatedBarrier.countDown();
         CountDownLatch barrier = this.sessionUpdatedBarrier;
         if (barrier != null) barrier.countDown();
@@ -550,25 +650,39 @@ public final class DshGoRealtimeClient {
         } else if ("input_audio_buffer.speech_started".equals(type)) {
             synchronized (stateLock) {
                 discardActiveResponsesLocked();
+                responseInProgress = false;
+                currentResponseId = "";
+                responseCreateSentAtMs = 0L;
+                stateLock.notifyAll();
             }
             if (lc != null) lc.onSpeechStarted();
         } else if ("input_audio_buffer.speech_stopped".equals(type)) {
             if (lc != null) lc.onSpeechStopped();
         } else if ("response.created".equals(type)) {
             String rid = extractResponseId(msg);
-            if (rid.length() > 0) {
-                synchronized (stateLock) {
-                    activeResponseIds.add(rid);
+            synchronized (stateLock) {
+                // Supersede any stale active response IDs so overlapping audio/text never interleaves.
+                for (String oldId : activeResponseIds) {
+                    if (!oldId.equals(rid)) discardedResponseIds.add(oldId);
                 }
+                activeResponseIds.clear();
+                if (rid.length() > 0) {
+                    activeResponseIds.add(rid);
+                    discardedResponseIds.remove(rid);
+                    currentResponseId = rid;
+                }
+                trimSetLocked(discardedResponseIds);
+                responseInProgress = true;
+                responseCreateSentAtMs = 0L;
             }
         } else if ("response.thinking.delta".equals(type)) {
             String rid = extractResponseId(msg);
-            if (isDiscarded(rid)) return;
+            if (isStaleOrDiscarded(rid)) return;
             String delta = msg.optString("delta", "");
             if (delta.length() > 0 && lc != null) lc.onThinkingDelta(delta);
         } else if ("response.audio.delta".equals(type)) {
             String rid = extractResponseId(msg);
-            if (isDiscarded(rid)) return;
+            if (isStaleOrDiscarded(rid)) return;
             String b64 = msg.optString("delta", "");
             if (b64.length() > 0 && listener != null) {
                 byte[] pcm = base64Decode(b64);
@@ -579,22 +693,26 @@ public final class DshGoRealtimeClient {
             if (lc != null) lc.onAudioDone(rid);
         } else if ("response.audio_transcript.delta".equals(type) || "response.text.delta".equals(type)) {
             String rid = extractResponseId(msg);
-            if (isDiscarded(rid)) return;
+            if (isStaleOrDiscarded(rid)) return;
             String delta = msg.optString("delta", "");
             if (delta.length() > 0 && listener != null) listener.onTranscriptDelta(delta);
         } else if ("conversation.item.input_audio_transcription.completed".equals(type)) {
             String tx = msg.optString("transcript", "");
             if (tx.length() > 0 && listener != null) listener.onInputTranscript(tx);
         } else if ("response.function_call_arguments.done".equals(type)) {
+            String rid = extractResponseId(msg);
+            if (isStaleOrDiscarded(rid)) return;
             emitFunctionCallDedup(
                     msg.optString("call_id", ""),
                     msg.optString("name", ""),
                     msg.optString("arguments", "{}"));
-        } else if ("response.done".equals(type)) {
+        } else if ("response.done".equals(type) || "response.cancelled".equals(type)) {
             JSONObject resp = msg.optJSONObject("response");
             String rid = extractResponseId(msg);
-            String status = resp != null ? resp.optString("status", "") : msg.optString("status", "");
-            if (resp != null) {
+            String status = resp != null ? resp.optString("status", "")
+                    : ("response.cancelled".equals(type) ? "cancelled" : msg.optString("status", ""));
+            boolean wasDiscarded = isDiscarded(rid);
+            if (!wasDiscarded && !"cancelled".equalsIgnoreCase(status) && resp != null) {
                 JSONArray outputs = resp.optJSONArray("output");
                 if (outputs != null) {
                     for (int i = 0; i < outputs.length(); i++) {
@@ -608,16 +726,44 @@ public final class DshGoRealtimeClient {
                     }
                 }
             }
-            if (rid.length() > 0) {
-                synchronized (stateLock) {
+            synchronized (stateLock) {
+                if (rid.length() > 0) {
                     activeResponseIds.remove(rid);
                     discardedResponseIds.remove(rid);
+                    if (rid.equals(currentResponseId)) currentResponseId = "";
+                } else {
+                    activeResponseIds.clear();
+                    currentResponseId = "";
+                }
+                if (activeResponseIds.isEmpty()) {
+                    responseInProgress = false;
+                    responseCreateSentAtMs = 0L;
+                    stateLock.notifyAll();
                 }
             }
             if (lc != null) lc.onResponseDone(rid, status);
         } else if ("error".equals(type)) {
             JSONObject errObj = msg.optJSONObject("error");
+            String errCode = errObj != null ? errObj.optString("code", "") : "";
             String errMsg = errObj != null ? errObj.optString("message", errObj.toString()) : msg.toString();
+            if (isBenignRaceError(errCode, errMsg)) {
+                synchronized (stateLock) {
+                    responseCreateSentAtMs = 0L;
+                    if (isAlreadyActiveResponseError(errCode, errMsg)) {
+                        responseInProgress = true;
+                    } else {
+                        responseInProgress = false;
+                        activeResponseIds.clear();
+                        currentResponseId = "";
+                        stateLock.notifyAll();
+                    }
+                }
+                return;
+            }
+            synchronized (stateLock) {
+                responseCreateSentAtMs = 0L;
+                stateLock.notifyAll();
+            }
             notifyError(DshGoProviders.scrubSecrets(errMsg));
         }
     }
@@ -641,6 +787,14 @@ public final class DshGoRealtimeClient {
         if (responseId == null || responseId.isEmpty()) return false;
         synchronized (stateLock) {
             return discardedResponseIds.contains(responseId);
+        }
+    }
+
+    private boolean isStaleOrDiscarded(String responseId) {
+        if (responseId == null || responseId.isEmpty()) return false;
+        synchronized (stateLock) {
+            if (discardedResponseIds.contains(responseId)) return true;
+            return currentResponseId.length() > 0 && !currentResponseId.equals(responseId);
         }
     }
 

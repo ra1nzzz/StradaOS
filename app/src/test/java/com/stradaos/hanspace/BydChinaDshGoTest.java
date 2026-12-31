@@ -530,7 +530,7 @@ public class BydChinaDshGoTest {
             JSONObject caps = new JSONObject(httpCall("GET", base + "/dsh-go/v1/capabilities", null, null).body);
             assertTrue(caps.optString("runtime").length() > 0);
             assertEquals("1.3.0", caps.optString("version"));
-            assertEquals(23, caps.optInt("toolsCount"));
+            assertEquals(24, caps.optInt("toolsCount"));
 
             JSONObject contribs = new JSONObject(httpCall("GET", base + "/dsh-go/v1/contributions", null, null).body);
             JSONArray panels = contribs.getJSONArray("plugins").getJSONObject(0).getJSONArray("panels");
@@ -553,7 +553,7 @@ public class BydChinaDshGoTest {
                     "{\"tool\":\"byd_control_ac\",\"args\":{\"action\":\"set_temp\",\"temp_c\":20}}", null).body);
             assertTrue(invoke.optBoolean("ok"));
 
-            // MCP initialize + tools/list (23 tools)
+            // MCP initialize + tools/list (24 tools)
             JSONObject mcpInit = new JSONObject(httpCall("POST", base + "/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null).body);
             assertTrue(mcpInit.has("result"));
@@ -561,7 +561,7 @@ public class BydChinaDshGoTest {
             JSONObject mcpList = new JSONObject(httpCall("POST", base + "/mcp",
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", null).body);
             JSONArray tools = mcpList.getJSONObject("result").getJSONArray("tools");
-            assertEquals(23, tools.length());
+            assertEquals(24, tools.length());
 
             // Verify byd_telemetry_push schema exposes NO raw url parameter
             JSONObject pushSchema = null;
@@ -812,8 +812,8 @@ public class BydChinaDshGoTest {
 
     @Test
     public void testWave2ToolsSafetyGateOfflineIntentsAndViews() throws Exception {
-        assertEquals(23, DshGoVehicleTools.TOOL_NAMES.length);
-        assertEquals(23, DshGoVehicleTools.toolSchemas().length());
+        assertEquals(24, DshGoVehicleTools.TOOL_NAMES.length);
+        assertEquals(24, DshGoVehicleTools.toolSchemas().length());
 
         // byd_telemetry_push schema excludes raw url and strips any passed url key
         DshGoSafetyGate gate = new DshGoSafetyGate(1000L);
@@ -942,7 +942,7 @@ public class BydChinaDshGoTest {
 
         JSONObject su = DshGoRealtimeClient.buildSessionUpdateJson("你是大肥鱼", DshGoVehicleTools.toolSchemas(), "qingchun");
         assertEquals("session.update", su.optString("type"));
-        assertEquals(23, su.getJSONObject("session").getJSONArray("tools").length());
+        assertEquals(24, su.getJSONObject("session").getJSONArray("tools").length());
     }
 
     // ───────────────────────── 19. HanSpace 2.0: CockpitLayoutSpec ─────────────────────────
@@ -1221,7 +1221,7 @@ public class BydChinaDshGoTest {
         assertEquals(300, td.optInt("silence_duration_ms"));
         assertEquals(2500, td.optInt("energy_awakeness_threshold"));
         JSONArray sTools = stepSess.getJSONArray("tools");
-        assertEquals(24, sTools.length()); // 23 nested function tools + web_search
+        assertEquals(25, sTools.length()); // 24 nested function tools + web_search
         assertTrue(sTools.getJSONObject(0).has("function"));
         assertEquals("web_search", sTools.getJSONObject(sTools.length() - 1).optString("type"));
 
@@ -1229,7 +1229,7 @@ public class BydChinaDshGoTest {
                 "Pro assistant", DshGoVehicleTools.toolSchemas(), "", false, false, 200, 400, 2500);
         JSONObject oaiSess = oaiSu.getJSONObject("session");
         assertEquals("alloy", oaiSess.optString("voice"));
-        assertEquals(23, oaiSess.getJSONArray("tools").length());
+        assertEquals(24, oaiSess.getJSONArray("tools").length());
         assertFalse(oaiSess.getJSONArray("tools").getJSONObject(0).has("function"));
 
         // 3) 16k -> 24k resampling & mode normalization
@@ -2182,6 +2182,176 @@ public class BydChinaDshGoTest {
         sBad.retarget(1.0);
         for (int i = 0; i < 120; i++) sBad.step(HanMotion.SPRING_SWITCH, 0.016);
         assertTrue("Sanitized spring must still settle", sBad.isSettled());
+    }
+
+    @Test
+    public void testHanSpace430RealCarFixesAndHomeNavGuard() throws Exception {
+        // 1. NetEase dumpsys media_session parsing + notification listener list merge + lyrics scoring
+        String sampleDump = "  com.netease.cloudmusic/MediaSession (userId=0)\n"
+                + "    active=true\n"
+                + "    state=PlaybackState {state=3, position=42500, buffered position=0, speed=1.0}\n"
+                + "    metadata: size=4, description=晴天, 周杰伦, 叶惠美\n";
+        NowPlaying.Track parsedNetease = MediaWatcher.parseDumpsysMediaSession(sampleDump);
+        assertNotNull("Must parse NetEase dumpsys media_session", parsedNetease);
+        assertEquals("晴天", parsedNetease.title);
+        assertEquals("周杰伦", parsedNetease.artist);
+        assertTrue(Boolean.TRUE.equals(parsedNetease.playing));
+        assertEquals(42500L, parsedNetease.positionMs);
+
+        String mergedNl = BydAdbKeeper.mergeNotificationListenerList(
+                "com.foo/.OtherListener", "com.stradaos.hanspace/com.stradaos.hanspace.MediaListener");
+        assertTrue(mergedNl.contains("com.foo/.OtherListener"));
+        assertTrue(mergedNl.contains("com.stradaos.hanspace/com.stradaos.hanspace.MediaListener"));
+
+        String neJson = "{\"result\":{\"songs\":["
+                + "{\"id\":101,\"name\":\"晴天 (Live)\",\"artists\":[{\"name\":\"翻唱\"}]},"
+                + "{\"id\":202,\"name\":\"晴天\",\"artists\":[{\"name\":\"周杰伦\"}]}"
+                + "]}}";
+        assertEquals(202L, ChinaLyricsFetcher.parseNeteaseSearchSongId(neJson, "晴天", "周杰伦"));
+
+        // 2. Uninstall-proof HanConfigVault AES-256-GCM seal/open + tamper rejection
+        JSONObject payload = new JSONObject();
+        payload.put("dshgo_api_key", "sk-secret-vault-test-key");
+        payload.put("dshgo_realtime_api_key", "step-secret-rt-key");
+        payload.put("dshgo_mode", DshGoProviders.MODE_CAR_DSHGO);
+        String sealed = HanConfigVault.sealEnvelope(payload, "4.3.0", 1735640000000L);
+        assertFalse("Ciphertext must never expose plaintext secret", sealed.contains("sk-secret-vault-test-key"));
+        HanConfigVault.DecryptedVault opened = HanConfigVault.openEnvelope(sealed);
+        assertNotNull("Valid vault envelope must decrypt", opened);
+        assertEquals("sk-secret-vault-test-key", opened.payload.optString("dshgo_api_key"));
+        assertEquals("step-secret-rt-key", opened.payload.optString("dshgo_realtime_api_key"));
+        assertEquals("4.3.0", opened.appVersion);
+        String tampered = sealed.replace("\"v\":1", "\"v\":1").substring(0, sealed.length() - 6) + "AAAA\"}";
+        assertNull("Tampered vault ciphertext must fail GCM auth tag", HanConfigVault.openEnvelope(tampered));
+
+        // 3. Multi-mirror GitHub OTA URL rewriting, SemVer comparison & manifest parsing
+        String rawApk = "https://raw.githubusercontent.com/ra1nzzz/StradaOS/release-assets/HanSpace-4.3.0.apk";
+        assertEquals("https://fastly.jsdelivr.net/gh/ra1nzzz/StradaOS@release-assets/HanSpace-4.3.0.apk",
+                HanOtaUpdater.buildMirroredUrl(rawApk, HanOtaUpdater.MIRROR_JSDELIVR_FASTLY, ""));
+        assertEquals("https://gcore.jsdelivr.net/gh/ra1nzzz/StradaOS@release-assets/HanSpace-4.3.0.apk",
+                HanOtaUpdater.buildMirroredUrl(rawApk, HanOtaUpdater.MIRROR_JSDELIVR_GCORE, ""));
+        assertEquals("https://ghfast.top/" + rawApk,
+                HanOtaUpdater.buildMirroredUrl(rawApk, HanOtaUpdater.MIRROR_GHFAST, ""));
+        assertEquals("https://my.proxy.cn/" + rawApk,
+                HanOtaUpdater.buildMirroredUrl(rawApk, HanOtaUpdater.MIRROR_CUSTOM, "my.proxy.cn"));
+        assertTrue(HanOtaUpdater.compareSemver("4.3.0", "4.2.0") > 0);
+        assertEquals(0, HanOtaUpdater.compareSemver("4.3.0", "v4.3.0"));
+        assertTrue(HanOtaUpdater.compareSemver("4.2.9", "4.3.0") < 0);
+
+        String manifestJson = "{\"versionCode\":106,\"versionName\":\"4.3.0\",\"apkName\":\"HanSpace-4.3.0.apk\","
+                + "\"apkUrl\":\"" + rawApk + "\",\"sizeBytes\":3800000,\"sha256\":\"abcdef0123456789\","
+                + "\"changelog\":\"修复多项实车问题\"}";
+        HanOtaUpdater.ReleaseInfo rel = HanOtaUpdater.parseManifest(manifestJson);
+        assertNotNull(rel);
+        assertEquals(106, rel.versionCode);
+        assertEquals("4.3.0", rel.versionName);
+
+        // 4. StepAudio 3 Realtime benign "no ongoing" filter & strict cabin echo guard
+        assertTrue(DshGoRealtimeClient.isBenignRaceError("response_cancel_not_active", "Cancellation failed: no active response found"));
+        assertTrue(DshGoRealtimeClient.isBenignRaceError("", "no ongoing response to cancel"));
+        assertTrue(DshGoRealtimeClient.isBenignRaceError("", "Conversation already has an active response"));
+        assertFalse(DshGoRealtimeClient.isBenignRaceError("invalid_api_key", "Incorrect API key provided"));
+
+        assertTrue("Strict echo guard must always gate mic during playback",
+                DshGoVoiceEngine.shouldGateEchoFrame(true, true, 9000f, 1000f, 10));
+        assertFalse("Strict echo guard must pass mic when playback is inactive",
+                DshGoVoiceEngine.shouldGateEchoFrame(false, true, 1200f, 0f, 0));
+        assertTrue("Self-echo transcript matching recent assistant TTS must be dropped",
+                DshGoVoiceEngine.isLikelySelfEchoTranscript("已为您打开天窗", "好的，已为您打开天窗。", 1200L));
+        assertFalse("Unrelated user speech must not be dropped as self-echo",
+                DshGoVoiceEngine.isLikelySelfEchoTranscript("把空调调到21度", "好的，已为您打开天窗。", 1200L));
+
+        // 5. BYD DiLink 4.0 dynamic FID catalog resolution
+        BydAutoServiceClient.clearDynamicFidsForTest();
+        try {
+            java.util.Map<String, Integer> parsed = BydAutoServiceClient.parseFidCatalogResponse(
+                    "OK AC_TEMP_MAIN_SET=501299001 AC_POWER_SET=501299002 BAD=xyz");
+            assertEquals(2, parsed.size());
+            BydAutoServiceClient.putDynamicFids(parsed);
+            int[] cands = BydAutoServiceClient.resolveCandidateFids(
+                    new String[]{"AC_TEMP_MAIN_SET", "MISSING_SYM"}, BydAutoServiceClient.FID_W_AC_TEMP_MAIN);
+            assertEquals("Firmware-native FID must come first", 501299001, cands[0]);
+            assertEquals("Compiled fallback FID must remain second", BydAutoServiceClient.FID_W_AC_TEMP_MAIN, cands[1]);
+        } finally {
+            BydAutoServiceClient.clearDynamicFidsForTest();
+        }
+
+        // 6. Media control offline intents (bare 播放 / 播放音乐 / 下一首 / 恢复网易云播放)
+        DshGoOfflineIntent.IntentCall mPlay = DshGoOfflineIntent.match("播放");
+        assertNotNull(mPlay);
+        assertEquals("car_media_control", mPlay.toolName);
+        assertEquals("play", mPlay.args.optString("action"));
+
+        DshGoOfflineIntent.IntentCall mPlayMusic = DshGoOfflineIntent.match("播放音乐");
+        assertNotNull(mPlayMusic);
+        assertEquals("car_media_control", mPlayMusic.toolName);
+
+        DshGoOfflineIntent.IntentCall mNext = DshGoOfflineIntent.match("下一首");
+        assertNotNull(mNext);
+        assertEquals("car_media_control", mNext.toolName);
+        assertEquals("next", mNext.args.optString("action"));
+
+        DshGoOfflineIntent.IntentCall mResumeNe = DshGoOfflineIntent.match("恢复网易云播放");
+        assertNotNull(mResumeNe);
+        assertEquals("car_media_control", mResumeNe.toolName);
+
+        // 7. DiLink zero-GMS WAV builder, cloud ASR spec & Car+DSH-Go mode + 24th tool
+        byte[] pcm = new byte[640];
+        byte[] wav = DshGoProviders.buildWav16kMono(pcm, pcm.length);
+        assertEquals(640 + 44, wav.length);
+        assertEquals('R', (char) wav[0]);
+        assertEquals('I', (char) wav[1]);
+        assertEquals('W', (char) wav[8]);
+        assertEquals('E', (char) wav[11]);
+
+        DshGoProviders.Config asrCfg = new DshGoProviders.Config();
+        asrCfg.mode = DshGoProviders.MODE_CAR_DSHGO;
+        asrCfg.realtimeApiKey = "step-key-123";
+        assertTrue(asrCfg.isCarDshGo());
+        assertTrue(DshGoProviders.hasCloudAsrConfig(asrCfg));
+        String[] asrSpec = DshGoProviders.resolveCloudAsrSpec(asrCfg);
+        assertNotNull(asrSpec);
+        assertEquals("stepaudio-2.5-asr", asrSpec[2]);
+
+        JSONObject dshToolRes = new DshGoVehicleTools.DemoAdapter().delegateToDshGo(
+                new JSONObject().put("task", "帮我整理明天的日程"));
+        assertTrue(dshToolRes.optBoolean("ok"));
+
+        // 8. AutoNavi HUD ETA synthesis & notification TBT fallback
+        assertEquals("剩 12.5km · 25分钟", ChinaCarNav.formatRemainSummary(12500, 1500));
+        assertTrue(ChinaCarNav.isKnownNavPackage("com.byd.automap"));
+        assertTrue(ChinaCarNav.isKnownNavPackage("com.autonavi.amapauto"));
+        assertTrue(ChinaCarNav.isKnownNavPackage("com.autonavi.minimap"));
+        ChinaCarNav.HudState notifHud = ChinaCarNav.parseNavNotification(
+                "com.autonavi.amapauto", "前方 300米 右转进入深南大道", "剩余 12.5公里 25分钟", "", true);
+        assertNotNull("Must parse AutoNavi ongoing nav notification", notifHud);
+        assertTrue(notifHud.navigating);
+        assertEquals("→", notifHud.maneuverArrow);
+        assertEquals(300, notifHud.segRemainDisM);
+        assertEquals("深南大道", notifHud.nextRoadName);
+        assertTrue(notifHud.etaText.contains("12.5公里"));
+
+        // 9. BYD DiLink + 布丁桌面 (com.sfcar.launcher) HOME return guard
+        assertTrue(NotifArt.isHomeKeyReason("homekey"));
+        assertTrue(NotifArt.isHomeKeyReason("HOMEKEY"));
+        assertFalse(NotifArt.isHomeKeyReason("recentapps"));
+        assertTrue("Must recognize Pudding Launcher package", NotifArt.isKnownCarLauncherPackage("com.sfcar.launcher"));
+        assertTrue("Must recognize BYD factory launcher", NotifArt.isKnownCarLauncherPackage("com.byd.launchermap"));
+        assertFalse("Must never treat HanSpace itself as external launcher", NotifArt.isKnownCarLauncherPackage("com.stradaos.hanspace"));
+        assertTrue(NotifArt.isTransientOverlayClass("android.widget.Toast$TN"));
+        assertFalse("FrameLayout window of Pudding Launcher must NOT be ignored as transient overlay",
+                NotifArt.isTransientOverlayClass("android.widget.FrameLayout"));
+
+        java.util.Set<String> emptySet = java.util.Collections.<String>emptySet();
+        assertTrue("Pudding Launcher window must trigger HOME return even with FrameLayout class",
+                NotifArt.shouldInterceptHomeWindow("com.sfcar.launcher", "android.widget.FrameLayout",
+                        "com.stradaos.hanspace", emptySet, emptySet, -1L));
+        assertTrue("Unknown BYD-repackaged launcher must auto-learn right after homekey",
+                NotifArt.shouldInterceptHomeWindow("com.custom.pudding.byd", "android.widget.FrameLayout",
+                        "com.stradaos.hanspace", emptySet, emptySet, 400L));
+        assertFalse("AutoNavi must NOT be intercepted as launcher right after homekey",
+                NotifArt.shouldInterceptHomeWindow("com.byd.automap", "com.autonavi.auto.MainMapActivity",
+                        "com.stradaos.hanspace", emptySet, emptySet, 400L));
     }
 
     private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,

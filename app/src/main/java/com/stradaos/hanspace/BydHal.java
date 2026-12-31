@@ -593,6 +593,69 @@ public final class BydHal {
 
     // ───────────────────────── 空调控制 ─────────────────────────
 
+    private static final String[] FID_SYMS_AC_POWER = {"AC_POWER_STATE_SET", "AC_START_STATE_SET", "AC_POWER_SET"};
+    private static final String[] FID_SYMS_AC_CTRL_MODE = {"AC_CTRL_MODE_SET"};
+    private static final String[] FID_SYMS_AC_TEMP_MAIN = {"AC_TEMP_MAIN_SET", "AC_TEMPRATURE_MAIN_SET", "AC_DRIVER_TEMP_SET", "AC_TEMP_LEFT_SET"};
+    private static final String[] FID_SYMS_AC_TEMP_DEPUTY = {"AC_TEMP_DEPUTY_SET", "AC_TEMPRATURE_DEPUTY_SET", "AC_PASSENGER_TEMP_SET", "AC_TEMP_RIGHT_SET"};
+    private static final String[] FID_SYMS_AC_WIND_LEVEL = {"AC_WIND_LEVEL_SET"};
+    private static final String[] FID_SYMS_AC_WIND_MODE = {"AC_WIND_MODE_SET"};
+    private static final String[] FID_SYMS_AC_CYCLE_MODE = {"AC_CYCLE_MODE_SET"};
+    private static final String[] FID_SYMS_AC_DEFROST_F = {"AC_DEFROST_FRONT_STATE_SET", "AC_DEFROST_STATE_FRONT_SET"};
+    private static final String[] FID_SYMS_AC_DEFROST_R = {"AC_DEFROST_REAR_STATE_SET", "AC_DEFROST_STATE_REAR_SET"};
+    private static final String[] FID_SYMS_AC_FLOW_ONLY = {"AC_VENTILATION_STATE_SET"};
+
+    private static BydAutoServiceClient.WriteResult writeAcCandidateFids(Context c, String[] syms, int fallbackFid, int val, String label) {
+        int[] cands = BydAutoServiceClient.resolveCandidateFids(syms, fallbackFid);
+        BydAutoServiceClient.WriteResult last = null;
+        for (int i = 0; i < cands.length; i++) {
+            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                c, BydAutoServiceClient.DEV_AC, cands[i], val, label);
+            last = wr;
+            if (wr.ok && wr.status > 0) return wr;
+        }
+        return last;
+    }
+
+    private static Integer readAcTempLive(Context c, int zone) {
+        if (BydAutoServiceClient.isConnected()) {
+            int readFid = zone == 2
+                ? BydAutoServiceClient.resolveFid("AC_TEMP_DEPUTY", 0)
+                : BydAutoServiceClient.resolveFid("AC_TEMP_MAIN", BydAutoServiceClient.FID_R_AC_TEMP);
+            if (readFid != 0) {
+                Integer v = BydAutoServiceClient.readInt(c, BydAutoServiceClient.DEV_AC, readFid);
+                if (v != null && v.intValue() >= 15 && v.intValue() <= 35) return v;
+            }
+        }
+        Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
+        if (dev != null) {
+            Integer v = readAcTemp(dev, zone);
+            if (v != null && v.intValue() >= 15 && v.intValue() <= 35) return v;
+        }
+        return null;
+    }
+
+    private static Boolean readAcPowerLive(Context c) {
+        if (BydAutoServiceClient.isConnected()) {
+            int readFid = BydAutoServiceClient.resolveFid("AC_POWER_STATE", BydAutoServiceClient.FID_R_AC_STATUS);
+            Integer st = BydAutoServiceClient.readInt(c, BydAutoServiceClient.DEV_AC, readFid);
+            if (st != null && (st.intValue() == 0 || st.intValue() == 1)) {
+                return Boolean.valueOf(st.intValue() == 1);
+            }
+        }
+        Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
+        if (dev != null) {
+            Integer st = decInt(BydReflect.callInt(dev, DEV_AC, "getAcStartState", null));
+            if (st != null && (st.intValue() == 0 || st.intValue() == 1)) {
+                return Boolean.valueOf(st.intValue() == 1);
+            }
+        }
+        return null;
+    }
+
+    private static void sleepQuiet(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException ignored) { }
+    }
+
     public static OpResult setAcPower(Context c, boolean on) {
         String okMsg = on ? "空调已开启" : "空调已关闭";
         if (isDemoMode(c)) {
@@ -600,9 +663,14 @@ public final class BydHal {
             return finishDemo(c, okMsg + "（演示）");
         }
         if (BydAutoServiceClient.ensureConnected(c)) {
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_POWER, on ? 1 : 0, okMsg + " (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            BydAutoServiceClient.WriteResult wr = writeAcCandidateFids(
+                c, FID_SYMS_AC_POWER, BydAutoServiceClient.FID_W_AC_POWER, on ? 1 : 0, okMsg + " (Shizuku)");
+            if (wr != null && wr.ok && wr.status > 0) return OpResult.ok(wr.message);
+            if (wr != null && wr.ok && wr.status == 0) {
+                sleepQuiet(180L);
+                Boolean cur = readAcPowerLive(c);
+                if (cur != null && cur.booleanValue() == on) return OpResult.ok(wr.message);
+            }
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
@@ -636,9 +704,9 @@ public final class BydHal {
             return finishDemo(c, (m == 0 ? "空调切至自动模式" : "空调切至手动模式") + "（演示）");
         }
         if (BydAutoServiceClient.ensureConnected(c)) {
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_CTRL_MODE, m, okMsg + " (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            BydAutoServiceClient.WriteResult wr = writeAcCandidateFids(
+                c, FID_SYMS_AC_CTRL_MODE, BydAutoServiceClient.FID_W_AC_CTRL_MODE, m, okMsg + " (Shizuku)");
+            if (wr != null && wr.ok && wr.status > 0) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
@@ -659,20 +727,74 @@ public final class BydHal {
             }
             return finishDemo(c, okMsg + "（演示）");
         }
+
+        // On 2022 BYD Han DM-i DiLink 4.0:
+        // 1) If AC is OFF, HVAC ECU often ignores temp writes until AC is powered ON.
+        // 2) autoservice FIDs vary across DiLink 4.0 vs 5.0; status=0 means accepted no-op!
+        //    Always try firmware-resolved BYDAutoFeatureIds FIDs first, verify live readback,
+        //    fall back to BYDAutoAcDevice.setAcTemperature(...), and NEVER falsely claim OK.
+        BydAutoServiceClient.WriteResult lastWr = null;
         if (BydAutoServiceClient.ensureConnected(c)) {
-            int fid = z == 2 ? BydAutoServiceClient.FID_W_AC_TEMP_DEPUTY : BydAutoServiceClient.FID_W_AC_TEMP_MAIN;
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, fid, t, okMsg + " (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            Boolean powerNow = readAcPowerLive(c);
+            if (Boolean.FALSE.equals(powerNow)) {
+                writeAcCandidateFids(c, FID_SYMS_AC_POWER, BydAutoServiceClient.FID_W_AC_POWER, 1, "开启空调");
+                sleepQuiet(180L);
+            }
+            String[] syms = (z == 2) ? FID_SYMS_AC_TEMP_DEPUTY : FID_SYMS_AC_TEMP_MAIN;
+            int fallbackFid = (z == 2) ? BydAutoServiceClient.FID_W_AC_TEMP_DEPUTY : BydAutoServiceClient.FID_W_AC_TEMP_MAIN;
+            int[] cands = BydAutoServiceClient.resolveCandidateFids(syms, fallbackFid);
+            for (int i = 0; i < cands.length; i++) {
+                BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
+                    c, BydAutoServiceClient.DEV_AC, cands[i], t, okMsg + " (Shizuku)");
+                lastWr = wr;
+                if (wr.ok) {
+                    sleepQuiet(220L);
+                    Integer after = readAcTempLive(c, z);
+                    if (after != null && Math.abs(after.intValue() - t) <= 1) {
+                        return OpResult.ok(okMsg + "（实测已生效）");
+                    }
+                    // If readback unavailable AND autoservice returned status > 0 (real action, not 0 no-op), accept.
+                    if (after == null && wr.status > 0) {
+                        return OpResult.ok(wr.message);
+                    }
+                }
+            }
         }
+
+        // Path B: BYDAutoAcDevice reflection (works directly on DiLink 4.0 firmwares with AC permission).
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
+        if (dev != null) {
+            boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcTemperature",
+                new Class<?>[]{int.class, int.class, int.class, int.class},
+                Integer.valueOf(z), Integer.valueOf(t), Integer.valueOf(SOURCE_APP), Integer.valueOf(1));
+            if (!ok && z == 1 && !BydReflect.isPermissionDenied(DEV_AC)) {
+                // Some Han DM-i builds accept AREA_MAIN_DEPUTY = 0 when dual-zone sync is active.
+                ok = BydReflect.callCommand(dev, DEV_AC, "setAcTemperature",
+                    new Class<?>[]{int.class, int.class, int.class, int.class},
+                    Integer.valueOf(0), Integer.valueOf(t), Integer.valueOf(SOURCE_APP), Integer.valueOf(1));
+            }
+            if (ok) {
+                sleepQuiet(200L);
+                Integer after = readAcTempLive(c, z);
+                if (after == null || Math.abs(after.intValue() - t) <= 1) {
+                    return OpResult.ok(okMsg);
+                }
+            }
+        }
+
+        // Honest failure reporting: explain clearly if autoservice accepted no-op (status=0) or readback stayed unchanged.
+        Integer curTemp = readAcTempLive(c, z);
+        if (curTemp != null && Math.abs(curTemp.intValue() - t) <= 1) {
+            return OpResult.ok(okMsg);
+        }
+        if (lastWr != null) {
+            String detail = "空调调温未生效（目标 " + t + "°C"
+                + (curTemp != null ? ("，车机当前仍为 " + curTemp + "°C") : "")
+                + "，fid=" + lastWr.usedFid + " status=" + lastWr.status + "）";
+            return OpResult.fail(detail, false);
+        }
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
-        // Official BYDAutoAcDevice signature strictly takes 4 ints: (zone, value, source, unit).
-        // Do NOT fall back to a bogus 3-int overload (which overwrote SecurityException with "未找到方法").
-        boolean ok = BydReflect.callCommand(dev, DEV_AC, "setAcTemperature",
-            new Class<?>[]{int.class, int.class, int.class, int.class},
-            Integer.valueOf(z), Integer.valueOf(t), Integer.valueOf(SOURCE_APP), Integer.valueOf(1));
-        return fromReflect(DEV_AC, ok, okMsg);
+        return fromReflect(DEV_AC, false, okMsg);
     }
 
     public static OpResult setAcWindLevel(Context c, int level) {
@@ -687,10 +809,9 @@ public final class BydHal {
             return finishDemo(c, okMsg + "（演示）");
         }
         if (BydAutoServiceClient.ensureConnected(c)) {
-            // Bypasses BYD SDK's broken setAcWindLevel() on DiLink 4.0 by writing fid 501219340 directly
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_WIND_LEVEL, lv, okMsg + " (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            BydAutoServiceClient.WriteResult wr = writeAcCandidateFids(
+                c, FID_SYMS_AC_WIND_LEVEL, BydAutoServiceClient.FID_W_AC_WIND_LEVEL, lv, okMsg + " (Shizuku)");
+            if (wr != null && wr.ok && wr.status > 0) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
@@ -706,9 +827,9 @@ public final class BydHal {
             return finishDemo(c, "吹风模式已切换（演示）");
         }
         if (BydAutoServiceClient.ensureConnected(c)) {
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_WIND_MODE, m, "吹风模式已切换 (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            BydAutoServiceClient.WriteResult wr = writeAcCandidateFids(
+                c, FID_SYMS_AC_WIND_MODE, BydAutoServiceClient.FID_W_AC_WIND_MODE, m, "吹风模式已切换 (Shizuku)");
+            if (wr != null && wr.ok && wr.status > 0) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
@@ -725,9 +846,9 @@ public final class BydHal {
             return finishDemo(c, okMsg + "（演示）");
         }
         if (BydAutoServiceClient.ensureConnected(c)) {
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_CYCLE_MODE, mode, okMsg + " (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            BydAutoServiceClient.WriteResult wr = writeAcCandidateFids(
+                c, FID_SYMS_AC_CYCLE_MODE, BydAutoServiceClient.FID_W_AC_CYCLE_MODE, mode, okMsg + " (Shizuku)");
+            if (wr != null && wr.ok && wr.status > 0) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
@@ -748,10 +869,10 @@ public final class BydHal {
             return finishDemo(c, okMsg + "（演示）");
         }
         if (BydAutoServiceClient.ensureConnected(c)) {
+            String[] syms = front ? FID_SYMS_AC_DEFROST_F : FID_SYMS_AC_DEFROST_R;
             int fid = front ? BydAutoServiceClient.FID_W_AC_DEFROST_FRONT : BydAutoServiceClient.FID_W_AC_DEFROST_REAR;
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, fid, state, okMsg + " (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            BydAutoServiceClient.WriteResult wr = writeAcCandidateFids(c, syms, fid, state, okMsg + " (Shizuku)");
+            if (wr != null && wr.ok && wr.status > 0) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");
@@ -768,9 +889,9 @@ public final class BydHal {
             return finishDemo(c, okMsg + "（演示）");
         }
         if (BydAutoServiceClient.ensureConnected(c)) {
-            BydAutoServiceClient.WriteResult wr = BydAutoServiceClient.writeInt(
-                c, BydAutoServiceClient.DEV_AC, BydAutoServiceClient.FID_W_AC_FLOW_ONLY, on ? 1 : 0, okMsg + " (Shizuku)");
-            if (wr.ok) return OpResult.ok(wr.message);
+            BydAutoServiceClient.WriteResult wr = writeAcCandidateFids(
+                c, FID_SYMS_AC_FLOW_ONLY, BydAutoServiceClient.FID_W_AC_FLOW_ONLY, on ? 1 : 0, okMsg + " (Shizuku)");
+            if (wr != null && wr.ok && wr.status > 0) return OpResult.ok(wr.message);
         }
         Object dev = BydReflect.getDeviceInstance(c, DEV_AC);
         if (dev == null) return devUnavailable(DEV_AC, "空调设备");

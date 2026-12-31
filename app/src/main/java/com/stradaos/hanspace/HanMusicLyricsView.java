@@ -76,6 +76,7 @@ public class HanMusicLyricsView extends LinearLayout {
     private String realArtist = "";
     private String realSource = "";
     private String realLyricSource = "";
+    private String realLiveLyric = "";
     private Bitmap realArt;
     private boolean realPlaying;
     private long realPosMs;
@@ -231,6 +232,16 @@ public class HanMusicLyricsView extends LinearLayout {
         applyTheme();
     }
 
+    public void updateLiveLyric(String line) {
+        String s = safeTrim(line);
+        if (s.equals(realLiveLyric)) return;
+        realLiveLyric = s;
+        if (!demoActive && realLyrics.isEmpty()) {
+            lyricsCanvas.invalidate();
+            publishToOverlayBus();
+        }
+    }
+
     public void updateTrack(String title, String artist, String source, Bitmap art,
                             boolean playing, long posMs, long durMs) {
         String newTitle = safeTrim(title);
@@ -238,6 +249,14 @@ public class HanMusicLyricsView extends LinearLayout {
         String newKey = ChinaLyricsFetcher.cacheKey(newTitle, newArtist);
         boolean trackChanged = !newKey.equals(activeFetchKey);
         boolean artChanged = art != realArt;
+
+        // If user previously tapped demo preview and a real player starts playing, yield to real track.
+        if (demoActive && playing && newTitle.length() > 0) {
+            demoActive = false;
+            demoPlaying = false;
+            accentColor = extractedAmbient;
+            cachedGlowColor = 0;
+        }
 
         realTitle = newTitle;
         realArtist = newArtist;
@@ -261,6 +280,7 @@ public class HanMusicLyricsView extends LinearLayout {
             activeFetchKey = newKey;
             realLyrics = Collections.emptyList();
             realLyricSource = "";
+            realLiveLyric = "";
             if (newTitle.length() > 0) {
                 final String expectedKey = newKey;
                 ChinaLyricsFetcher.fetchAsync(getContext(), newTitle, newArtist,
@@ -592,8 +612,9 @@ public class HanMusicLyricsView extends LinearLayout {
         lyricsMetaTv.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!demoActive && Build.VERSION.SDK_INT >= 21 && !MediaWatcher.hasNotificationAccess(getContext())) {
-                    openNotificationListenerSettings();
+                if (!demoActive && Build.VERSION.SDK_INT >= 21 && !MediaWatcher.hasNotificationAccess(getContext())
+                        && realTitle.length() == 0) {
+                    enableOrOpenNotificationAccess();
                 } else {
                     toggleDemoPreview();
                 }
@@ -656,12 +677,18 @@ public class HanMusicLyricsView extends LinearLayout {
                         toggleDemoPreview();
                         return;
                     }
+                    if (Build.VERSION.SDK_INT >= 21 && !MediaWatcher.hasNotificationAccess(getContext())) {
+                        MediaWatcher.tryAutoEnableNotificationAccess(getContext(), null);
+                    }
                     try {
                         String[] pkgs = ChinaCarMedia.resolveAliasPackages(key);
                         android.content.pm.PackageManager pm = getContext().getPackageManager();
                         for (int j = 0; j < pkgs.length; j++) {
                             Intent li = pm.getLaunchIntentForPackage(pkgs[j]);
                             if (li != null) {
+                                android.content.SharedPreferences.Editor ed = HanPrefs.edit(getContext());
+                                if (ed != null) ed.putString("music_app", pkgs[j]).apply();
+                                NotifArt.noteLaunch(li);
                                 getContext().startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                                 return;
                             }
@@ -674,6 +701,20 @@ public class HanMusicLyricsView extends LinearLayout {
             sheet.addSection(row, i == 0 ? 0 : 8);
         }
         sheet.show();
+    }
+
+    private void enableOrOpenNotificationAccess() {
+        final Context c = getContext();
+        if (Build.VERSION.SDK_INT >= 21 && MediaWatcher.tryAutoEnableNotificationAccess(c, new Runnable() {
+            @Override
+            public void run() {
+                updateLyricsMetaLabel();
+            }
+        })) {
+            Toast.makeText(c, "已自动开启媒体通知同步，切回播放后自动显示歌名与歌词", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        openNotificationListenerSettings();
     }
 
     private void openNotificationListenerSettings() {
@@ -763,7 +804,8 @@ public class HanMusicLyricsView extends LinearLayout {
             return;
         }
         titleTv.setText(realTitle.length() > 0 ? realTitle : "未在播放");
-        artistTv.setText(realArtist.length() > 0 ? realArtist : "轻点选择音源 · 汽水 / QQ / 网易云");
+        artistTv.setText(realArtist.length() > 0 ? realArtist
+                : (realTitle.length() > 0 ? formatSourceLabel(realSource) : "轻点选择音源 · 汽水 / QQ / 网易云"));
         coverView.setArtwork(realArt, false);
         coverView.setPlaying(realPlaying);
         playBtn.setPlaying(realPlaying);
@@ -781,8 +823,12 @@ public class HanMusicLyricsView extends LinearLayout {
             HanLyricsOverlayBus.publish(DEMO_TITLE, DEMO_ARTIST, DEMO_SOURCE, demoPlaying,
                 currentPositionMs(), DEMO_DURATION_MS, accentColor, demoLyrics);
         } else {
+            List<ChinaCarMedia.LrcLine> linesForBus = realLyrics;
+            if ((linesForBus == null || linesForBus.isEmpty()) && realLiveLyric.length() > 0) {
+                linesForBus = Collections.singletonList(new ChinaCarMedia.LrcLine(0L, realLiveLyric));
+            }
             HanLyricsOverlayBus.publish(realTitle, realArtist, realSource, realPlaying,
-                currentPositionMs(), realDurMs, accentColor, realLyrics);
+                currentPositionMs(), realDurMs, accentColor, linesForBus);
         }
     }
 
@@ -792,7 +838,7 @@ public class HanMusicLyricsView extends LinearLayout {
             lyricsMetaTv.setTextColor(lightMode ? 0xFF6A81A2 : 0x99CFE6FA);
             return;
         }
-        if (Build.VERSION.SDK_INT >= 21 && !MediaWatcher.hasNotificationAccess(getContext())) {
+        if (realTitle.length() == 0 && Build.VERSION.SDK_INT >= 21 && !MediaWatcher.hasNotificationAccess(getContext())) {
             lyricsMetaTv.setText("开启媒体同步 ▸");
             lyricsMetaTv.setTextColor(HanSpace.SAPPHIRE);
             return;
@@ -1587,11 +1633,20 @@ public class HanMusicLyricsView extends LinearLayout {
                 canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, barPaint);
             }
 
-            textPaint.setTextSize(spPx(10.5f));
-            textPaint.setTypeface(Typeface.DEFAULT);
-            textPaint.setColor(light ? 0xFF567093 : 0x99CFE6FA);
-            String hint = realTitle.length() > 0 ? "暂无同步歌词" : "轻点试听滚动歌词";
-            canvas.drawText(hint, w * 0.5f, midY + maxBarH * 0.5f + dp(20), textPaint);
+            if (!demoActive && realLiveLyric.length() > 0) {
+                float pxSize = spPx(12.5f);
+                String live = fitText(realLiveLyric, w - dp(10), pxSize, true);
+                textPaint.setTextSize(pxSize);
+                textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                textPaint.setColor(light ? 0xFF0A214A : 0xFFFFFFFF);
+                canvas.drawText(live, w * 0.5f, midY + maxBarH * 0.5f + dp(22), textPaint);
+            } else {
+                textPaint.setTextSize(spPx(10.5f));
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setColor(light ? 0xFF567093 : 0x99CFE6FA);
+                String hint = realTitle.length() > 0 ? "暂无同步歌词" : "轻点试听滚动歌词";
+                canvas.drawText(hint, w * 0.5f, midY + maxBarH * 0.5f + dp(20), textPaint);
+            }
         }
 
         private String fitText(String raw, float maxW, float pxSize, boolean bold) {

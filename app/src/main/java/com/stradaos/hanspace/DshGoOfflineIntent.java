@@ -319,16 +319,19 @@ public final class DshGoOfflineIntent {
         }
 
         // 10. Media controls & music playback.
-        if (containsAny(lower, "下一首", "切歌", "换一首")) {
+        if (containsAny(lower, "下一首", "下一曲", "切歌", "换一首", "换首歌", "跳过这首")) {
             return call("car_media_control", obj("action", "next"), "下一首");
         }
-        if (containsAny(lower, "上一首")) {
+        if (containsAny(lower, "上一首", "上一曲", "重听上一首")) {
             return call("car_media_control", obj("action", "previous"), "上一首");
         }
-        if (containsAny(lower, "暂停音乐", "暂停播放", "停止播放") || lower.equals("暂停")) {
+        if (containsAny(lower, "暂停音乐", "暂停播放", "停止播放", "别放了") || lower.equals("暂停")) {
             return call("car_media_control", obj("action", "pause"), "暂停播放");
         }
-        if (containsAny(lower, "继续播放", "恢复播放")) {
+        if (containsAny(lower, "继续播放", "恢复播放", "开始播放", "恢复音乐", "继续放歌")
+                || lower.equals("播放") || lower.equals("播放音乐") || lower.equals("放音乐")
+                || lower.equals("放歌") || lower.equals("听歌") || lower.equals("听音乐")
+                || (lower.contains("恢复") && lower.contains("播放"))) {
             return call("car_media_control", obj("action", "play"), "继续播放");
         }
         if (containsAny(lower, "音量调大", "大声点", "声音大一点", "提高音量", "加音量")) {

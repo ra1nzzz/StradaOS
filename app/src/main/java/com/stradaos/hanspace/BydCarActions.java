@@ -714,6 +714,8 @@ public final class BydCarActions {
         sb.append("adb shell pm grant ").append(pkg).append(" android.permission.RECORD_AUDIO\n");
         sb.append("adb shell pm grant ").append(pkg).append(" android.permission.ACCESS_FINE_LOCATION\n");
         sb.append("adb shell pm grant ").append(pkg).append(" android.permission.ACCESS_COARSE_LOCATION\n");
+        sb.append("adb shell pm grant ").append(pkg).append(" android.permission.READ_EXTERNAL_STORAGE\n");
+        sb.append("adb shell pm grant ").append(pkg).append(" android.permission.WRITE_EXTERNAL_STORAGE\n");
         sb.append("adb shell appops set ").append(pkg).append(" SYSTEM_ALERT_WINDOW allow\n");
         sb.append("adb shell appops set ").append(pkg).append(" WRITE_SETTINGS allow\n");
         sb.append("adb shell cmd notification allow_listener ").append(pkg).append("/com.stradaos.hanspace.MediaListener\n");
