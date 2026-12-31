@@ -383,10 +383,11 @@ public class ArchitectureGovernanceTest {
         };
         BydHal.setDemoMode(true);
         BydHal.addSnapshotObserver(probe);
+        BydHal.addSnapshotObserver(probe); // duplicate registration must be idempotent
         try {
             BydHal.Snapshot s1 = BydHal.readSnapshot(null);
             assertTrue("Demo snapshot must be non-null", s1 != null);
-            assertEquals("Observer must receive exactly 1 notification", 1, calls.get());
+            assertEquals("Duplicate registration must still deliver exactly 1 notification", 1, calls.get());
 
             BydHal.removeSnapshotObserver(probe);
             BydHal.readSnapshot(null);
@@ -407,16 +408,23 @@ public class ArchitectureGovernanceTest {
         assertFalse("DshGoRuntime must not reference DshGoService",
             graph.get("DshGoRuntime").contains("DshGoService"));
 
-        // Runtime verification of active locator registration & clearing
+        // Runtime verification of active locator registration, CAS clear & non-clobbering
         DshGoRuntime prev = DshGoRuntime.getActive();
         try {
             DshGoRuntime.setActive(null);
             assertNull(DshGoRuntime.getActive());
-            DshGoRuntime probe = new DshGoRuntime(null, null);
-            DshGoRuntime.setActive(probe);
-            assertSame(probe, DshGoRuntime.getActive());
-            DshGoRuntime.setActive(null);
+            DshGoRuntime probe1 = new DshGoRuntime(null, null);
+            DshGoRuntime probe2 = new DshGoRuntime(null, null);
+            DshGoRuntime.setActive(probe1);
+            assertSame(probe1, DshGoRuntime.getActive());
+            // Clearing with a different instance must NOT wipe active runtime
+            DshGoRuntime.clearActiveIfSame(probe2);
+            assertSame(probe1, DshGoRuntime.getActive());
+            // Clearing with the matching instance clears atomically
+            DshGoRuntime.clearActiveIfSame(probe1);
             assertNull(DshGoRuntime.getActive());
+            // Mirage.boxBlur must safely ignore null bitmap
+            Mirage.boxBlur(null, 3, 2);
         } finally {
             DshGoRuntime.setActive(prev);
         }

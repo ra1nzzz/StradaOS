@@ -49,6 +49,7 @@ public final class HanModalSheet {
 
     public HanModalSheet(Context context, String title, String subtitle, boolean light,
                          float widthFraction, float heightFraction) {
+        if (context == null) throw new IllegalArgumentException("HanModalSheet requires non-null Context");
         this.ctx = context;
         this.light = light;
         DisplayMetrics dm = context.getResources().getDisplayMetrics();
@@ -196,8 +197,13 @@ public final class HanModalSheet {
         try { dialog.setOnDismissListener(listener); } catch (Throwable ignored) { }
     }
 
-    public void show() {
-        try { dialog.show(); } catch (Throwable ignored) { }
+    public boolean show() {
+        try {
+            dialog.show();
+            return dialog.isShowing();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public void dismiss() {
@@ -208,7 +214,15 @@ public final class HanModalSheet {
     public static HanModalSheet showConfirm(Context c, boolean light, String title, String message,
                                             String confirmLabel, String cancelLabel,
                                             final Runnable onConfirm, final Runnable onCancel) {
+        return showConfirm(c, light, title, message, confirmLabel, cancelLabel, true, onConfirm, onCancel);
+    }
+
+    /** Canonical Midnight-Slate confirmation modal with explicit cancelable flag set before show(). */
+    public static HanModalSheet showConfirm(Context c, boolean light, String title, String message,
+                                            String confirmLabel, String cancelLabel, boolean cancelable,
+                                            final Runnable onConfirm, final Runnable onCancel) {
         final HanModalSheet sheet = new HanModalSheet(c, title, "", light, 0.46f, 0.42f);
+        sheet.setCancelable(cancelable);
         final boolean[] decided = {false};
         TextView msgTv = tv(c, message != null ? message : "", 13.5f, HanDesignTokens.textSecondary(light), false);
         msgTv.setSingleLine(false);

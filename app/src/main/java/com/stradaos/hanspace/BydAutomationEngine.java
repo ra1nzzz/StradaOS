@@ -372,6 +372,11 @@ public final class BydAutomationEngine {
                                 appendLog(ctx, r.name + " → 用户已取消");
                             }
                         });
+                    if (!sheet.isShowing()) {
+                        handled[0] = true;
+                        appendLog(ctx, r.name + " → 需前台弹窗确认，已跳过");
+                        return;
+                    }
                     ui.postDelayed(new Runnable() {
                         public void run() {
                             if (!handled[0] && sheet.isShowing()) {

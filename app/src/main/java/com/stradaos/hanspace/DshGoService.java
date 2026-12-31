@@ -31,7 +31,9 @@ public class DshGoService extends Service {
     public static synchronized void stopService(Context ctx) {
         stopBridgeLocked();
         if (sRuntime != null) {
+            DshGoRuntime.clearActiveIfSame(sRuntime);
             sRuntime.close();
+            sRuntime = null;
         }
         sRunning = false;
         if (ctx != null) {
@@ -47,10 +49,10 @@ public class DshGoService extends Service {
         DshGoProviders.Config cfg = DshGoProviders.loadConfig(app);
         if (sRuntime == null) {
             sRuntime = new DshGoRuntime(app);
-            DshGoRuntime.setActive(sRuntime);
         } else {
             sRuntime.setConfig(cfg);
         }
+        DshGoRuntime.setActive(sRuntime);
         String bindHost = cfg.lanEnabled ? "0.0.0.0" : DshGoBridgeServer.DEFAULT_HOST;
         int port = cfg.bridgePort;
         String token = ensureTokenForConfig(app, cfg);
@@ -94,10 +96,10 @@ public class DshGoService extends Service {
         DshGoProviders.Config cfg = DshGoProviders.loadConfig(app);
         if (sRuntime == null) {
             sRuntime = new DshGoRuntime(app);
-            DshGoRuntime.setActive(sRuntime);
         } else {
             sRuntime.setConfig(cfg);
         }
+        DshGoRuntime.setActive(sRuntime);
         String bindHost = cfg.lanEnabled ? "0.0.0.0" : DshGoBridgeServer.DEFAULT_HOST;
         String token = ensureTokenForConfig(app, cfg);
         if (sBridge == null || !sBridge.isRunning()) {
@@ -137,6 +139,7 @@ public class DshGoService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        try { BydVehicleCoordinator.attach(getApplicationContext()); } catch (Throwable ignored) { }
         synchronized (DshGoService.class) {
             Net.init(getApplicationContext());
             ensureInstances(getApplicationContext());
@@ -157,7 +160,11 @@ public class DshGoService extends Service {
     public void onDestroy() {
         synchronized (DshGoService.class) {
             stopBridgeLocked();
-            if (sRuntime != null) sRuntime.close();
+            if (sRuntime != null) {
+                DshGoRuntime.clearActiveIfSame(sRuntime);
+                sRuntime.close();
+                sRuntime = null;
+            }
             sRunning = false;
         }
         super.onDestroy();

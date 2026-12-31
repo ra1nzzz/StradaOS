@@ -392,8 +392,8 @@ public final class BydHal {
     private static volatile boolean demoLoaded = false;
 
     public static void addSnapshotObserver(SnapshotObserver observer) {
-        if (observer != null && !SNAPSHOT_OBSERVERS.contains(observer)) {
-            SNAPSHOT_OBSERVERS.add(observer);
+        if (observer != null) {
+            SNAPSHOT_OBSERVERS.addIfAbsent(observer);
         }
     }
 
@@ -516,9 +516,9 @@ public final class BydHal {
         if (c != null) {
             saveSummary(c, s);
         }
-        for (int i = 0; i < SNAPSHOT_OBSERVERS.size(); i++) {
+        for (SnapshotObserver obs : SNAPSHOT_OBSERVERS) {
             try {
-                SNAPSHOT_OBSERVERS.get(i).onSnapshot(c, s);
+                obs.onSnapshot(c, s);
             } catch (Throwable ignored) { }
         }
         lastSnapshot = s;

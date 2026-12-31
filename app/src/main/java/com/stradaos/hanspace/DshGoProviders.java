@@ -55,7 +55,7 @@ public final class DshGoProviders {
     public static final String PREF_NOWAKE_QUICK = "dshgo_nowake_quick";
     public static final String PREF_AUTO_DRIVE_LAYOUT = HanPrefs.KEY_AUTO_DRIVE_LAYOUT;
 
-    /** Canonical voice mode identifiers (L0 SSOT; aliased by DshGoVoiceEngine). */
+    /** Canonical voice mode identifiers (L1 SSOT; aliased by DshGoVoiceEngine). */
     public static final String VOICE_MODE_AUTO = "auto";
     public static final String VOICE_MODE_HYBRID = "hybrid";
     public static final String VOICE_MODE_REALTIME_WS = "realtime_ws";

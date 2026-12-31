@@ -203,6 +203,7 @@ public class Main extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        try { BydVehicleCoordinator.attach(getApplicationContext()); } catch (Throwable ignored) { }
         Guard.install(this);
         if (Canal.PLAY) Store.init(this);
         Guard.startWatchdog();

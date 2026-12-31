@@ -173,6 +173,12 @@ public class HanFloatingCapsuleService extends Service
     }
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        try { BydVehicleCoordinator.attach(getApplicationContext()); } catch (Throwable ignored) { }
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : ACTION_SHOW;
         if (ACTION_HIDE.equals(action) || !isEnabled(this) || !canDrawOverlay(this)) {

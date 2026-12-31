@@ -896,7 +896,7 @@ public class HanAiPilotCard extends LinearLayout {
                                 String msg = (reason != null && reason.length() > 0 ? reason : "涉及车辆安全状态变更，请驾驶员确认执行。")
                                     + "\n\n（未操作将在 " + Math.max(10, timeoutMs / 1000L) + " 秒后自动取消）";
                                 HanModalSheet sheet = HanModalSheet.showConfirm(
-                                    getContext(), light, title, msg, "确认执行", "取消",
+                                    getContext(), light, title, msg, "确认执行", "取消", false,
                                     new Runnable() {
                                         public void run() {
                                             result[0] = true;
@@ -909,8 +909,10 @@ public class HanAiPilotCard extends LinearLayout {
                                             latch.countDown();
                                         }
                                     });
-                                sheet.setCancelable(false);
                                 holder[0] = sheet;
+                                if (!sheet.isShowing()) {
+                                    latch.countDown();
+                                }
                             } catch (Throwable ignored) {
                                 latch.countDown();
                             }

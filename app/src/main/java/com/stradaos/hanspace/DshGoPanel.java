@@ -791,8 +791,8 @@ public class DshGoPanel extends FrameLayout {
             box.addView(tv("无法生成二维码：" + t.getMessage(), 13, ObdDialogs.DANGER, false));
         }
 
-        TextView info = tv("接口地址：" + endpoint + "\n"
-                + (lanOn ? "局域网配对已启用（强制 Bearer Token 鉴权）" : "仅本机回环 127.0.0.1（点击下方按钮开启局域网配对）"),
+        TextView info = tv("接口地址：" + endpoint
+                + (lanOn ? "" : "\n点击下方按钮可开启局域网配对"),
                 13, Main.TEXT, false);
         info.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);

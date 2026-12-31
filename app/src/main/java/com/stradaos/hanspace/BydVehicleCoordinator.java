@@ -2,16 +2,18 @@ package com.stradaos.hanspace;
 
 import android.content.Context;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 /**
  * L5 Composition Root for BYD vehicle domain services.
  *
  * Subscribes downstream domain consumers ({@link BydTripLedger}, {@link BydSentryTelemetry},
  * {@link BydBlindSpotController}, {@link BydAutomationEngine}) to {@link BydHal}'s snapshot bus
- * idempotently, keeping {@link BydHal} free of upward domain dependencies.
+ * idempotently across all process entry points, keeping {@link BydHal} free of upward domain dependencies.
  */
 public final class BydVehicleCoordinator {
 
-    private static volatile boolean attached = false;
+    private static final AtomicBoolean ATTACHED = new AtomicBoolean(false);
 
     private static final BydHal.SnapshotObserver DOMAIN_PIPELINE = new BydHal.SnapshotObserver() {
         @Override
@@ -38,10 +40,9 @@ public final class BydVehicleCoordinator {
 
     private BydVehicleCoordinator() { }
 
-    /** Idempotently attaches all BYD vehicle domain observers to BydHal. */
+    /** Thread-safely and idempotently attaches all BYD vehicle domain observers to BydHal. */
     public static void attach(Context ctx) {
-        if (attached) return;
-        attached = true;
+        if (!ATTACHED.compareAndSet(false, true)) return;
         BydHal.addSnapshotObserver(DOMAIN_PIPELINE);
     }
 }

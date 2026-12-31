@@ -912,7 +912,7 @@ public class HanMusicLyricsView extends LinearLayout {
     }
 
     private static int blendAlpha(int color, int alpha) {
-        return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
+        return HanDesignTokens.withAlphaByte(color, alpha);
     }
 
     private static int mixColors(int c1, int c2, float t) {

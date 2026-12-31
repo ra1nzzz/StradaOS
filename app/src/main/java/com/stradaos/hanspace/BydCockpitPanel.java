@@ -1163,11 +1163,14 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
                 else p = BydSentryTelemetry.buildWeComPayload(s, lJson, "座舱预览");
                 final String txt = p != null ? p.toString() : "{}";
                 try {
-                    HanModalSheet.showTextPreview(ctx, Main.LIGHT,
+                    HanModalSheet previewSheet = HanModalSheet.showTextPreview(ctx, Main.LIGHT,
                         "遥测报文预览 (" + whType + ")", "脱敏 JSON 负载",
                         txt, "复制", new Runnable() {
                             public void run() { copyToClipboard(txt); }
                         });
+                    if (!previewSheet.isShowing()) {
+                        toast(txt.length() > 80 ? txt.substring(0, 80) + "…" : txt);
+                    }
                 } catch (Throwable ignored) {
                     toast(txt.length() > 80 ? txt.substring(0, 80) + "…" : txt);
                 }

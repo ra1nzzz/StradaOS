@@ -20,8 +20,9 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(final Context c, Intent i) {
         if (c == null) return;
         final Context appCtx = c.getApplicationContext() != null ? c.getApplicationContext() : c;
+        try { BydVehicleCoordinator.attach(appCtx); } catch (Throwable ignored) { }
         try { BydAdbKeeper.applyOnBootOrLaunch(appCtx); } catch (Throwable ignored) { }
-        if (!appCtx.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean("boot_open", false)) {
+        if (!HanPrefs.open(appCtx).getBoolean("boot_open", false)) {
             return;
         }
         int delaySec = HanThemeWorkshop.getBootDelaySec(appCtx);

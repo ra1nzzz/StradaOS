@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -44,16 +45,23 @@ public final class DshGoRuntime {
     public static final long DEFAULT_DEADLINE_MS = 120_000L;
 
     private static final Pattern SAFE_SESSION_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
-    private static volatile DshGoRuntime sActiveRuntime;
+    private static final AtomicReference<DshGoRuntime> ACTIVE_RUNTIME = new AtomicReference<DshGoRuntime>(null);
 
     /** Registers the active singleton runtime (called by DshGoService; breaks DshGoVoiceEngine -> DshGoService cycle). */
     public static void setActive(DshGoRuntime runtime) {
-        sActiveRuntime = runtime;
+        ACTIVE_RUNTIME.set(runtime);
+    }
+
+    /** Atomically clears the active runtime only if it still points to {@code expected}. */
+    public static void clearActiveIfSame(DshGoRuntime expected) {
+        if (expected != null) {
+            ACTIVE_RUNTIME.compareAndSet(expected, null);
+        }
     }
 
     /** Returns the active runtime if initialized, or null. */
     public static DshGoRuntime getActive() {
-        return sActiveRuntime;
+        return ACTIVE_RUNTIME.get();
     }
 
     public static class BusyException extends RuntimeException {

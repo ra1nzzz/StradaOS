@@ -175,15 +175,15 @@ final class Mirage {
 
     /** Desenfoque de caja separable (horizontal y vertical) con sumas corridas; los bordes se repiten. */
     static void boxBlur(Bitmap b, int r, int passes) {
+        if (b == null || !b.isMutable() || r < 1 || passes < 1) return;
         int w = b.getWidth(), h = b.getHeight();
-        if (r < 1 || w < 2 || h < 2) return;
+        if (w < 2 || h < 2) return;
         int[] px = new int[w * h], tmp = new int[w * h];
         b.getPixels(px, 0, w, 0, 0, w, h);
         for (int p = 0; p < passes; p++) {
             blurLine(px, tmp, w, h, r, true);
             blurLine(tmp, px, w, h, r, false);
         }
-        if (!b.isMutable()) return;
         b.setPixels(px, 0, w, 0, 0, w, h);
     }
 
