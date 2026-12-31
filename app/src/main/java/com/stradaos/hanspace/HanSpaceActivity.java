@@ -594,6 +594,10 @@ public class HanSpaceActivity extends Activity {
     }
 
     private void openBydCockpit() {
+        if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) {
+            bydCockpitPanel.close();
+            return;
+        }
         if (dshGoPanel != null && dshGoPanel.isOpen()) dshGoPanel.closeNow();
         if (root == null || root.getWidth() <= 0 || scale <= 0f) return;
         // BydCockpitPanel expects raw pixel dimensions for boardW/boardH (P1 #3)
@@ -615,6 +619,10 @@ public class HanSpaceActivity extends Activity {
     }
 
     private void openDshGoPanel() {
+        if (dshGoPanel != null && dshGoPanel.isOpen()) {
+            dshGoPanel.close();
+            return;
+        }
         DshGoCarBinder.bind(this);
         DshGoService.ensureStarted(this);
         if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) bydCockpitPanel.closeNow();

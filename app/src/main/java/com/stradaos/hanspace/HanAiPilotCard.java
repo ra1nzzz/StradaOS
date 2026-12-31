@@ -133,6 +133,7 @@ public class HanAiPilotCard extends LinearLayout {
                 return true;
             }
         });
+        HanMotion.attachPressFeedback(micCornerBtn);
         header.addView(micCornerBtn, new FrameLayout.LayoutParams(px(26), px(26), Gravity.START | Gravity.CENTER_VERTICAL));
 
         LinearLayout titleCol = new LinearLayout(c);
@@ -146,6 +147,7 @@ public class HanAiPilotCard extends LinearLayout {
         titleHeaderTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { setPersona(!whalePersona); }
         });
+        HanMotion.attachPressFeedback(titleHeaderTv);
         titleCol.addView(subHeaderTv);
         LayoutParams thLp = new LayoutParams(-2, -2);
         thLp.topMargin = px(2);
@@ -165,6 +167,7 @@ public class HanAiPilotCard extends LinearLayout {
                 return true;
             }
         });
+        HanMotion.attachPressFeedback(styleCornerBtn);
         header.addView(styleCornerBtn, new FrameLayout.LayoutParams(px(26), px(26), Gravity.END | Gravity.CENTER_VERTICAL));
 
         addView(header, new LayoutParams(-1, -2));
@@ -233,16 +236,16 @@ public class HanAiPilotCard extends LinearLayout {
         String chLabel;
         int chDotCol;
         if (BydHal.isDemoMode(c)) {
-            chLabel = "演示沙盒 · 离线与语音控车就绪（点此设置）";
+            chLabel = "演示模式 · 离线与语音控车已就绪（点此设置）";
             chDotCol = HanDesignTokens.STATUS_WARN;
         } else if (BydAutoServiceClient.isConnected()) {
-            chLabel = "Shizuku 直连 · 实车控车就绪";
+            chLabel = "已直连实车 · 语音控车已就绪";
             chDotCol = HanDesignTokens.STATUS_OK;
         } else if (BydShizukuBridge.isReady(c)) {
-            chLabel = "Shizuku 已授权 · 发送指令自动直连";
+            chLabel = "Shizuku 已授权 · 发送指令自动连接实车";
             chDotCol = HanDesignTokens.STATUS_INFO;
         } else {
-            chLabel = "当前受限只读 · 点此连接 Shizuku 控空调";
+            chLabel = "当前只读预览 · 点此一键授权控车";
             chDotCol = HanDesignTokens.STATUS_WARN;
         }
         LinearLayout chRow = new LinearLayout(c);
@@ -261,6 +264,7 @@ public class HanAiPilotCard extends LinearLayout {
                 if (host != null) host.onOpenChannelSettings();
             }
         });
+        HanMotion.attachPressFeedback(chRow, HanMotion.PRESS_SCALE_CARD);
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(-1, -2);
         chLp.bottomMargin = px(12);
         sheet.getBody().addView(chRow, chLp);
@@ -284,6 +288,7 @@ public class HanAiPilotCard extends LinearLayout {
                         submitPrompt(cmd);
                     }
                 });
+                HanMotion.attachPressFeedback(btn);
                 LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, -2, 1f);
                 if (col > 0) blp.leftMargin = px(8);
                 r.addView(btn, blp);
@@ -294,7 +299,7 @@ public class HanAiPilotCard extends LinearLayout {
         }
 
         // 3. Input row (EditText + Send + Voice)
-        LinearLayout bar = new LinearLayout(c);
+        final LinearLayout bar = new LinearLayout(c);
         bar.setOrientation(HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(px(12), px(6), px(6), px(6));
@@ -316,6 +321,8 @@ public class HanAiPilotCard extends LinearLayout {
                     if (q.length() > 0) {
                         sheet.dismiss();
                         submitPrompt(q);
+                    } else {
+                        HanMotion.shakeError(bar);
                     }
                     return true;
                 }
@@ -334,10 +341,13 @@ public class HanAiPilotCard extends LinearLayout {
                 if (q.length() > 0) {
                     sheet.dismiss();
                     submitPrompt(q);
+                } else {
+                    HanMotion.shakeError(bar);
                 }
             }
         });
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-2, px(40));
+        HanMotion.attachPressFeedback(sendBtn);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-2, px(42));
         sblp.leftMargin = px(8);
         bar.addView(sendBtn, sblp);
 
@@ -351,7 +361,8 @@ public class HanAiPilotCard extends LinearLayout {
                 toggleVoice();
             }
         });
-        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(-2, px(40));
+        HanMotion.attachPressFeedback(voiceBtn);
+        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(-2, px(42));
         vblp.leftMargin = px(6);
         bar.addView(voiceBtn, vblp);
 

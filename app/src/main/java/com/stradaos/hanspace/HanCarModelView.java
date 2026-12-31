@@ -16,6 +16,7 @@ import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Toast;
@@ -123,7 +124,10 @@ public class HanCarModelView extends View {
         public void run() {
             if (!attached || getVisibility() != VISIBLE) return;
             invalidate();
-            long interval = HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.getPerfMode(getContext()));
+            boolean reduced = HanMotion.isReducedMotion(getContext());
+            long interval = reduced
+                ? (SystemClock.uptimeMillis() < bannerUntilMs ? 250L : 0L)
+                : HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.getPerfMode(getContext()));
             if (interval > 0L) {
                 postDelayed(this, Math.max(28L, interval));
             }
@@ -244,6 +248,10 @@ public class HanCarModelView extends View {
     private void showBanner(String msg) {
         this.transientBanner = msg != null ? msg : "";
         this.bannerUntilMs = SystemClock.uptimeMillis() + 2600L;
+        if (attached && getVisibility() == VISIBLE) {
+            removeCallbacks(animTick);
+            post(animTick);
+        }
     }
 
     private void playSoftChime(int tone) {
@@ -284,6 +292,7 @@ public class HanCarModelView extends View {
         if (e.getActionMasked() == MotionEvent.ACTION_UP) {
             int w = getWidth(), h = getHeight();
             if (w > 0 && h > 0) {
+                try { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Throwable ignored) { }
                 float x = e.getX(), y = e.getY();
                 if (paintChipRect.contains(x, y)) {
                     setPaintId(nextPaintId(paintId));
@@ -347,14 +356,19 @@ public class HanCarModelView extends View {
         if (w <= 0 || h <= 0) return;
 
         long now = SystemClock.uptimeMillis();
-        float t = (now - startMs) * 0.001f;
+        boolean reduced = HanMotion.isReducedMotion(getContext());
+        float t = reduced ? 0f : (now - startMs) * 0.001f;
         float dt = lastDrawMs > 0L ? Math.min(0.1f, (now - lastDrawMs) * 0.001f) : 0.033f;
         lastDrawMs = now;
 
         Boolean[] doors = snap != null ? snap.doorsOpen : null;
         for (int i = 0; i < 6; i++) {
             float target = (doors != null && i < doors.length && Boolean.TRUE.equals(doors[i])) ? 1f : 0f;
-            doorAnim[i] += (target - doorAnim[i]) * Math.min(1f, dt * 7f);
+            if (reduced) {
+                doorAnim[i] = target;
+            } else {
+                doorAnim[i] += (target - doorAnim[i]) * Math.min(1f, dt * 7f);
+            }
         }
 
         PaintSpec ps = findPaint(paintId);
@@ -457,7 +471,7 @@ public class HanCarModelView extends View {
         }
 
         // Chinese-knot ruby tail bar subtle breathing pulse
-        float tailPulse = 0.55f + 0.35f * (float) Math.sin(t * 2.0f);
+        float tailPulse = reduced ? 0.72f : (0.55f + 0.35f * (float) Math.sin(t * 2.0f));
         float tailY = bot - carH * 0.065f;
         strokeP.setColor(HanDesignTokens.withAlpha(0xFFFF2E4C, 0.32f * tailPulse));
         strokeP.setStrokeWidth(Math.max(4f, 5.2f * d));

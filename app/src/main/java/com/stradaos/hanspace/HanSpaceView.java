@@ -114,6 +114,9 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     private Weather.Now lastWx;
     private final CockpitLayoutSpec.LayoutStore store;
     private boolean released = false;
+    private int lastAcLeftTemp = 22;
+    private int lastAcRightTemp = 23;
+    private boolean lastFeatVisible = false;
 
     /** Non-interactive top horizon & bottom dock midnight-navy atmospheric scrim (Concept A). */
     private static final class MapAtmosphereScrimView extends View {
@@ -232,6 +235,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                 }
             }
         });
+        HanMotion.attachPressFeedback(clockTv);
         topBar.addView(clockTv);
 
         topBar.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -249,6 +253,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         featCapTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { openSettingsSheet(2); }
         });
+        HanMotion.attachPressFeedback(featCapTv);
         LinearLayout.LayoutParams fcLp = new LinearLayout.LayoutParams(-2, px(24));
         fcLp.rightMargin = px(8);
         topBar.addView(featCapTv, fcLp);
@@ -264,6 +269,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         bydCapWrap.setOnLongClickListener(new OnLongClickListener() {
             public boolean onLongClick(View v) { openSettingsSheet(0); return true; }
         });
+        HanMotion.attachPressFeedback(bydCapWrap);
 
         channelDot = new View(c);
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(px(6), px(6));
@@ -291,6 +297,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         moreBtn.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { openControlCenter(); }
         });
+        HanMotion.attachPressFeedback(moreBtn);
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(px(30), px(28));
         mLp.leftMargin = px(8);
         topBar.addView(moreBtn, mLp);
@@ -388,6 +395,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         acLeftValTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { openClimateSheet(); }
         });
+        HanMotion.attachPressFeedback(acLeftValTv);
         dockRow.addView(acLeftValTv, new LinearLayout.LayoutParams(px(40), px(46)));
         acChevrons[1] = addAcArrow(dockRow, HanDockIcons.IconKind.CHEVRON_R, HanSpace.AC_WARM, new OnClickListener() {
             public void onClick(View v) { stepAcTemp(1, 1); }
@@ -419,6 +427,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         voiceOrb.setOnLongClickListener(new OnLongClickListener() {
             public boolean onLongClick(View v) { aiCard.openWakeCustomizerDialog(); return true; }
         });
+        HanMotion.attachPressFeedback(voiceOrb, 0.93f);
         LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(px(46), px(46));
         orbLp.leftMargin = px(14);
         orbLp.rightMargin = px(14);
@@ -448,6 +457,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         acRightValTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { openClimateSheet(); }
         });
+        HanMotion.attachPressFeedback(acRightValTv);
         dockRow.addView(acRightValTv, new LinearLayout.LayoutParams(px(40), px(46)));
         acChevrons[3] = addAcArrow(dockRow, HanDockIcons.IconKind.CHEVRON_R, HanSpace.AC_WARM, new OnClickListener() {
             public void onClick(View v) { stepAcTemp(2, 1); }
@@ -763,15 +773,32 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         BydHal.Snapshot s = BydHal.readSnapshot(c);
         lastSnap = s;
         if (s != null) {
-            String gear = s.gear != null ? s.gear : "P";
-            String soc = s.socPct != null ? s.socPct + "%" : "—%";
-            String mode = s.driveMode != null && s.driveMode.length() > 0 ? s.driveMode : "EV";
-            bydCapTv.setText(gear + " · " + soc);
-            evBadgeTv.setText(mode);
+            boolean hasLive = s.hardwareDetected || s.demoMode || s.socPct != null;
+            if (hasLive) {
+                String gear = s.gear != null ? s.gear : "P";
+                String soc = s.socPct != null ? s.socPct + "%" : "—%";
+                String mode = s.driveMode != null && s.driveMode.length() > 0 ? s.driveMode : "EV";
+                bydCapTv.setText(gear + " · " + soc);
+                evBadgeTv.setText(mode);
+                evBadgeTv.setVisibility(VISIBLE);
+            } else {
+                bydCapTv.setText("汉 DM-i");
+                evBadgeTv.setVisibility(GONE);
+            }
             int lTemp = s.acTempLeftC != null ? s.acTempLeftC.intValue() : 22;
             int rTemp = s.acTempRightC != null ? s.acTempRightC.intValue() : lTemp;
-            acLeftValTv.setText(lTemp + "°");
-            acRightValTv.setText(rTemp + "°");
+            if (lTemp != lastAcLeftTemp) {
+                HanMotion.animateNumberStep(acLeftValTv, lTemp + "°", lTemp - lastAcLeftTemp);
+                lastAcLeftTemp = lTemp;
+            } else {
+                acLeftValTv.setText(lTemp + "°");
+            }
+            if (rTemp != lastAcRightTemp) {
+                HanMotion.animateNumberStep(acRightValTv, rTemp + "°", rTemp - lastAcRightTemp);
+                lastAcRightTemp = rTemp;
+            } else {
+                acRightValTv.setText(rTemp + "°");
+            }
             aiCard.setVehicleSpeedKmh(s.speedKmh != null ? s.speedKmh.floatValue() : 0f);
             updateAdaptiveLayout(s);
         }
@@ -802,12 +829,20 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             feat.append(HanFloatingCapsuleService.MODE_LYRICS_BAR.equals(fm) ? "悬浮词"
                 : HanFloatingCapsuleService.MODE_ASSISTIVE_BALL.equals(fm) ? "小白点" : "胶囊");
         }
-        if (feat.length() > 0) {
+        boolean featNow = feat.length() > 0;
+        if (featNow) {
             featCapTv.setText(feat.toString());
-            featCapTv.setVisibility(VISIBLE);
+            if (!lastFeatVisible) {
+                HanMotion.fadeSlideIn(featCapTv, -3f);
+            } else {
+                featCapTv.setVisibility(VISIBLE);
+            }
+        } else if (lastFeatVisible) {
+            HanMotion.fadeSlideOut(featCapTv, -3f, null);
         } else {
             featCapTv.setVisibility(GONE);
         }
+        lastFeatVisible = featNow;
         aiCard.refreshChannelPill();
         boolean dmOn = BydHal.isDemoMode(getContext());
         if (!dmOn) demoCycle = 0;
@@ -1009,7 +1044,8 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         int next = Math.max(17, Math.min(32, cur + delta));
         BydHal.OpResult r = BydHal.setAcTemp(getContext(), zone, next);
         if (r != null && !r.ok) {
-            Toast.makeText(getContext(), r.message, Toast.LENGTH_LONG).show();
+            HanMotion.shakeError(zone == 2 ? acRightValTv : acLeftValTv);
+            Toast.makeText(getContext(), r.message, Toast.LENGTH_SHORT).show();
         }
         refreshAll();
     }
@@ -1065,6 +1101,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         cell.addView(iv, new LayoutParams(px(21), px(21), Gravity.CENTER));
         cell.setOnClickListener(click);
         if (longClick != null) cell.setOnLongClickListener(longClick);
+        HanMotion.attachPressFeedback(cell);
         dockIcons[slot] = iv;
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(44), px(46));
         if (leftMarginDp > 0) lp.leftMargin = px(leftMarginDp);
@@ -1077,6 +1114,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         iv.setStrokeDp(1.9f);
         box.addView(iv, new LayoutParams(px(15), px(15), Gravity.CENTER));
         box.setOnClickListener(click);
+        HanMotion.attachPressFeedback(box);
         parent.addView(box, new LinearLayout.LayoutParams(px(26), px(46)));
         return iv;
     }

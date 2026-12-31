@@ -1976,6 +1976,7 @@ public class BydChinaDshGoTest {
         if (!srcRoot.exists()) srcRoot = new File("app/src/main/java/com/stradaos/hanspace");
         String[] zeroEmojiFiles = {
             "HanDesignTokens.java",
+            "HanMotion.java",
             "HanModalSheet.java",
             "HanCarModelView.java",
             "HanSpaceView.java",
@@ -1984,7 +1985,9 @@ public class BydChinaDshGoTest {
             "HanMapCard.java",
             "HanMusicLyricsView.java",
             "HanAiPilotCard.java",
-            "HanFloatingCapsuleService.java"
+            "HanFloatingCapsuleService.java",
+            "BydSetupWizardDialog.java",
+            "DshGoPanel.java"
         };
         for (int i = 0; i < zeroEmojiFiles.length; i++) {
             File f = new File(srcRoot, zeroEmojiFiles[i]);
@@ -1999,6 +2002,53 @@ public class BydChinaDshGoTest {
         assertTrue("Studio car PNG asset must exist: " + assetFile.getPath(), assetFile.exists());
         assertTrue("Studio car PNG must be > 50 KB", assetFile.length() > 50 * 1024);
         assertPngMagic(assetFile);
+    }
+
+    @Test
+    public void testHanMotionCurvesReduceMotionAndRhythm() {
+        // Endpoints & Apple HIG curve profiles
+        assertEquals(0f, HanMotion.EASE_OUT_EXPO.getInterpolation(0f), 0.001f);
+        assertEquals(1f, HanMotion.EASE_OUT_EXPO.getInterpolation(1f), 0.001f);
+        assertTrue("EASE_OUT_EXPO should accelerate rapidly out of rest",
+            HanMotion.EASE_OUT_EXPO.getInterpolation(0.25f) > 0.55f);
+
+        assertEquals(0f, HanMotion.EASE_OUT_FAST.getInterpolation(0f), 0.001f);
+        assertEquals(1f, HanMotion.EASE_OUT_FAST.getInterpolation(1f), 0.001f);
+        assertTrue(HanMotion.EASE_OUT_FAST.getInterpolation(0.5f) > 0.90f);
+
+        assertEquals(0f, HanMotion.EASE_IN_OUT.getInterpolation(0f), 0.001f);
+        assertEquals(0.5f, HanMotion.EASE_IN_OUT.getInterpolation(0.5f), 0.001f);
+        assertEquals(1f, HanMotion.EASE_IN_OUT.getInterpolation(1f), 0.001f);
+
+        assertEquals(0f, HanMotion.SPRING_SNAPPY.getInterpolation(0f), 0.001f);
+        assertEquals(1f, HanMotion.SPRING_SNAPPY.getInterpolation(1f), 0.001f);
+        float maxSpring = 0f;
+        for (int i = 1; i < 100; i++) {
+            float v = HanMotion.SPRING_SNAPPY.getInterpolation(i / 100f);
+            if (v > maxSpring) maxSpring = v;
+        }
+        assertTrue("SPRING_SNAPPY should have subtle overshoot in [1.00, 1.08], got " + maxSpring,
+            maxSpring >= 1.00f && maxSpring <= 1.08f);
+
+        // Rhythm discipline: exits strictly faster than entrances
+        assertTrue("Sheet exit must be faster than enter", HanMotion.DUR_EXIT < HanMotion.DUR_ENTER);
+        assertTrue("Drawer exit must be faster than enter", HanMotion.DUR_DRAWER_EXIT < HanMotion.DUR_DRAWER_ENTER);
+        assertTrue("Press-down must feel immediate (<= 110ms)", HanMotion.DUR_PRESS_DOWN <= 110L);
+
+        // System Reduce Motion & lite_static governance
+        assertTrue(HanMotion.isReducedMotion(0f, "smooth_60"));
+        assertTrue(HanMotion.isReducedMotion(0.005f, "balanced_30"));
+        assertTrue(HanMotion.isReducedMotion(1f, "lite_static"));
+        assertTrue(HanMotion.isReducedMotion(1f, " LITE_STATIC "));
+        assertFalse(HanMotion.isReducedMotion(1f, "smooth_60"));
+        assertFalse(HanMotion.isReducedMotion(1f, "balanced_30"));
+        assertFalse(HanMotion.isReducedMotion(1f, null));
+
+        // Effective duration clamping
+        assertEquals(HanMotion.DUR_REDUCED, HanMotion.effectiveDuration(240L, true));
+        assertEquals(60L, HanMotion.effectiveDuration(60L, true));
+        assertEquals(240L, HanMotion.effectiveDuration(240L, false));
+        assertEquals(0L, HanMotion.effectiveDuration(0L, true));
     }
 
     private static void assertPngMagic(java.io.File f) throws Exception {

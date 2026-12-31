@@ -37,15 +37,19 @@ public final class HanModalSheet {
     private final float d;
     private final boolean light;
     private final boolean landscape;
+    private final LinearLayout card;
     private final LinearLayout headerRow;
     private final TextView titleTv;
     private final TextView subTv;
+    private final TextView feedbackTv;
     private final LinearLayout topArea;
     private final LinearLayout contentSplit;
     private final LinearLayout leftRail;
     private final View railDivider;
     private final ScrollView scrollView;
     private final LinearLayout body;
+    private boolean dismissing = false;
+    private Runnable pendingFeedbackHide;
 
     public HanModalSheet(Context context, String title, String subtitle, boolean light,
                          float widthFraction, float heightFraction) {
@@ -68,7 +72,7 @@ public final class HanModalSheet {
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
 
-        LinearLayout card = new LinearLayout(context);
+        card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(px(22), px(18), px(22), px(18));
         card.setBackground(HanDesignTokens.roundRectPx(
@@ -108,10 +112,19 @@ public final class HanModalSheet {
         closeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { dismiss(); }
         });
+        HanMotion.attachPressFeedback(closeBtn);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(px(44), px(44));
         clp.leftMargin = px(14);
         headerRow.addView(closeBtn, clp);
         card.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
+
+        feedbackTv = tv(context, "", 12.5f, HanDesignTokens.textPrimary(light), true);
+        feedbackTv.setSingleLine(false);
+        feedbackTv.setPadding(px(14), px(9), px(14), px(9));
+        feedbackTv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(-1, -2);
+        fblp.topMargin = px(8);
+        card.addView(feedbackTv, fblp);
 
         topArea = new LinearLayout(context);
         topArea.setOrientation(LinearLayout.VERTICAL);
@@ -158,10 +171,7 @@ public final class HanModalSheet {
             win.setLayout(w, h);
             win.setGravity(Gravity.CENTER);
         }
-        card.setScaleX(0.96f);
-        card.setScaleY(0.96f);
         card.setAlpha(0f);
-        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200L).start();
     }
 
     public boolean isLandscape() { return landscape; }
@@ -197,16 +207,65 @@ public final class HanModalSheet {
         try { dialog.setOnDismissListener(listener); } catch (Throwable ignored) { }
     }
 
+    /** Non-blocking inline feedback bar inside the sheet (replaces routine floating Toasts). */
+    public void showInlineFeedback(String text, boolean ok) {
+        if (text == null || text.trim().length() == 0) return;
+        if (pendingFeedbackHide != null) {
+            feedbackTv.removeCallbacks(pendingFeedbackHide);
+            pendingFeedbackHide = null;
+        }
+        int accent = ok ? HanDesignTokens.STATUS_OK : HanDesignTokens.STATUS_WARN;
+        int bgTint = (accent & 0x00FFFFFF) | (light ? 0x1E000000 : 0x28000000);
+        int stroke = (accent & 0x00FFFFFF) | (light ? 0x55000000 : 0x66000000);
+        feedbackTv.setText(text);
+        feedbackTv.setTextColor(ok ? (light ? 0xFF14532D : 0xFFD1FAE5) : (light ? 0xFF78350F : 0xFFFEF3C7));
+        feedbackTv.setBackground(roundBg(ctx, bgTint, 12, stroke));
+        HanMotion.fadeSlideIn(feedbackTv, -5f);
+        pendingFeedbackHide = new Runnable() {
+            public void run() {
+                HanMotion.fadeSlideOut(feedbackTv, -4f, null);
+            }
+        };
+        feedbackTv.postDelayed(pendingFeedbackHide, 2800L);
+    }
+
     public boolean show() {
         try {
+            dismissing = false;
             dialog.show();
-            return dialog.isShowing();
+            if (dialog.isShowing()) {
+                HanMotion.animateSheetEnter(card);
+                return true;
+            }
+            return false;
         } catch (Throwable ignored) {
             return false;
         }
     }
 
     public void dismiss() {
+        if (dismissing) return;
+        try {
+            if (!dialog.isShowing()) {
+                dialog.dismiss();
+                return;
+            }
+            dismissing = true;
+            HanMotion.animateSheetExit(card, new Runnable() {
+                public void run() {
+                    try { dialog.dismiss(); } catch (Throwable ignored) { }
+                    dismissing = false;
+                }
+            });
+        } catch (Throwable ignored) {
+            dismissing = false;
+            try { dialog.dismiss(); } catch (Throwable ignored2) { }
+        }
+    }
+
+    public void dismissImmediate() {
+        dismissing = false;
+        card.animate().cancel();
         try { dialog.dismiss(); } catch (Throwable ignored) { }
     }
 
@@ -214,12 +273,19 @@ public final class HanModalSheet {
     public static HanModalSheet showConfirm(Context c, boolean light, String title, String message,
                                             String confirmLabel, String cancelLabel,
                                             final Runnable onConfirm, final Runnable onCancel) {
-        return showConfirm(c, light, title, message, confirmLabel, cancelLabel, true, onConfirm, onCancel);
+        return showConfirm(c, light, title, message, confirmLabel, cancelLabel, true, false, onConfirm, onCancel);
     }
 
     /** Canonical Midnight-Slate confirmation modal with explicit cancelable flag set before show(). */
     public static HanModalSheet showConfirm(Context c, boolean light, String title, String message,
                                             String confirmLabel, String cancelLabel, boolean cancelable,
+                                            final Runnable onConfirm, final Runnable onCancel) {
+        return showConfirm(c, light, title, message, confirmLabel, cancelLabel, cancelable, false, onConfirm, onCancel);
+    }
+
+    /** Canonical confirmation modal supporting destructive red primary button styling. */
+    public static HanModalSheet showConfirm(Context c, boolean light, String title, String message,
+                                            String confirmLabel, String cancelLabel, boolean cancelable, boolean destructive,
                                             final Runnable onConfirm, final Runnable onCancel) {
         final HanModalSheet sheet = new HanModalSheet(c, title, "", light, 0.46f, 0.42f);
         sheet.setCancelable(cancelable);
@@ -243,7 +309,7 @@ public final class HanModalSheet {
         btnRow.addView(neg, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
 
         TextView pos = pill(c, confirmLabel != null ? confirmLabel : "确认",
-            HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+            destructive ? HanDesignTokens.STATUS_DANGER : HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
         pos.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 decided[0] = true;
@@ -284,7 +350,10 @@ public final class HanModalSheet {
             TextView cp = pill(c, copyLabel != null ? copyLabel : "一键复制",
                 HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
             cp.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { onCopy.run(); }
+                public void onClick(View v) {
+                    onCopy.run();
+                    sheet.showInlineFeedback("已复制到剪贴板", true);
+                }
             });
             btnRow.addView(cp, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
         }
@@ -325,6 +394,7 @@ public final class HanModalSheet {
         g.setColor(bgColor);
         g.setCornerRadius(Math.round(HanDesignTokens.RADIUS_CHIP * den));
         t.setBackground(g);
+        HanMotion.attachPressFeedback(t);
         return t;
     }
 
@@ -348,6 +418,7 @@ public final class HanModalSheet {
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         box.addView(t);
+        HanMotion.attachPressFeedback(box);
         return box;
     }
 

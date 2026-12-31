@@ -21,7 +21,6 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -75,9 +74,18 @@ public class DshGoPanel extends FrameLayout {
     private final View dim;
     private final LinearLayout sheet;
     private final float sheetW;
+    private final HanMotion.DrawerDragHelper dragHelper;
 
+    private final TextView titleTv;
     private final TextView badgeTv;
+    private final TextView micBtn;
     private final TextView ttsBtn;
+    private final TextView qrBtn;
+    private final TextView setBtn;
+    private final TextView resetBtn;
+    private final FrameLayout closeBtn;
+    private final HanDockIcons.IconView closeIc;
+    private final LinearLayout composer;
     private final ScrollView scroll;
     private final LinearLayout messagesBox;
     private final EditText inputEt;
@@ -119,11 +127,6 @@ public class DshGoPanel extends FrameLayout {
         sheet = new LinearLayout(c);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(px(18), px(14), px(18), px(14));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor((HanDesignTokens.surfaceCard(HanDesignTokens.isLight()) & 0x00FFFFFF) | (HanDesignTokens.isLight() ? 0xF2000000 : 0xED000000));
-        bg.setCornerRadius(px(24));
-        bg.setStroke(Math.max(1, px(1)), HanDesignTokens.isLight() ? 0x16000000 : 0x22FFFFFF);
-        sheet.setBackground(bg);
         sheet.setClickable(true);
         LayoutParams slp = new LayoutParams(px(sheetW), -1);
         slp.gravity = left ? Gravity.LEFT : Gravity.RIGHT;
@@ -131,21 +134,8 @@ public class DshGoPanel extends FrameLayout {
         if (left) slp.leftMargin = px(12); else slp.rightMargin = px(12);
         addView(sheet, slp);
 
-        sheet.setOnTouchListener(new OnTouchListener() {
-            float x0;
-            boolean drag;
-            @Override public boolean onTouch(View v, MotionEvent e) {
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { x0 = e.getRawX(); drag = false; }
-                else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                    float dx = e.getRawX() - x0;
-                    if (Math.abs(dx) > px(28)) drag = true;
-                    if (drag) sheet.setTranslationX(left ? Math.min(0, dx) : Math.max(0, dx));
-                } else if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                    if (drag && Math.abs(sheet.getTranslationX()) > px(96)) close();
-                    else sheet.animate().translationX(0).setDuration(160).start();
-                }
-                return drag;
-            }
+        dragHelper = new HanMotion.DrawerDragHelper(sheet, dim, blur, left, new Runnable() {
+            @Override public void run() { close(); }
         });
 
         // ── Header ──
@@ -153,34 +143,35 @@ public class DshGoPanel extends FrameLayout {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(c);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(tv(I18n.t("DSHGO 智能副驾"), 20, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true));
+        titleTv = tv(I18n.t("大肥鱼智能副驾"), 20, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true);
+        titles.addView(titleTv);
         badgeTv = tv("", 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         badgeTv.setSingleLine(true);
         badgeTv.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(badgeTv);
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView micBtn = pill("语音", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+        micBtn = pill("语音", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         micBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 if (DshGoPanel.this.host != null) DshGoPanel.this.host.requestVoiceInput();
             }
         });
-        head.addView(micBtn, lp(-2, px(36), px(6), 0));
+        head.addView(micBtn, lp(-2, px(40), px(6), 0));
 
         ttsBtn = pill("播报", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         ttsBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { toggleTtsMute(); }
         });
-        head.addView(ttsBtn, lp(-2, px(36), px(6), 0));
+        head.addView(ttsBtn, lp(-2, px(40), px(6), 0));
 
-        TextView qrBtn = pill("配对", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+        qrBtn = pill("配对", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         qrBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { showPairingDialog(); }
         });
-        head.addView(qrBtn, lp(-2, px(36), px(6), 0));
+        head.addView(qrBtn, lp(-2, px(40), px(6), 0));
 
-        TextView setBtn = pill("设置", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+        setBtn = pill("设置", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         setBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 if (DshGoPanel.this.host != null) {
@@ -189,19 +180,24 @@ public class DshGoPanel extends FrameLayout {
                 }
             }
         });
-        head.addView(setBtn, lp(-2, px(36), px(6), 0));
+        head.addView(setBtn, lp(-2, px(40), px(6), 0));
 
-        TextView resetBtn = pill("清空", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+        resetBtn = pill("清空", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         resetBtn.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { resetSession(); }
+            @Override public void onClick(View v) { confirmResetSession(); }
         });
-        head.addView(resetBtn, lp(-2, px(36), px(6), 0));
+        head.addView(resetBtn, lp(-2, px(40), px(6), 0));
 
-        TextView closeBtn = pill("✕", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+        closeBtn = new FrameLayout(c);
+        closeBtn.setContentDescription("关闭");
+        closeIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.CLOSE, HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+        closeIc.setStrokeDp(1.9f);
+        closeBtn.addView(closeIc, new LayoutParams(px(18), px(18), Gravity.CENTER));
         closeBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { close(); }
         });
-        head.addView(closeBtn, lp(px(40), px(36), px(6), 0));
+        HanMotion.attachPressFeedback(closeBtn);
+        head.addView(closeBtn, lp(px(44), px(44), px(6), 0));
         sheet.addView(head);
 
         // ── Quick scene pills row ──
@@ -212,12 +208,12 @@ public class DshGoPanel extends FrameLayout {
         for (int i = 0; i < QUICK_SCENES.length; i++) {
             final String label = QUICK_SCENES[i][0];
             final String prompt = QUICK_SCENES[i][1];
-            TextView p = pill(label, HanDesignTokens.isLight() ? 0x12000000 : 0x1AFFFFFF, HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+            TextView p = pill(label, HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
             p.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13 * k * HanDesignTokens.fontScale());
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) { submitPrompt(prompt); }
             });
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, px(34));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, px(40));
             if (i > 0) plp.leftMargin = px(8);
             pillsRow.addView(p, plp);
         }
@@ -238,15 +234,12 @@ public class DshGoPanel extends FrameLayout {
         sheet.addView(scroll, scLp);
 
         // ── Bottom composer ──
-        LinearLayout composer = new LinearLayout(c);
+        composer = new LinearLayout(c);
         composer.setGravity(Gravity.CENTER_VERTICAL);
-        composer.setPadding(px(10), px(8), px(8), px(8));
-        composer.setBackground(round(HanDesignTokens.isLight() ? 0x10000000 : 0x16FFFFFF, 16));
+        composer.setPadding(px(12), px(8), px(8), px(8));
 
         inputEt = new EditText(c);
         inputEt.setHint("说点什么，比如：空调22度 / 附近快充 / 胎压多少");
-        inputEt.setHintTextColor(HanDesignTokens.textSecondary(HanDesignTokens.isLight()));
-        inputEt.setTextColor(HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         inputEt.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * k * HanDesignTokens.fontScale());
         inputEt.setBackgroundColor(Color.TRANSPARENT);
         inputEt.setSingleLine(true);
@@ -266,14 +259,55 @@ public class DshGoPanel extends FrameLayout {
         sendBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { onComposerAction(); }
         });
-        composer.addView(sendBtn, lp(-2, px(40), px(8), 0));
+        composer.addView(sendBtn, lp(-2, px(44), px(8), 0));
 
         LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(-1, -2);
         cpLp.topMargin = px(8);
         sheet.addView(composer, cpLp);
 
+        applyThemeColors();
         addWelcomeCard();
         refreshHeader();
+    }
+
+    private void applyThemeColors() {
+        boolean light = HanDesignTokens.isLight();
+        dim.setBackgroundColor(light ? 0x5AFFFFFF : 0x77000000);
+        sheet.setBackground(HanDesignTokens.roundRectPx(
+            HanDesignTokens.surfaceSheet(light), px(24),
+            HanDesignTokens.hairlineStrong(light), Math.max(1, px(1))));
+        titleTv.setTextColor(HanDesignTokens.textPrimary(light));
+        badgeTv.setTextColor(HanDesignTokens.textSecondary(light));
+        int ctrlBg = HanDesignTokens.surfaceControl(light);
+        int ctrlFg = HanDesignTokens.textPrimary(light);
+        TextView[] hdrBtns = {micBtn, ttsBtn, qrBtn, setBtn, resetBtn};
+        for (int i = 0; i < hdrBtns.length; i++) {
+            hdrBtns[i].setBackground(round(ctrlBg, 12));
+            hdrBtns[i].setTextColor(ctrlFg);
+        }
+        closeBtn.setBackground(round(ctrlBg, 22));
+        closeIc.setColor(ctrlFg);
+        composer.setBackground(HanDesignTokens.roundRectPx(
+            HanDesignTokens.surfaceCard(light), px(16),
+            HanDesignTokens.hairline(light), Math.max(1, px(1))));
+        inputEt.setHintTextColor(HanDesignTokens.textSecondary(light));
+        inputEt.setTextColor(HanDesignTokens.textPrimary(light));
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (open && dragHelper != null && dragHelper.onInterceptTouchEvent(ev)) {
+            return true;
+        }
+        return super.onInterceptTouchEvent(ev);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (open && dragHelper != null && dragHelper.onTouchEvent(ev)) {
+            return true;
+        }
+        return super.onTouchEvent(ev);
     }
 
     public boolean isOpen() {
@@ -283,6 +317,7 @@ public class DshGoPanel extends FrameLayout {
     public void open() {
         if (open) return;
         open = true;
+        applyThemeColors();
         DshGoService.ensureStarted(getContext());
         attachApprovalHandler();
         refreshHeader();
@@ -294,12 +329,8 @@ public class DshGoPanel extends FrameLayout {
         if (Build.VERSION.SDK_INT >= 21) takeShot();
         setVisibility(VISIBLE);
 
-        float from = (left ? -1 : 1) * (px(sheetW) + px(30));
-        sheet.setTranslationX(from);
-        sheet.animate().translationX(0).setDuration(240)
-                .setInterpolator(new DecelerateInterpolator(1.6f)).withLayer().start();
-        blur.animate().alpha(1f).setDuration(240).start();
-        dim.animate().alpha(1f).setDuration(240).start();
+        float travel = px(sheetW) + px(30);
+        HanMotion.animateDrawerEnter(sheet, dim, blur, left, travel, true, null);
     }
 
     public void close() {
@@ -307,13 +338,10 @@ public class DshGoPanel extends FrameLayout {
         open = false;
         hideKeyboard();
         cancelPendingApprovals();
-        float to = (left ? -1 : 1) * (px(sheetW) + px(30));
-        sheet.animate().translationX(to).setDuration(200)
-                .setInterpolator(new DecelerateInterpolator()).withLayer().start();
-        dim.animate().alpha(0f).setDuration(200).start();
-        blur.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
+        float travel = px(sheetW) + px(30);
+        HanMotion.animateDrawerExit(sheet, dim, blur, left, travel, new Runnable() {
             @Override public void run() { finishClose(); }
-        }).start();
+        });
     }
 
     public void closeNow() {
@@ -475,13 +503,32 @@ public class DshGoPanel extends FrameLayout {
             setBusy(false);
             return;
         }
-        submitPrompt(inputEt.getText() != null ? inputEt.getText().toString() : "");
+        String text = inputEt.getText() != null ? inputEt.getText().toString().trim() : "";
+        if (text.isEmpty()) {
+            HanMotion.shakeError(composer);
+            return;
+        }
+        submitPrompt(text);
     }
 
     private void setBusy(boolean b) {
         busy = b;
         sendBtn.setText(b ? "停止" : "发送");
         sendBtn.setBackground(round(b ? HanDesignTokens.STATUS_WARN : HanDesignTokens.accentColor(), 12));
+    }
+
+    private void confirmResetSession() {
+        if (messagesBox.getChildCount() <= 1 && !busy) {
+            HanMotion.pulseConfirm(resetBtn);
+            return;
+        }
+        HanModalSheet.showConfirm(getContext(), HanDesignTokens.isLight(),
+            "清空当前对话？",
+            "将清除本次会话记录并重置副驾上下文，已执行的车控设置不受影响。",
+            "清空对话", "保留", true, true,
+            new Runnable() {
+                @Override public void run() { resetSession(); }
+            }, null);
     }
 
     private void resetSession() {
@@ -497,6 +544,7 @@ public class DshGoPanel extends FrameLayout {
         }
         messagesBox.removeAllViews();
         addWelcomeCard();
+        HanMotion.animateContentSwitch(messagesBox);
     }
 
     private void attachApprovalHandler() {
@@ -597,6 +645,7 @@ public class DshGoPanel extends FrameLayout {
                         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
                         clp.bottomMargin = px(8);
                         messagesBox.addView(card, clp);
+                        HanMotion.fadeSlideIn(card, 10f);
                         main.post(tick);
                         scrollToBottom();
                     }
@@ -652,6 +701,7 @@ public class DshGoPanel extends FrameLayout {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = px(8);
         messagesBox.addView(row, lp);
+        HanMotion.fadeSlideIn(row, 8f);
     }
 
     private AssistantCard addAssistantCard() {
@@ -659,6 +709,7 @@ public class DshGoPanel extends FrameLayout {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = px(8);
         messagesBox.addView(card.root, lp);
+        HanMotion.fadeSlideIn(card.root, 8f);
         return card;
     }
 
@@ -695,8 +746,12 @@ public class DshGoPanel extends FrameLayout {
             reasonToggle.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
                     reasonExpanded = !reasonExpanded;
-                    reasonBody.setVisibility(reasonExpanded ? VISIBLE : GONE);
                     reasonToggle.setText(reasonExpanded ? "思考过程 ▾" : "思考过程 ▸");
+                    if (reasonExpanded) {
+                        HanMotion.fadeSlideIn(reasonBody, -4f);
+                    } else {
+                        HanMotion.fadeSlideOut(reasonBody, -4f, null);
+                    }
                 }
             });
 
@@ -799,8 +854,8 @@ public class DshGoPanel extends FrameLayout {
         ilp.topMargin = px(12);
         box.addView(info, ilp);
 
-        final HanModalSheet sheet = new HanModalSheet(getContext(), "DSH-Go 配对二维码",
-                lanOn ? "局域网配对已启用（强制 Bearer Token 鉴权）" : "仅本机回环 127.0.0.1", HanDesignTokens.isLight(), 0.48f, 0.66f);
+        final HanModalSheet sheet = new HanModalSheet(getContext(), "手机扫码配对",
+                lanOn ? "局域网安全配对已开启" : "当前仅限本机连接，可一键开启局域网配对", HanDesignTokens.isLight(), 0.48f, 0.66f);
         sheet.addSection(box, 0);
 
         LinearLayout btnRow = new LinearLayout(getContext());
@@ -810,7 +865,7 @@ public class DshGoPanel extends FrameLayout {
                 HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13f);
         toggleBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
-                sheet.dismiss();
+                sheet.dismissImmediate();
                 prefs.edit().putBoolean(DshGoProviders.PREF_LAN_ENABLED, !lanOn).apply();
                 DshGoService.reloadConfig(getContext());
                 refreshHeader();
@@ -824,7 +879,7 @@ public class DshGoPanel extends FrameLayout {
         copyBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 copyText("dshgo-pair", pairUrl);
-                Toast.makeText(getContext(), "已复制配对链接", Toast.LENGTH_SHORT).show();
+                sheet.showInlineFeedback("已复制配对链接到剪贴板", true);
             }
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
@@ -965,6 +1020,7 @@ public class DshGoPanel extends FrameLayout {
         t.setPadding(px(12), 0, px(12), 0);
         t.setMinWidth((int) Math.ceil(t.getPaint().measureText(s)) + px(24) + px(4));
         t.setBackground(round(bg, 12));
+        HanMotion.attachPressFeedback(t);
         return t;
     }
 

@@ -53,6 +53,7 @@ public class CockpitLayoutEngine extends FrameLayout {
     private final HanMusicLyricsView musicCard;
 
     private CockpitLayoutSpec currentSpec;
+    private String lastRenderedPresetId = null;
     private Cristal.Stage glassStage;
     private final java.util.List<View> leftSideCols = new java.util.ArrayList<View>();
     private final java.util.List<View> rightSideCols = new java.util.ArrayList<View>();
@@ -116,22 +117,34 @@ public class CockpitLayoutEngine extends FrameLayout {
     }
 
     private void applySideRetractList(java.util.List<View> cols, float dir, final boolean retracted, boolean animate) {
-        Cristal.Spring spring = new Cristal.Spring();
+        boolean reduced = HanMotion.isReducedMotion(getContext());
         for (int i = 0; i < cols.size(); i++) {
             final View v = cols.get(i);
             v.animate().cancel();
             int w = v.getWidth() > 0 ? v.getWidth() : px(300);
-            float tx = retracted ? dir * (w + px(40)) : 0f;
+            float tx = (!reduced && retracted) ? dir * (w + px(40)) : 0f;
             float alpha = retracted ? 0f : 1f;
             if (!animate) {
                 v.setTranslationX(tx);
                 v.setAlpha(alpha);
                 v.setVisibility(retracted ? INVISIBLE : VISIBLE);
+            } else if (reduced) {
+                if (!retracted) v.setVisibility(VISIBLE);
+                v.setTranslationX(0f);
+                v.animate().alpha(alpha)
+                    .setDuration(HanMotion.DUR_REDUCED)
+                    .setInterpolator(HanMotion.EASE_IN_OUT)
+                    .withEndAction(new Runnable() {
+                        public void run() {
+                            if (retracted && sideRetracted) v.setVisibility(INVISIBLE);
+                        }
+                    }).start();
             } else {
                 if (!retracted) v.setVisibility(VISIBLE);
                 v.animate().translationX(tx).alpha(alpha)
-                    .setDuration(retracted ? 340L : 400L)
-                    .setInterpolator(spring)
+                    .setDuration(retracted ? HanMotion.DUR_DRAWER_EXIT : HanMotion.DUR_DRAWER_ENTER)
+                    .setInterpolator(retracted ? HanMotion.EASE_OUT_FAST : HanMotion.EASE_OUT_EXPO)
+                    .withLayer()
                     .withEndAction(new Runnable() {
                         public void run() {
                             if (retracted && sideRetracted) v.setVisibility(INVISIBLE);
@@ -254,6 +267,11 @@ public class CockpitLayoutEngine extends FrameLayout {
                 refreshTelemetryWidgets(lastSnap, lastLedger, lastWeather, lastLunar);
             }
             updateClockText(lastClockHm, lastDateLunar);
+            String nextPresetId = spec.presetId != null ? spec.presetId : "";
+            if (lastRenderedPresetId != null && !lastRenderedPresetId.equals(nextPresetId)) {
+                HanMotion.animateContentSwitch(this);
+            }
+            lastRenderedPresetId = nextPresetId;
         } catch (Throwable t) {
             removeAllViews();
             clearDynamicRefs();
@@ -570,6 +588,7 @@ public class CockpitLayoutEngine extends FrameLayout {
                     if (host != null) host.onActuation();
                 }
             });
+            HanMotion.attachPressFeedback(toggle);
             card.addView(toggle, topLp(6));
             return card;
         }
@@ -643,6 +662,7 @@ public class CockpitLayoutEngine extends FrameLayout {
                             else host.onOpenApps();
                         }
                     });
+                    HanMotion.attachPressFeedback(b);
                     LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, -2, 1f);
                     if (col > 0) blp.leftMargin = px(6);
                     lr.addView(b, blp);
@@ -691,6 +711,7 @@ public class CockpitLayoutEngine extends FrameLayout {
                 if (host != null) host.onActuation();
             }
         });
+        HanMotion.attachPressFeedback(minus);
         TextView val = tv("22°", 14, HanSpace.textPrimary(light), true);
         val.setGravity(Gravity.CENTER);
         if (zone == 1) acLeftTv = val; else acRightTv = val;
@@ -703,6 +724,7 @@ public class CockpitLayoutEngine extends FrameLayout {
                 if (host != null) host.onActuation();
             }
         });
+        HanMotion.attachPressFeedback(plus);
         row.addView(minus, new LinearLayout.LayoutParams(px(24), px(26)));
         row.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
         row.addView(plus, new LinearLayout.LayoutParams(px(24), px(26)));
@@ -767,6 +789,7 @@ public class CockpitLayoutEngine extends FrameLayout {
     private TextView actionPill(LinearLayout parent, String text, int tint, OnClickListener onClick) {
         TextView t = miniBadge(parent, text, tint);
         t.setOnClickListener(onClick);
+        HanMotion.attachPressFeedback(t);
         return t;
     }
 

@@ -421,6 +421,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 return true;
             }
         });
+        HanMotion.attachPressFeedback(coverView, HanMotion.PRESS_SCALE_CARD);
         LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(coverBox, coverBox);
         coverLp.gravity = Gravity.CENTER_HORIZONTAL;
         coverLp.bottomMargin = dp(8);
@@ -497,6 +498,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
             }
         });
+        HanMotion.attachPressFeedback(prevBtn);
         ctrlRow.addView(prevBtn, makeCtrlLp(28, 12));
 
         playBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_PLAY_PAUSE);
@@ -507,6 +509,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
             }
         });
+        HanMotion.attachPressFeedback(playBtn, 0.92f);
         ctrlRow.addView(playBtn, makeCtrlLp(38, 12));
 
         nextBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_NEXT);
@@ -517,6 +520,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_NEXT);
             }
         });
+        HanMotion.attachPressFeedback(nextBtn);
         ctrlRow.addView(nextBtn, makeCtrlLp(28, 12));
 
         shuffleBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_SHUFFLE);
@@ -531,6 +535,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 } catch (Throwable ignored) { }
             }
         });
+        HanMotion.attachPressFeedback(shuffleBtn);
         ctrlRow.addView(shuffleBtn, makeCtrlLp(26, 10));
 
         heartBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_HEART);
@@ -545,6 +550,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 } catch (Throwable ignored) { }
             }
         });
+        HanMotion.attachPressFeedback(heartBtn);
         ctrlRow.addView(heartBtn, makeCtrlLp(26, 0));
 
         LinearLayout.LayoutParams ctrlRowLp = new LinearLayout.LayoutParams(
@@ -970,7 +976,7 @@ public class HanMusicLyricsView extends LinearLayout {
         }
 
         void tickSpin(float dtSec) {
-            if (art == null && playing) {
+            if (art == null && playing && !HanMotion.isReducedMotion(getContext())) {
                 spinDeg = (spinDeg + dtSec * 16.0f) % 360.0f;
                 invalidate();
             }
@@ -1208,14 +1214,28 @@ public class HanMusicLyricsView extends LinearLayout {
             paint.setStrokeJoin(Paint.Join.ROUND);
         }
 
-        void setPlaying(boolean p) {
-            playing = p;
-            invalidate();
+        void setPlaying(final boolean p) {
+            if (playing == p) return;
+            if (kind == KIND_PLAY_PAUSE && getWidth() > 0) {
+                HanMotion.animateIconSwap(this, new Runnable() {
+                    @Override public void run() {
+                        playing = p;
+                        invalidate();
+                    }
+                });
+            } else {
+                playing = p;
+                invalidate();
+            }
         }
 
         void setToggled(boolean t) {
+            boolean changed = (toggled != t);
             toggled = t;
             invalidate();
+            if (changed && getWidth() > 0) {
+                HanMotion.pulseConfirm(this);
+            }
         }
 
         void setColors(int acc, boolean isLight) {
@@ -1468,10 +1488,17 @@ public class HanMusicLyricsView extends LinearLayout {
 
         private boolean drawSyncedLyrics(Canvas canvas, int w, int h, long posMs, float dt) {
             int targetIdx = findActiveIndex(posMs);
-            float alphaLerp = 1.0f - (float) Math.exp(-8.5 * dt);
-            smoothIdx += (targetIdx - smoothIdx) * alphaLerp;
-            boolean settling = Math.abs(targetIdx - smoothIdx) >= 0.002f;
-            if (!settling) smoothIdx = targetIdx;
+            boolean reduced = HanMotion.isReducedMotion(getContext());
+            boolean settling;
+            if (reduced) {
+                smoothIdx = targetIdx;
+                settling = false;
+            } else {
+                float alphaLerp = 1.0f - (float) Math.exp(-8.5 * dt);
+                smoothIdx += (targetIdx - smoothIdx) * alphaLerp;
+                settling = Math.abs(targetIdx - smoothIdx) >= 0.002f;
+                if (!settling) smoothIdx = targetIdx;
+            }
 
             float cx = w * 0.5f;
             float cy = h * 0.5f;
@@ -1547,7 +1574,7 @@ public class HanMusicLyricsView extends LinearLayout {
                         topCol, botCol, Shader.TileMode.CLAMP));
             }
 
-            boolean active = isCurrentlyPlaying();
+            boolean active = isCurrentlyPlaying() && !HanMotion.isReducedMotion(getContext());
             barPaint.setStyle(Paint.Style.FILL);
             for (int i = 0; i < SPEC_BARS; i++) {
                 float normCenter = 1.0f - Math.abs((i - (SPEC_BARS - 1) * 0.5f) / (SPEC_BARS * 0.5f));

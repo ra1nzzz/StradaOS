@@ -100,6 +100,7 @@ public class HanMapCard extends FrameLayout {
                 if (host != null) host.onOpenNavSearch();
             }
         });
+        HanMotion.attachPressFeedback(hudCardWrap, HanMotion.PRESS_SCALE_CARD);
 
         hudRow = new LinearLayout(c);
         hudRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -226,8 +227,9 @@ public class HanMapCard extends FrameLayout {
             b.setOnClickListener(new OnClickListener() {
                 public void onClick(View v) { handleRetractedAction(idx); }
             });
+            HanMotion.attachPressFeedback(b);
             retractedBtns[i] = b;
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, px(32));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, px(38));
             if (i > 0) blp.leftMargin = px(5);
             retractedBar.addView(b, blp);
         }
@@ -256,21 +258,14 @@ public class HanMapCard extends FrameLayout {
         retractedWrap.animate().cancel();
         if (!animate) {
             retractedWrap.setAlpha(visible ? 1f : 0f);
+            retractedWrap.setTranslationY(0f);
             retractedWrap.setVisibility(visible ? VISIBLE : GONE);
             return;
         }
         if (visible) {
-            retractedWrap.setVisibility(VISIBLE);
-            retractedWrap.setTranslationY(px(14));
-            retractedWrap.animate().alpha(1f).translationY(0f).setDuration(260L)
-                .setInterpolator(new Cristal.Spring()).start();
+            HanMotion.fadeSlideIn(retractedWrap, 12f);
         } else {
-            retractedWrap.animate().alpha(0f).translationY(px(14)).setDuration(200L)
-                .withEndAction(new Runnable() {
-                    public void run() {
-                        if (!retractedMode && retractedWrap != null) retractedWrap.setVisibility(GONE);
-                    }
-                }).start();
+            HanMotion.fadeSlideOut(retractedWrap, 10f, null);
         }
     }
 
@@ -336,6 +331,7 @@ public class HanMapCard extends FrameLayout {
         final boolean active = (effStreet != null && effStreet.trim().length() > 0)
             || (effDist != null && effDist.trim().length() > 0)
             || (effEta != null && effEta.trim().length() > 0);
+        boolean stateChanged = (active != hasHud);
         hasHud = active;
         if (active) {
             hudArrowIc.setIcon(mapArrowKind(effArrow));
@@ -355,6 +351,9 @@ public class HanMapCard extends FrameLayout {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hudCardWrap.getLayoutParams();
             lp.width = -2;
             hudCardWrap.setLayoutParams(lp);
+        }
+        if (stateChanged && hudCardWrap != null && hudCardWrap.getWidth() > 0) {
+            HanMotion.animateContentSwitch(hudCardWrap);
         }
         if (effLimit > 0 && effLimit <= 200) {
             speedLimitTv.setText(String.valueOf(effLimit));

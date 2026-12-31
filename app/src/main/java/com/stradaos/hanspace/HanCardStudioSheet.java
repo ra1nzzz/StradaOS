@@ -2,6 +2,7 @@ package com.stradaos.hanspace;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -59,6 +60,7 @@ public final class HanCardStudioSheet {
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
             public void run() {
+                final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
                 CockpitLayoutSpec cur = store.getCurrent();
                 String curL = colFirstType(cur, 0, "ai_pilot");
@@ -163,10 +165,14 @@ public final class HanCardStudioSheet {
                     public void onClick(View v) {
                         store.resetToDefault();
                         if (host != null) host.onSelectMapBackdrop(true);
+                        sheet.showInlineFeedback("已恢复默认三栏（可随时点「撤销上一步」还原）", true);
                         renderRef[0].run();
                     }
                 });
                 sheet.addSection(footRow, 14);
+                sheet.getScrollView().post(new Runnable() {
+                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                });
             }
         };
         renderRef[0] = render;
@@ -229,6 +235,7 @@ public final class HanCardStudioSheet {
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
             public void run() {
+                final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
                 String curPack = HanThemeWorkshop.getSavedPackId(c);
                 String curWall = HanWallpaperView.loadMode(c);
@@ -274,10 +281,11 @@ public final class HanCardStudioSheet {
                             HanThemeWorkshop.savePackId(c, pk.id);
                             HanCarModelView.savePaint(c, pk.carPaintId);
                             if (host != null) host.onApplyThemePack(pk);
-                            toast(c, "已套用主题：" + pk.name);
+                            sheet.showInlineFeedback("已套用主题：" + pk.name, true);
                             renderRef[0].run();
                         }
                     });
+                    HanMotion.attachPressFeedback(row, HanMotion.PRESS_SCALE_CARD);
                     LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
                     rlp.topMargin = sheet.px(8);
                     packCard.addView(row, rlp);
@@ -296,7 +304,7 @@ public final class HanCardStudioSheet {
                         public void onClick(View v) {
                             HanThemeWorkshop.setPerfMode(c, pid);
                             if (host != null) host.onPerfModeChanged(pid);
-                            toast(c, "渲染档位：" + HanThemeWorkshop.perfModeLabel(pid));
+                            sheet.showInlineFeedback("渲染档位已切至：" + HanThemeWorkshop.perfModeLabel(pid), true);
                             renderRef[0].run();
                         }
                     });
@@ -305,20 +313,22 @@ public final class HanCardStudioSheet {
                 plp.topMargin = sheet.px(10);
                 perfCard.addView(pRow, plp);
 
-                LinearLayout bRow = new LinearLayout(c);
-                addChip(c, bRow, compatBlur ? "兼容快照模糊（绕过 RenderEffect）：开" : "兼容快照模糊（绕过 RenderEffect）：关",
-                    compatBlur, light, sheet.px(46), 0, new View.OnClickListener() {
-                        public void onClick(View v) {
-                            boolean next = !compatBlur;
-                            if (host != null) host.onCompatBlurChanged(next);
-                            else HanThemeWorkshop.setCompatSnapshotBlurEnabled(c, next);
-                            toast(c, next ? "已开启兼容快照模糊（绕过 RenderEffect）" : "已关闭兼容快照模糊");
-                            renderRef[0].run();
-                        }
-                    });
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-                blp.topMargin = sheet.px(8);
-                perfCard.addView(bRow, blp);
+                if (Build.VERSION.SDK_INT >= 31) {
+                    LinearLayout bRow = new LinearLayout(c);
+                    addChip(c, bRow, compatBlur ? "兼容快照模糊：已开启" : "兼容快照模糊：已关闭",
+                        compatBlur, light, sheet.px(46), 0, new View.OnClickListener() {
+                            public void onClick(View v) {
+                                boolean next = !compatBlur;
+                                if (host != null) host.onCompatBlurChanged(next);
+                                else HanThemeWorkshop.setCompatSnapshotBlurEnabled(c, next);
+                                sheet.showInlineFeedback(next ? "已开启兼容快照模糊" : "已恢复硬件实时模糊", true);
+                                renderRef[0].run();
+                            }
+                        });
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+                    blp.topMargin = sheet.px(8);
+                    perfCard.addView(bRow, blp);
+                }
 
                 TextView blurHint = HanModalSheet.tv(c, "当前毛玻璃引擎：" + HanThemeWorkshop.blurEngineStatusLabel(c),
                     11.5f, HanDesignTokens.textSecondary(light), false);
@@ -407,6 +417,9 @@ public final class HanCardStudioSheet {
                     hdCard.addView(row, hlp);
                 }
                 sheet.addSection(hdCard, 12);
+                sheet.getScrollView().post(new Runnable() {
+                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                });
             }
         };
         renderRef[0] = render;
@@ -423,6 +436,7 @@ public final class HanCardStudioSheet {
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
             public void run() {
+                final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
                 HanThemeWorkshop.ToolboxStats st = HanThemeWorkshop.collectToolboxStats(c);
 
@@ -446,12 +460,15 @@ public final class HanCardStudioSheet {
                 addIconChip(c, sysBtns, HanDockIcons.IconKind.CLEAN, "清理本应用缓存", true, light, sheet.px(46), 0, new View.OnClickListener() {
                     public void onClick(View v) {
                         long freedKb = HanThemeWorkshop.clearAppCachesSafe(c);
-                        toast(c, "已释放缓存 " + HanThemeWorkshop.formatDataSizeKb(freedKb));
+                        sheet.showInlineFeedback("已释放缓存 " + HanThemeWorkshop.formatDataSizeKb(freedKb), true);
                         renderRef[0].run();
                     }
                 });
                 addChip(c, sysBtns, "刷新实时体检", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
-                    public void onClick(View v) { renderRef[0].run(); }
+                    public void onClick(View v) {
+                        sheet.showInlineFeedback("已刷新内存与存储状态", true);
+                        renderRef[0].run();
+                    }
                 });
                 LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, -2);
                 sblp.topMargin = sheet.px(10);
@@ -477,7 +494,7 @@ public final class HanCardStudioSheet {
                     addChip(c, dRow, lbl, curDelay == sec, light, sheet.px(44), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
                         public void onClick(View v) {
                             HanThemeWorkshop.setBootDelaySec(c, sec);
-                            toast(c, "开机延时已设为 " + sec + " 秒");
+                            sheet.showInlineFeedback("开机延时已设为 " + sec + " 秒", true);
                             renderRef[0].run();
                         }
                     });
@@ -515,10 +532,11 @@ public final class HanCardStudioSheet {
                             public void onClick(View v) {
                                 HanCarModelView.savePaint(c, ps.id);
                                 if (host != null) host.onRefreshAll();
-                                toast(c, "汉车模漆色：" + ps.name);
+                                sheet.showInlineFeedback("汉车模漆色已切至：" + ps.name, true);
                                 renderRef[0].run();
                             }
                         });
+                        HanMotion.attachPressFeedback(cell);
                         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, sheet.px(44), 1f);
                         if (j > 0) clp.leftMargin = sheet.px(8);
                         pr.addView(cell, clp);
@@ -553,13 +571,18 @@ public final class HanCardStudioSheet {
                 addChip(c, lr, "BYD 车机设置", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) { BydCarActions.openCarSettings(c); }
                 });
-                addChip(c, lr, "ADB 调试菜单", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
-                    public void onClick(View v) { BydCarActions.openAdbSettings(c); }
+                addChip(c, lr, "车机调试开关", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        if (!BydCarActions.openAdbSettings(c)) sheet.showInlineFeedback("当前设备未提供车机调试入口", false);
+                    }
                 });
                 LinearLayout.LayoutParams lrlp = new LinearLayout.LayoutParams(-1, -2);
                 lrlp.topMargin = sheet.px(10);
                 linkCard.addView(lr, lrlp);
                 sheet.addSection(linkCard, 12);
+                sheet.getScrollView().post(new Runnable() {
+                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                });
             }
         };
         renderRef[0] = render;

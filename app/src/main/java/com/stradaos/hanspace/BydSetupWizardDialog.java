@@ -18,10 +18,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.List;
 
@@ -47,7 +47,7 @@ public final class BydSetupWizardDialog {
     private static final String[] ADB_MODES = {
         "全部推荐命令",
         "仅 BYD 车控",
-        "默认桌面与小迪共存"
+        "主屏与小迪共存"
     };
 
     private final Activity act;
@@ -55,6 +55,7 @@ public final class BydSetupWizardDialog {
     private final boolean light;
     private final Host host;
     private final Dialog dialog;
+    private final LinearLayout root;
 
     private final int bgCard;
     private final int bgInner;
@@ -62,16 +63,19 @@ public final class BydSetupWizardDialog {
     private final int fgText;
     private final int fgSoft;
     private final int fgMuted;
-    private final int accent = 0xFF3B82F6;
-    private final int good = 0xFF34C759;
-    private final int warn = 0xFFFFB020;
+    private final int accent = HanDesignTokens.ACCENT_PRIMARY;
+    private final int good = HanDesignTokens.STATUS_OK;
+    private final int warn = HanDesignTokens.STATUS_WARN;
 
+    private final TextView feedbackTv;
     private final TextView[] tabViews = new TextView[TAB_NAMES.length];
     private final ScrollView scroll;
     private final LinearLayout body;
 
     private int activeTab = 0;
     private int adbPreset = 0;
+    private boolean dismissing = false;
+    private Runnable pendingFeedbackHide;
 
     private BydSetupWizardDialog(Activity act, float scale, boolean light, Host host) {
         this.act = act;
@@ -79,80 +83,90 @@ public final class BydSetupWizardDialog {
         this.light = light;
         this.host = host;
 
-        if (light) {
-            bgCard = 0xF5F6F8FC;
-            bgInner = 0xFFE9EEF7;
-            bgBtn = 0xFFDCE4F2;
-            fgText = 0xFF102242;
-            fgSoft = 0xFF33486B;
-            fgMuted = 0xFF5D708F;
-        } else {
-            bgCard = 0xF20D1A35;
-            bgInner = 0xFF14274E;
-            bgBtn = 0xFF1E3668;
-            fgText = 0xFFF2F6FF;
-            fgSoft = 0xFFC5D4F0;
-            fgMuted = 0xFF839AC4;
-        }
+        bgCard = HanDesignTokens.surfaceSheet(light);
+        bgInner = HanDesignTokens.surfaceCard(light);
+        bgBtn = HanDesignTokens.surfaceControl(light);
+        fgText = HanDesignTokens.textPrimary(light);
+        fgSoft = HanDesignTokens.textSecondary(light);
+        fgMuted = HanDesignTokens.textMuted(light);
 
         dialog = new Dialog(act);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            dialog.getWindow().setDimAmount(light ? 0.34f : 0.64f);
         }
 
         DisplayMetrics dm = act.getResources().getDisplayMetrics();
         int screenW = dm != null ? dm.widthPixels : 1280;
         int screenH = dm != null ? dm.heightPixels : 720;
-        int dlgW = Math.round(screenW * (screenW < screenH ? 0.95f : 0.88f));
-        int dlgH = Math.round(screenH * 0.88f);
+        int dlgW = Math.round(screenW * (screenW < screenH ? 0.95f : 0.86f));
+        int dlgH = Math.round(screenH * 0.86f);
 
-        LinearLayout root = new LinearLayout(act);
+        root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(px(18), px(14), px(18), px(14));
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(bgCard);
-        cardBg.setCornerRadius(px(22));
-        cardBg.setStroke(Math.max(1, px(1)), light ? 0x22000000 : 0x3372C9FF);
-        root.setBackground(cardBg);
+        root.setPadding(px(20), px(16), px(20), px(16));
+        root.setBackground(HanDesignTokens.roundRectPx(
+            bgCard, px(HanDesignTokens.RADIUS_SHEET),
+            HanDesignTokens.hairlineStrong(light), Math.max(1, px(1))));
 
         // 顶部标题栏
         LinearLayout head = new LinearLayout(act);
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(act);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(tv("汉Space 权限体检与上手向导", 20, fgText, true));
-        titles.addView(tv("2022 比亚迪汉 DM-i · DiLink 4.0 · StepAudio 3 实时副驾", 12, fgMuted, false));
+        titles.addView(tv("权限体检与上手向导", 20, fgText, true));
+        titles.addView(tv("比亚迪汉 DM-i · 车控授权与语音配置一站检查", 12, fgMuted, false));
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView refreshBtn = pill("刷新", bgBtn, fgText, 12);
+        TextView refreshBtn = pill("刷新", bgBtn, fgText, 12.5f);
         refreshBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { renderTab(); }
+            public void onClick(View v) {
+                renderTabPreserveScroll();
+                showInlineFeedback("已重新检查车机权限状态", true);
+            }
         });
-        head.addView(refreshBtn, lp(px(64), px(36), px(8), 0));
+        head.addView(refreshBtn, lp(px(68), px(42), px(8), 0));
 
-        TextView closeBtn = pill("✕", bgBtn, fgText, 14);
+        FrameLayout closeBtn = new FrameLayout(act);
+        closeBtn.setContentDescription("关闭");
+        closeBtn.setBackground(HanDesignTokens.roundRectPx(
+            bgBtn, px(22), HanDesignTokens.hairline(light), Math.max(1, px(1))));
+        HanDockIcons.IconView closeIc = new HanDockIcons.IconView(act, HanDockIcons.IconKind.CLOSE, fgText);
+        closeIc.setStrokeDp(1.9f);
+        closeBtn.addView(closeIc, new FrameLayout.LayoutParams(px(18), px(18), Gravity.CENTER));
         closeBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { dialog.dismiss(); }
+            public void onClick(View v) { dismissAnimated(); }
         });
-        head.addView(closeBtn, lp(px(44), px(36), px(8), 0));
+        HanMotion.attachPressFeedback(closeBtn);
+        head.addView(closeBtn, lp(px(44), px(44), px(8), 0));
         root.addView(head);
+
+        // 非阻塞内联反馈条
+        feedbackTv = tv("", 12.5f, fgText, true);
+        feedbackTv.setSingleLine(false);
+        feedbackTv.setPadding(px(14), px(8), px(14), px(8));
+        feedbackTv.setVisibility(View.GONE);
+        root.addView(feedbackTv, topLp(8));
 
         // 4 个分段标签
         LinearLayout tabBar = new LinearLayout(act);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         tabBar.setPadding(px(4), px(4), px(4), px(4));
-        tabBar.setBackground(round(bgInner, 14));
+        tabBar.setBackground(HanDesignTokens.roundRectPx(
+            bgInner, px(14), HanDesignTokens.hairline(light), Math.max(1, px(1))));
         for (int i = 0; i < TAB_NAMES.length; i++) {
             final int idx = i;
             TextView tb = tv(TAB_NAMES[i], 13, fgSoft, true);
             tb.setGravity(Gravity.CENTER);
             tb.setSingleLine(true);
             tb.setEllipsize(TextUtils.TruncateAt.END);
-            tb.setPadding(px(6), px(9), px(6), px(9));
+            tb.setPadding(px(6), px(10), px(6), px(10));
             tb.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { selectTab(idx); }
             });
+            HanMotion.attachPressFeedback(tb);
             tabViews[i] = tb;
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1);
             if (i > 0) tlp.leftMargin = px(4);
@@ -180,6 +194,7 @@ public final class BydSetupWizardDialog {
             wp.height = dlgH;
             dialog.getWindow().setAttributes(wp);
         }
+        root.setAlpha(0f);
 
         updateTabStyles();
         renderTab();
@@ -190,14 +205,57 @@ public final class BydSetupWizardDialog {
         try {
             BydSetupWizardDialog w = new BydSetupWizardDialog(act, scale, light, host);
             w.dialog.show();
+            HanMotion.animateSheetEnter(w.root);
         } catch (Throwable ignored) { }
     }
 
+    private void dismissAnimated() {
+        if (dismissing) return;
+        dismissing = true;
+        HanMotion.animateSheetExit(root, new Runnable() {
+            public void run() {
+                try { dialog.dismiss(); } catch (Throwable ignored) { }
+                dismissing = false;
+            }
+        });
+    }
+
+    private void showInlineFeedback(String msg, boolean ok) {
+        if (msg == null || msg.trim().length() == 0) return;
+        if (pendingFeedbackHide != null) {
+            feedbackTv.removeCallbacks(pendingFeedbackHide);
+            pendingFeedbackHide = null;
+        }
+        int col = ok ? good : warn;
+        int bgTint = (col & 0x00FFFFFF) | (light ? 0x1E000000 : 0x28000000);
+        int stroke = (col & 0x00FFFFFF) | (light ? 0x55000000 : 0x66000000);
+        feedbackTv.setText(msg);
+        feedbackTv.setTextColor(ok ? (light ? 0xFF14532D : 0xFFD1FAE5) : (light ? 0xFF78350F : 0xFFFEF3C7));
+        feedbackTv.setBackground(HanDesignTokens.roundRectPx(bgTint, px(12), stroke, Math.max(1, px(1))));
+        HanMotion.fadeSlideIn(feedbackTv, -4f);
+        pendingFeedbackHide = new Runnable() {
+            public void run() {
+                HanMotion.fadeSlideOut(feedbackTv, -4f, null);
+            }
+        };
+        feedbackTv.postDelayed(pendingFeedbackHide, 2800L);
+    }
+
     private void selectTab(int idx) {
+        if (idx == activeTab) return;
         activeTab = idx;
         updateTabStyles();
         renderTab();
         scroll.scrollTo(0, 0);
+        HanMotion.animateContentSwitch(body);
+    }
+
+    private void renderTabPreserveScroll() {
+        final int sy = scroll.getScrollY();
+        renderTab();
+        scroll.post(new Runnable() {
+            public void run() { scroll.scrollTo(0, sy); }
+        });
     }
 
     private void updateTabStyles() {
@@ -226,17 +284,17 @@ public final class BydSetupWizardDialog {
         }
 
         LinearLayout sum = card("体检摘要：已就绪 " + okCount + " / " + items.size() + " 项");
-        sum.addView(tv("严禁伪造 FakeContext 或绕过系统校验；以下均通过合法 Android / DiLink 设置入口开启。", 12, fgSoft, false), topLp(4));
+        sum.addView(tv("以下均通过车机原厂系统设置安全开启，无需修改系统文件。", 12, fgSoft, false), topLp(4));
         LinearLayout quick = new LinearLayout(act);
         quick.addView(actionBtn("自启动管理", new View.OnClickListener() {
             public void onClick(View v) { BydCarActions.openAutoStartSettings(act); }
-        }), new LinearLayout.LayoutParams(0, px(36), 1));
+        }), new LinearLayout.LayoutParams(0, px(42), 1));
         quick.addView(actionBtn("车机设置", new View.OnClickListener() {
             public void onClick(View v) { BydCarActions.openCarSettings(act); }
-        }), weightLp(1, 8, px(36)));
-        quick.addView(actionBtn("ADB 调试", new View.OnClickListener() {
+        }), weightLp(1, 8, px(42)));
+        quick.addView(actionBtn("车机调试开关", new View.OnClickListener() {
             public void onClick(View v) { BydCarActions.openAdbSettings(act); }
-        }), weightLp(1, 8, px(36)));
+        }), weightLp(1, 8, px(42)));
         sum.addView(quick, topLp(8));
         body.addView(sum);
 
@@ -246,9 +304,9 @@ public final class BydSetupWizardDialog {
         final boolean accOn = BydCarActions.isAccessibilityGuardEnabled(act);
         final boolean guardActive = guardPref && accOn;
 
-        LinearLayout coexist = card("比亚迪 DiLink 免桌面限制 · 共存桌面配置");
+        LinearLayout coexist = card("与原车首页共存配置");
         TextView coDesc = tv(
-            "本包已移除桌面类标记 (CATEGORY_HOME)，可在比亚迪车机直接安装不报「不支持桌面类应用」。开启以下两项即可获得原生桌面体验：",
+            "汉Space 专为比亚迪车机适配，可直接安装且不覆盖原厂首页。开启以下两项即可开机进入并按 HOME 键直达：",
             12, fgSoft, false);
         coDesc.setSingleLine(false);
         coDesc.setLineSpacing(px(3), 1f);
@@ -266,14 +324,15 @@ public final class BydSetupWizardDialog {
         bootInfo.addView(bootSub, topLp(2));
         bootRow.addView(bootInfo, new LinearLayout.LayoutParams(0, -2, 1));
         TextView bootBtn = pill(bootOn ? "关闭" : "开启", bootOn ? bgBtn : accent,
-            bootOn ? fgText : 0xFFFFFFFF, 12);
+            bootOn ? fgText : 0xFFFFFFFF, 12.5f);
         bootBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 sp.edit().putBoolean("boot_open", !bootOn).apply();
-                renderTab();
+                renderTabPreserveScroll();
+                showInlineFeedback(!bootOn ? "已开启开机自启动" : "已关闭开机自启动", true);
             }
         });
-        bootRow.addView(bootBtn, lp(px(72), px(34), px(10), 0));
+        bootRow.addView(bootBtn, lp(px(76), px(40), px(10), 0));
         coexist.addView(bootRow, topLp(10));
 
         LinearLayout guardRow = new LinearLayout(act);
@@ -285,32 +344,34 @@ public final class BydSetupWizardDialog {
             12, guardActive ? good : warn, true));
         TextView guardSub = tv(accOn
             ? "无障碍已就绪；点击开关可启用或暂停 HOME 键守护"
-            : "需在无障碍设置中开启「汉Space 桌面守护与媒体辅助」",
+            : "需在无障碍设置中开启「汉Space 主屏守护与媒体辅助」",
             11, fgMuted, false);
         guardSub.setSingleLine(false);
         guardInfo.addView(guardSub, topLp(2));
         guardRow.addView(guardInfo, new LinearLayout.LayoutParams(0, -2, 1));
         TextView guardBtn = pill(guardActive ? "关闭" : (accOn ? "开启" : "去开启"),
-            guardActive ? bgBtn : accent, guardActive ? fgText : 0xFFFFFFFF, 12);
+            guardActive ? bgBtn : accent, guardActive ? fgText : 0xFFFFFFFF, 12.5f);
         guardBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (guardActive) {
                     sp.edit().putBoolean("home_guard", false).apply();
                     NotifArt.refresh();
-                    renderTab();
+                    renderTabPreserveScroll();
+                    showInlineFeedback("已暂停 HOME 键自动返回", true);
                 } else {
                     sp.edit().putBoolean("home_guard", true).apply();
                     NotifArt.refresh();
                     if (!BydCarActions.isAccessibilityGuardEnabled(act)) {
-                        Toast.makeText(act, "请在无障碍中开启「汉Space 桌面守护与媒体辅助」", Toast.LENGTH_LONG).show();
+                        showInlineFeedback("请在系统无障碍页面开启「汉Space 守护服务」", false);
                         BydCarActions.openAccessibilitySettings(act);
                     } else {
-                        renderTab();
+                        renderTabPreserveScroll();
+                        showInlineFeedback("已开启 HOME 键自动返回", true);
                     }
                 }
             }
         });
-        guardRow.addView(guardBtn, lp(px(72), px(34), px(10), 0));
+        guardRow.addView(guardBtn, lp(px(76), px(40), px(10), 0));
         coexist.addView(guardRow, topLp(10));
 
         body.addView(coexist, topLp(10));
@@ -353,10 +414,10 @@ public final class BydSetupWizardDialog {
         final boolean keepOn = sp.getBoolean(BydAdbKeeper.PREF_ADB_KEEPALIVE, true);
         final boolean adbOn = BydAdbKeeper.isAdbSettingEnabled(act);
 
-        LinearLayout box = card("⚡ Shizuku 一键全授权 & 断电防掉固化（免电脑 / 免 QuickShortcutMaker）");
-        String statusText = "Shizuku 状态：" + BydShizukuBridge.describeStatus(act)
-            + "\n永久固化权限 (WRITE_SECURE_SETTINGS)：" + (hasWss ? "✓ 已永久获得（断电不掉）" : "○ 未授权（需 Shizuku 或 ADB 授权一次）")
-            + "\n系统 adb_enabled 开关：" + (adbOn ? "✓ 已开启" : "○ 未开启（可点下方直达 BYD ADB 菜单）");
+        LinearLayout box = card("Shizuku 一键全授权与断电自愈（免连电脑）");
+        String statusText = "Shizuku 服务：" + BydShizukuBridge.describeStatus(act)
+            + "\n权限永久固化：" + (hasWss ? "✓ 已就绪（车辆下电不掉授权）" : "○ 待授权（通过 Shizuku 或电脑授权一次即可）")
+            + "\n车机调试开关：" + (adbOn ? "✓ 已开启" : "○ 未开启（可点下方直达车机调试页面）");
         TextView stTv = tv(statusText, 12, fgSoft, false);
         stTv.setSingleLine(false);
         stTv.setLineSpacing(px(3), 1f);
@@ -367,71 +428,72 @@ public final class BydSetupWizardDialog {
         keepRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout keepInfo = new LinearLayout(act);
         keepInfo.setOrientation(LinearLayout.VERTICAL);
-        keepInfo.addView(tv((keepOn ? "✓ 已开启 · " : "○ 已关闭 · ") + "开机自动恢复 adb_enabled & 无障碍自愈",
+        keepInfo.addView(tv((keepOn ? "✓ 已开启 · " : "○ 已关闭 · ") + "开机自动恢复调试与无障碍守护",
             12, keepOn ? good : warn, true));
-        TextView keepSub = tv("取得 WRITE_SECURE_SETTINGS 后，每次上电/启动自动续期并防掉授权", 11, fgMuted, false);
+        TextView keepSub = tv("完成一次授权后，每次通电自动维持状态，无需重复设置", 11, fgMuted, false);
         keepSub.setSingleLine(false);
         keepInfo.addView(keepSub, topLp(2));
         keepRow.addView(keepInfo, new LinearLayout.LayoutParams(0, -2, 1));
         TextView keepBtn = pill(keepOn ? "关闭" : "开启", keepOn ? bgBtn : accent,
-            keepOn ? fgText : 0xFFFFFFFF, 12);
+            keepOn ? fgText : 0xFFFFFFFF, 12.5f);
         keepBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 sp.edit().putBoolean(BydAdbKeeper.PREF_ADB_KEEPALIVE, !keepOn).apply();
                 if (!keepOn && hasWss) BydAdbKeeper.applyOnBootOrLaunch(act);
-                renderTab();
+                renderTabPreserveScroll();
+                showInlineFeedback(!keepOn ? "已开启开机自愈" : "已关闭开机自愈", true);
             }
         });
-        keepRow.addView(keepBtn, lp(px(64), px(32), px(10), 0));
+        keepRow.addView(keepBtn, lp(px(72), px(38), px(10), 0));
         box.addView(keepRow, topLp(8));
 
         LinearLayout btnRow = new LinearLayout(act);
-        TextView grantBtn = pill("⚡ Shizuku 一键授权固化", accent, 0xFFFFFFFF, 12);
+        TextView grantBtn = pill("Shizuku 一键授权固化", accent, 0xFFFFFFFF, 12.5f);
         grantBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { handleShizukuGrantClick(); }
         });
-        TextView adbBtn = pill("🔧 直达 BYD ADB 菜单", bgBtn, fgText, 12);
+        TextView adbBtn = pill("直达调试开关", bgBtn, fgText, 12.5f);
         adbBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (!BydCarActions.openAdbSettings(act)) {
-                    Toast.makeText(act, "未找到 BYD 工程调试 ADB 入口", Toast.LENGTH_SHORT).show();
+                    showInlineFeedback("当前设备未提供车机工程调试入口", false);
                 }
             }
         });
-        TextView shizBtn = pill("🚀 打开 Shizuku", bgBtn, fgText, 12);
+        TextView shizBtn = pill("打开 Shizuku", bgBtn, fgText, 12.5f);
         shizBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (!BydCarActions.openShizukuApp(act)) {
-                    Toast.makeText(act, "未检测到 Shizuku（moe.shizuku.privileged.api）", Toast.LENGTH_SHORT).show();
+                    showInlineFeedback("车机尚未安装 Shizuku 应用", false);
                 }
             }
         });
-        btnRow.addView(grantBtn, new LinearLayout.LayoutParams(0, px(38), 1.35f));
-        btnRow.addView(adbBtn, weightLp(1.1f, 6, px(38)));
-        btnRow.addView(shizBtn, weightLp(0.95f, 6, px(38)));
+        btnRow.addView(grantBtn, new LinearLayout.LayoutParams(0, px(44), 1.35f));
+        btnRow.addView(adbBtn, weightLp(1.05f, 8, px(44)));
+        btnRow.addView(shizBtn, weightLp(0.95f, 8, px(44)));
         box.addView(btnRow, topLp(10));
         return box;
     }
 
     private void handleShizukuGrantClick() {
         if (!BydShizukuBridge.isInstalled(act)) {
-            Toast.makeText(act, "车机未安装 Shizuku，请先安装或使用下方 ADB 脚本", Toast.LENGTH_SHORT).show();
+            showInlineFeedback("车机尚未安装 Shizuku，可先安装或切到「一键复制 ADB」页授权", false);
             return;
         }
         if (!BydShizukuBridge.isBinderAlive()) {
-            Toast.makeText(act, "Shizuku 服务未运行：冷启动后请先点「直达 BYD ADB 菜单」开 ADB，再在 Shizuku 点启动", Toast.LENGTH_LONG).show();
+            showInlineFeedback("Shizuku 尚未启动：请先点「直达调试开关」开启调试，再在 Shizuku 中点击启动", false);
             BydCarActions.openShizukuApp(act);
             return;
         }
         if (!BydShizukuBridge.isPermissionGranted()) {
-            Toast.makeText(act, "请在弹窗中允许汉Space使用 Shizuku…", Toast.LENGTH_SHORT).show();
+            showInlineFeedback("请在弹窗中允许汉Space使用 Shizuku…", true);
             BydShizukuBridge.requestPermission(new BydShizukuBridge.PermissionCallback() {
                 public void onResult(boolean granted) {
                     if (granted) {
                         runShizukuGrant();
                     } else {
-                        Toast.makeText(act, "Shizuku 授权被拒绝", Toast.LENGTH_SHORT).show();
-                        renderTab();
+                        showInlineFeedback("Shizuku 授权未通过", false);
+                        renderTabPreserveScroll();
                     }
                 }
             });
@@ -441,11 +503,11 @@ public final class BydSetupWizardDialog {
     }
 
     private void runShizukuGrant() {
-        Toast.makeText(act, "正在通过 Shizuku 批量授权并固化防掉配置…", Toast.LENGTH_SHORT).show();
+        showInlineFeedback("正在批量授权并固化配置…", true);
         BydShizukuBridge.grantAllAndPersistViaShizuku(act, new BydShizukuBridge.GrantCallback() {
             public void onFinished(int okCount, int totalCount, String summary) {
-                Toast.makeText(act, summary, Toast.LENGTH_LONG).show();
-                renderTab();
+                showInlineFeedback(summary, okCount > 0);
+                renderTabPreserveScroll();
             }
         });
     }
@@ -540,11 +602,11 @@ public final class BydSetupWizardDialog {
         box.addView(codeTv);
         body.addView(box, topLp(10));
 
-        TextView copyBtn = pill("📋 一键复制当前 ADB 命令", accent, 0xFFFFFFFF, 14);
+        TextView copyBtn = pill("一键复制当前授权命令", accent, 0xFFFFFFFF, 14);
         copyBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { copyText(script); }
         });
-        body.addView(copyBtn, topLp(12, px(46)));
+        body.addView(copyBtn, topLp(12, px(48)));
     }
 
     // ───────────────────────── Tab 2: 语音与实时对话 ─────────────────────────
@@ -591,19 +653,19 @@ public final class BydSetupWizardDialog {
         TextView cfgBtn = pill("去配置语音与 API Key", accent, 0xFFFFFFFF, 13);
         cfgBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                dialog.dismiss();
+                dismissAnimated();
                 if (host != null) host.onOpenVoiceSettings();
             }
         });
         TextView testBtn = pill("模拟测试「你好大肥鱼」", bgBtn, fgText, 13);
         testBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                dialog.dismiss();
+                dismissAnimated();
                 if (host != null) host.onTestWakeWord();
             }
         });
-        btnRow.addView(cfgBtn, new LinearLayout.LayoutParams(0, px(44), 1));
-        btnRow.addView(testBtn, weightLp(1, 10, px(44)));
+        btnRow.addView(cfgBtn, new LinearLayout.LayoutParams(0, px(46), 1));
+        btnRow.addView(testBtn, weightLp(1, 10, px(46)));
         body.addView(btnRow, topLp(12));
     }
 
@@ -668,19 +730,21 @@ public final class BydSetupWizardDialog {
         try {
             ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("HanSpace ADB 脚本", text));
-                Toast.makeText(act, "已复制 ADB 命令到剪贴板", Toast.LENGTH_SHORT).show();
+                cm.setPrimaryClip(ClipData.newPlainText("HanSpace 授权脚本", text));
+                showInlineFeedback("已复制授权命令到剪贴板", true);
                 return;
             }
         } catch (Throwable ignored) { }
-        Toast.makeText(act, "复制失败，请长按代码框手动复制", Toast.LENGTH_SHORT).show();
+        showInlineFeedback("复制失败，请长按代码框手动复制", false);
     }
 
     private LinearLayout card(String title) {
         LinearLayout c = new LinearLayout(act);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(px(14), px(12), px(14), px(12));
-        c.setBackground(round(bgInner, 16));
+        c.setPadding(px(16), px(14), px(16), px(14));
+        c.setBackground(HanDesignTokens.roundRectPx(
+            bgInner, px(HanDesignTokens.RADIUS_CARD),
+            HanDesignTokens.hairline(light), Math.max(1, px(1))));
         TextView t = tv(title, 13, fgText, true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -689,7 +753,7 @@ public final class BydSetupWizardDialog {
     }
 
     private TextView actionBtn(String s, View.OnClickListener l) {
-        TextView b = pill(s, bgBtn, fgText, 12);
+        TextView b = pill(s, bgBtn, fgText, 12.5f);
         b.setOnClickListener(l);
         return b;
     }
@@ -710,7 +774,8 @@ public final class BydSetupWizardDialog {
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setGravity(Gravity.CENTER);
         t.setPadding(px(10), 0, px(10), 0);
-        t.setBackground(round(bg, 11));
+        t.setBackground(round(bg, 12));
+        HanMotion.attachPressFeedback(t);
         return t;
     }
 

@@ -302,6 +302,26 @@ public class ArchitectureGovernanceTest {
         assertEquals("L1 DshGoProviders may only depend on HanPrefs & DshGoWakeWordMatcher",
             new TreeSet<String>(Arrays.asList("DshGoWakeWordMatcher", "HanPrefs")),
             graph.get("DshGoProviders"));
+
+        assertEquals("L1 HanMotion may only depend on HanPrefs",
+            new TreeSet<String>(Collections.singletonList("HanPrefs")),
+            graph.get("HanMotion"));
+    }
+
+    @Test
+    public void testUnifiedMotionAdoptionAcrossCoreUi() throws Exception {
+        Map<String, Set<String>> graph = buildSubsystemGraph();
+        String[] motionConsumers = {
+            "HanModalSheet", "BydCockpitPanel", "DshGoPanel", "BydSetupWizardDialog",
+            "HanSpaceView", "HanMapCard", "CockpitLayoutEngine", "HanMusicLyricsView",
+            "HanCarModelView", "HanSystemSheets", "HanCardStudioSheet", "HanAiPilotCard"
+        };
+        for (int i = 0; i < motionConsumers.length; i++) {
+            String cls = motionConsumers[i];
+            Set<String> deps = graph.get(cls);
+            assertTrue("Core UI class must adopt unified HanMotion engine: " + cls,
+                deps != null && deps.contains("HanMotion"));
+        }
     }
 
     // ───────────────────────── 3. Single Source of Truth: PREF_FILE ─────────────────────────
