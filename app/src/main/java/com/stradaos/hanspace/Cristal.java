@@ -114,6 +114,13 @@ final class Cristal {
         void add(Glass g) { if (g != null && !glasses.contains(g)) glasses.add(g); }
         void remove(Glass g) { glasses.remove(g); }
 
+        /** Hot-refreshes every registered Glass panel when material style toggles (Liquid <-> Classic). */
+        void invalidateAllGlasses() {
+            for (int i = 0; i < glasses.size(); i++) {
+                glasses.get(i).onMaterialChanged();
+            }
+        }
+
         /** Notifies snapshot blur stage that wallpaper / theme / visibility backdrop changed (P1 #4). */
         void invalidateBackdrop() {
             backdropVersion++;
@@ -234,12 +241,13 @@ final class Cristal {
         return new ColorMatrixColorFilter(m);
     }
 
-    /** Frosted glass panel sampling blurred Stage pixels with Concept A directional softRim lighting. */
+    /** Frosted glass panel sampling blurred Stage pixels with Glisse Liquid Glass & Concept A lighting. */
     static class Glass extends FrameLayout {
         final float s, radius;
         final boolean light;
         private final Stage stage;
         private int veil;
+        private int tier = HanLiquidGlass.TIER_L1;
         private boolean shadow = true;
         private boolean softRim = false;
         private Object node;
@@ -257,6 +265,7 @@ final class Cristal {
         private final int[] la = new int[2], lb = new int[2];
         private Bitmap shaderOf;
         private float gw = -1, gh = -1, rimAt = Float.NaN;
+        private final HanLiquidGlass.DepthPaintCache opticalCache = new HanLiquidGlass.DepthPaintCache();
 
         Glass(Context c, float s, float radiusDp, boolean light, int veil, Stage stage) {
             super(c);
@@ -265,6 +274,7 @@ final class Cristal {
             this.veil = veil;
             this.stage = stage;
             radius = radiusDp * s;
+            HanLiquidGlass.isLiquidGlass(c);
             setWillNotDraw(false);
             pRim.setStyle(Paint.Style.STROKE);
             pRim.setStrokeWidth(Math.max(1f, 1.4f * s));
@@ -272,6 +282,18 @@ final class Cristal {
             pLine.setStrokeWidth(Math.max(1f, 0.8f * s));
             pLine.setColor(light ? 0x99FFFFFF : 0x24FFFFFF);
             if (stage != null) stage.add(this);
+        }
+
+        Glass tier(int glassTier) {
+            this.tier = glassTier;
+            invalidate();
+            return this;
+        }
+
+        void onMaterialChanged() {
+            gw = -1;
+            rimAt = Float.NaN;
+            invalidate();
         }
 
         void resetBlurCache() {
@@ -323,16 +345,34 @@ final class Cristal {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
             float k = rad();
+            boolean liquid = HanLiquidGlass.isLiquidGlass();
             if (shadow) drawShadow(c, w, h, k);
             getLocationInWindow(la);
-            if (!back(c, w, h, k)) {
+            if (!back(c, w, h, k, liquid)) {
                 pVeil.setColor(base(light));
                 r.set(0, 0, w, h);
                 c.drawRoundRect(r, k, k, pVeil);
             }
             r.set(0, 0, w, h);
-            pVeil.setColor(veil);
+            // Smoked-glass tint with guaranteed legibility floor in Liquid & Classic modes
+            int effVeil = veil;
+            if (liquid) {
+                int a = (veil >>> 24) & 0xFF;
+                int rgb = veil & 0x00FFFFFF;
+                // Slightly more luminous crystalline translucency while guarding >=4.5:1 text contrast
+                int minA = light ? 0xBA : 0x8E;
+                int targetA = Math.max(minA, Math.round(a * (light ? 0.96f : 0.90f)));
+                effVeil = (targetA << 24) | rgb;
+            }
+            pVeil.setColor(effVeil);
             c.drawRoundRect(r, k, k, pVeil);
+
+            if (liquid) {
+                // MagicView Glisse superellipse chromatic rim + top dome sheen + 0.38 left-biased specular
+                HanLiquidGlass.drawOpticalOverlay(c, w, h, k, s, tier, light, true, opticalCache);
+                return;
+            }
+
             if (w != gw || h != gh) {
                 gw = w; gh = h;
                 rimAt = Float.NaN;
@@ -365,7 +405,7 @@ final class Cristal {
                 cols, new float[]{0f, 0.28f, 0.6f, 1f}, Shader.TileMode.CLAMP));
         }
 
-        private boolean back(Canvas c, int w, int h, float k) {
+        private boolean back(Canvas c, int w, int h, float k, boolean liquid) {
             if (stage == null || stage.getWidth() <= 0) return false;
             stage.getLocationInWindow(lb);
             float dx = lb[0] - la[0], dy = lb[1] - la[1];
@@ -390,6 +430,7 @@ final class Cristal {
                 pBack.setShader(new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
                 shaderOf = b;
             }
+            // Consistent seamless backdrop on both snapshot blur (API 29/compat) and live RenderNode blur (API 31+)
             m.setScale(stage.getWidth() / (float) b.getWidth(), stage.getHeight() / (float) b.getHeight());
             m.postTranslate(dx, dy);
             pBack.getShader().setLocalMatrix(m);

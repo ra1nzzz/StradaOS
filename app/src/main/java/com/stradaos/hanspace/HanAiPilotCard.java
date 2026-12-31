@@ -121,9 +121,10 @@ public class HanAiPilotCard extends LinearLayout {
         FrameLayout header = new FrameLayout(c);
 
         micCornerBtn = new FrameLayout(c);
+        micCornerBtn.setContentDescription("语音唤醒待命");
         micCornerIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.MIC, HanSpace.textPrimary(light));
-        micCornerIc.setStrokeDp(1.6f);
-        micCornerBtn.addView(micCornerIc, new FrameLayout.LayoutParams(px(14), px(14), Gravity.CENTER));
+        micCornerIc.setStrokeDp(1.65f);
+        micCornerBtn.addView(micCornerIc, new FrameLayout.LayoutParams(px(15), px(15), Gravity.CENTER));
         micCornerBtn.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { onWakePillShortTap(); }
         });
@@ -134,30 +135,37 @@ public class HanAiPilotCard extends LinearLayout {
             }
         });
         HanMotion.attachPressFeedback(micCornerBtn);
-        header.addView(micCornerBtn, new FrameLayout.LayoutParams(px(26), px(26), Gravity.START | Gravity.CENTER_VERTICAL));
+        header.addView(micCornerBtn, new FrameLayout.LayoutParams(px(44), px(44), Gravity.START | Gravity.CENTER_VERTICAL));
 
         LinearLayout titleCol = new LinearLayout(c);
         titleCol.setOrientation(VERTICAL);
         titleCol.setGravity(Gravity.CENTER_HORIZONTAL);
-        subHeaderTv = tv("车载语音助手", 10, HanSpace.textSecondary(light), false);
-        subHeaderTv.setSingleLine(true);
-        subHeaderTv.setEllipsize(TextUtils.TruncateAt.END);
-        titleHeaderTv = tv(whalePersona ? "Hi, 大肥鱼" : "Hi, DSHGO", 16f, HanSpace.textPrimary(light), true);
+        titleHeaderTv = tv(whalePersona ? "Hi, 大肥鱼" : "Hi, DSHGO", 16.5f, HanSpace.textPrimary(light), true);
         titleHeaderTv.setSingleLine(true);
+        titleHeaderTv.setGravity(Gravity.CENTER_HORIZONTAL);
         titleHeaderTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { setPersona(!whalePersona); }
         });
         HanMotion.attachPressFeedback(titleHeaderTv);
-        titleCol.addView(subHeaderTv);
-        LayoutParams thLp = new LayoutParams(-2, -2);
-        thLp.topMargin = px(2);
-        titleCol.addView(titleHeaderTv, thLp);
-        header.addView(titleCol, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        subHeaderTv = tv("", 12f, HanSpace.textSecondary(light), false);
+        subHeaderTv.setSingleLine(true);
+        subHeaderTv.setEllipsize(TextUtils.TruncateAt.END);
+        subHeaderTv.setGravity(Gravity.CENTER_HORIZONTAL);
+        subHeaderTv.setVisibility(GONE);
+        titleCol.addView(titleHeaderTv, new LayoutParams(-2, -2));
+        LayoutParams shLp = new LayoutParams(-2, -2);
+        shLp.topMargin = px(2);
+        titleCol.addView(subHeaderTv, shLp);
+        FrameLayout.LayoutParams titleColLp = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        titleColLp.leftMargin = px(52);
+        titleColLp.rightMargin = px(52);
+        header.addView(titleCol, titleColLp);
 
         styleCornerBtn = new FrameLayout(c);
+        styleCornerBtn.setContentDescription("切换大肥鱼形象");
         styleCornerIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.PALETTE, HanSpace.textPrimary(light));
-        styleCornerIc.setStrokeDp(1.6f);
-        styleCornerBtn.addView(styleCornerIc, new FrameLayout.LayoutParams(px(14), px(14), Gravity.CENTER));
+        styleCornerIc.setStrokeDp(1.65f);
+        styleCornerBtn.addView(styleCornerIc, new FrameLayout.LayoutParams(px(15), px(15), Gravity.CENTER));
         styleCornerBtn.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { quickToggleAvatarStyle(); }
         });
@@ -168,7 +176,7 @@ public class HanAiPilotCard extends LinearLayout {
             }
         });
         HanMotion.attachPressFeedback(styleCornerBtn);
-        header.addView(styleCornerBtn, new FrameLayout.LayoutParams(px(26), px(26), Gravity.END | Gravity.CENTER_VERTICAL));
+        header.addView(styleCornerBtn, new FrameLayout.LayoutParams(px(44), px(44), Gravity.END | Gravity.CENTER_VERTICAL));
 
         addView(header, new LayoutParams(-1, -2));
 
@@ -763,7 +771,10 @@ public class HanAiPilotCard extends LinearLayout {
                 public void onPartialTranscript(final String text) {
                     ui.post(new Runnable() {
                         public void run() {
-                            if (text != null && text.length() > 0) subHeaderTv.setText(text);
+                            if (text != null && text.length() > 0) {
+                                subHeaderTv.setText(text);
+                                subHeaderTv.setVisibility(VISIBLE);
+                            }
                         }
                     });
                 }
@@ -836,7 +847,8 @@ public class HanAiPilotCard extends LinearLayout {
                                 int mm = elapsedSec / 60;
                                 int ss = elapsedSec % 60;
                                 subHeaderTv.setText(String.format(Locale.US, "实时通话 %02d:%02d", mm, ss));
-                                subHeaderTv.setTextColor(0xFF2CE6B3);
+                                subHeaderTv.setTextColor(light ? 0xFF006B50 : 0xFF2CE6B3);
+                                subHeaderTv.setVisibility(VISIBLE);
                                 emitOrb(0.28f, "realtime");
                             }
                         }
@@ -888,7 +900,8 @@ public class HanAiPilotCard extends LinearLayout {
                             realtimeActive = false;
                             activeRealtimeReply = null;
                             subHeaderTv.setText("本地语音降级");
-                            subHeaderTv.setTextColor(0xFFF6C344);
+                            subHeaderTv.setTextColor(light ? 0xFF815400 : 0xFFF6C344);
+                            subHeaderTv.setVisibility(VISIBLE);
                             emitOrb(0f, "idle");
                             if (reason != null && reason.length() > 0) {
                                 Toast.makeText(getContext(), reason, Toast.LENGTH_SHORT).show();
@@ -1246,10 +1259,12 @@ public class HanAiPilotCard extends LinearLayout {
 
     private void updateStateUi(WhaleAvatarEngine.AvatarState state, String label) {
         avatarView.setState(state);
-        subHeaderTv.setText(label);
-        int col = state == WhaleAvatarEngine.AvatarState.ERROR ? 0xFFFF6B7A
-            : state == WhaleAvatarEngine.AvatarState.LISTENING ? 0xFF2CE6B3
-            : state == WhaleAvatarEngine.AvatarState.SPEAKING ? HanSpace.SAPPHIRE
+        boolean showSub = label != null && label.trim().length() > 0 && state != WhaleAvatarEngine.AvatarState.IDLE;
+        subHeaderTv.setText(showSub ? label : "");
+        subHeaderTv.setVisibility(showSub ? VISIBLE : GONE);
+        int col = state == WhaleAvatarEngine.AvatarState.ERROR ? (light ? 0xFFB42335 : 0xFFFF6B7A)
+            : state == WhaleAvatarEngine.AvatarState.LISTENING ? (light ? 0xFF006B50 : 0xFF2CE6B3)
+            : state == WhaleAvatarEngine.AvatarState.SPEAKING ? (light ? 0xFF1554B8 : HanSpace.SAPPHIRE)
             : HanSpace.textSecondary(light);
         subHeaderTv.setTextColor(col);
         voiceWave.setActive(state == WhaleAvatarEngine.AvatarState.LISTENING

@@ -381,8 +381,8 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         stLp.setMargins(px(20), px(52), px(20), px(78));
         addView(stage, stLp);
 
-        // ── Layer 3: Centered Floating Capsule Bottom Dock (58u, 29u radius, softRim Cristal.Glass) ──
-        dockWrap = new Cristal.Glass(c, k, 29f, light, HanSpace.dockVeil(light), glassStage).softRim();
+        // ── Layer 3: Centered Floating Capsule Bottom Dock (58u, 29u radius, L2 Glisse Liquid Glass) ──
+        dockWrap = new Cristal.Glass(c, k, 29f, light, HanSpace.dockVeil(light), glassStage).softRim().tier(HanLiquidGlass.TIER_L2);
         dockWrap.setClickable(true);
         dockRow = new LinearLayout(c);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -554,6 +554,9 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         if (released || pack == null) return;
         this.accent = pack.accentColor | 0xFF000000;
         HanDesignTokens.setRuntimeAccent(this.accent);
+        if ("liquid_glisse".equals(pack.id)) {
+            applyGlassMaterial(true);
+        }
         applyAmbientColor(this.accent);
         aiCard.setAmbientAccent(this.accent);
         mapCard.setAccentColor(this.accent);
@@ -691,6 +694,20 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         boolean wantLive = Cristal.shouldUseLiveBlur(
             Build.VERSION.SDK_INT, HanThemeWorkshop.isCompatSnapshotBlurEnabled(getContext()));
         glassStage.setLiveBlur(wantLive);
+    }
+
+    /** Centralized single-path material hot-switch updating prefs, all Glass cards, and Dock. */
+    public void applyGlassMaterial(boolean liquid) {
+        HanLiquidGlass.setLiquidGlass(getContext(), liquid);
+        reloadGlassMaterial();
+    }
+
+    /** Hot-switches every glass card & Dock between Liquid Glass and Matte Glass without restart. */
+    public void reloadGlassMaterial() {
+        if (released) return;
+        glassStage.invalidateAllGlasses();
+        applyPalette();
+        invalidate();
     }
 
     public String blurStageInfo() {
@@ -955,6 +972,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                 store.applyPreset(presetId);
             }
             public void onToggleAutoDriveLayout() { toggleAutoDriveLayout(); }
+            public void onSetAutoDriveLayout(boolean enabled) { setAutoDriveLayout(enabled); }
             public void onOpenAvatarMenu() { aiCard.openStyleMenu(); }
             public void onOpenWallpaperPicker() { openWallpaperPicker(); }
             public void onOpenSetupWizard() { if (host != null) host.onOpenSetupWizard(); }
@@ -971,6 +989,9 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onToggleCompatSnapshotBlur(boolean compatOn) {
                 HanThemeWorkshop.setCompatSnapshotBlurEnabled(getContext(), compatOn);
                 reloadBlurMode();
+            }
+            public void onGlassMaterialChanged(boolean liquid) {
+                applyGlassMaterial(liquid);
             }
         };
     }
@@ -991,6 +1012,9 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onCompatBlurChanged(boolean compatOn) {
                 HanThemeWorkshop.setCompatSnapshotBlurEnabled(getContext(), compatOn);
                 reloadBlurMode();
+            }
+            public void onGlassMaterialChanged(boolean liquid) {
+                applyGlassMaterial(liquid);
             }
             public void onRefreshAll() { refreshAll(); }
         };
@@ -1020,12 +1044,17 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     }
 
     private void toggleAutoDriveLayout() {
-        autoDriveLayout = !autoDriveLayout;
+        setAutoDriveLayout(!autoDriveLayout);
+    }
+
+    private void setAutoDriveLayout(boolean enabled) {
+        if (autoDriveLayout == enabled) return;
+        autoDriveLayout = enabled;
         manualOverrideUntilMs = 0L;
         lastDriveState = -1;
-        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
-            .edit().putBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, autoDriveLayout).apply();
-        Toast.makeText(getContext(), autoDriveLayout ? "已开启驾驶态自适应布局" : "已切换为手动固定布局", Toast.LENGTH_SHORT).show();
+        SharedPreferences.Editor ed = HanPrefs.edit(getContext());
+        if (ed != null) ed.putBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, autoDriveLayout).apply();
+        Toast.makeText(getContext(), autoDriveLayout ? "已开启根据挡位自动切换布局" : "已切换为手动固定布局", Toast.LENGTH_SHORT).show();
         refreshAll();
     }
 

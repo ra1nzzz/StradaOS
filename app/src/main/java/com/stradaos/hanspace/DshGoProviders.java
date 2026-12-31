@@ -95,6 +95,7 @@ public final class DshGoProviders {
     /** Presets: {id, displayName, baseUrl, defaultModel}. */
     public static final String[][] PRESETS = {
         {"deepseek", "DeepSeek (深度求索)", "https://api.deepseek.com", "deepseek-chat"},
+        {"stepfun", "阶跃星辰 (StepFun)", "https://api.stepfun.com/v1", "step-2-mini"},
         {"volcengine", "豆包 (火山方舟)", "https://ark.cn-beijing.volces.com/api/v3", ""},
         {"qwen", "通义千问 (百炼)", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"},
         {"zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"},

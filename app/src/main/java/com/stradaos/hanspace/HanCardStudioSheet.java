@@ -31,6 +31,7 @@ public final class HanCardStudioSheet {
         void onApplyThemePack(HanThemeWorkshop.ThemePack pack);
         void onPerfModeChanged(String perfMode);
         void onCompatBlurChanged(boolean compatOn);
+        void onGlassMaterialChanged(boolean liquid);
         void onRefreshAll();
     }
 
@@ -163,14 +164,25 @@ public final class HanCardStudioSheet {
                             }
                         }
                     });
-                addChip(c, footRow, "恢复默认三栏", false, light, sheet.px(48), sheet.px(10), new View.OnClickListener() {
+                final TextView resetBtn = HanModalSheet.pill(c, "恢复默认三栏",
+                    HanDesignTokens.surfaceControl(light), HanDesignTokens.textPrimary(light), 12f);
+                resetBtn.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
-                        store.resetToDefault();
-                        if (host != null) host.onSelectMapBackdrop(true);
-                        sheet.showInlineFeedback("已恢复默认三栏（可随时点「撤销上一步」还原）", true);
-                        renderRef[0].run();
+                        HanMotion.armOrExecute(resetBtn, "再点一次恢复",
+                            HanDesignTokens.STATUS_DANGER, 0xFFFFFFFF,
+                            new Runnable() {
+                                public void run() {
+                                    store.resetToDefault();
+                                    if (host != null) host.onSelectMapBackdrop(true);
+                                    sheet.showInlineFeedback("已恢复默认三栏（可随时点「撤销上一步」还原）", true);
+                                    renderRef[0].run();
+                                }
+                            }, 2800L);
                     }
                 });
+                LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(0, sheet.px(48), 1f);
+                resetLp.leftMargin = sheet.px(10);
+                footRow.addView(resetBtn, resetLp);
                 sheet.addSection(footRow, 14);
                 sheet.getScrollView().post(new Runnable() {
                     public void run() {
@@ -236,7 +248,7 @@ public final class HanCardStudioSheet {
     public static void openWallpaperAndThemeSheet(final Context c, final boolean light,
                                                   final boolean mapBackdrop, final StudioHost host) {
         final HanModalSheet sheet = new HanModalSheet(c, "主题工坊 · 壁纸与性能",
-            "5 套汉 DM-i 主题、动态着色、9 款高清壁纸与帧率护航 · 永久免费", light, 0.86f, 0.86f);
+            "6 套汉 DM-i 主题、液态折光材质、9 款高清壁纸与帧率护航 · 永久免费", light, 0.86f, 0.86f);
 
         final int[] scrollGen = {0};
         final Runnable[] renderRef = new Runnable[1];
@@ -248,8 +260,36 @@ public final class HanCardStudioSheet {
                 String curPack = HanThemeWorkshop.getSavedPackId(c);
                 String curWall = HanWallpaperView.loadMode(c);
                 String curPerf = HanThemeWorkshop.getPerfMode(c);
+                final boolean isLiquid = HanLiquidGlass.isLiquidGlass(c);
 
-                // Section A: 5 Free One-Tap Theme Packs
+                // Section 0: Dual Optical Material Style (Liquid Glass vs Matte Glass, instant hot-switch)
+                final HanUiControls.HanSegmentedBar[] siblingPerfSeg = new HanUiControls.HanSegmentedBar[1];
+                LinearLayout matCard = sheet.sectionCard("玻璃材质");
+                HanUiControls.HanSegmentedBar matSeg = new HanUiControls.HanSegmentedBar(
+                    c, new String[]{"液态玻璃", "磨砂玻璃"}, null,
+                    isLiquid ? 0 : 1, light, 48);
+                matSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+                    public void onSegmentSelected(int index) {
+                        boolean nextLiquid = index == 0;
+                        if (host != null) host.onGlassMaterialChanged(nextLiquid);
+                        else HanLiquidGlass.setLiquidGlass(c, nextLiquid);
+                        sheet.refreshGlassSurface();
+                        if (siblingPerfSeg[0] != null) siblingPerfSeg[0].refreshMaterial();
+                        sheet.showInlineFeedback("已切换为" + HanLiquidGlass.materialLabel(nextLiquid), true);
+                    }
+                });
+                LinearLayout.LayoutParams matLp = new LinearLayout.LayoutParams(-1, -2);
+                matLp.topMargin = sheet.px(10);
+                matCard.addView(matSeg, matLp);
+                TextView matHint = HanModalSheet.tv(c,
+                    "液态玻璃带边缘高光与柔和折光，磨砂玻璃更沉稳柔和。切换后立即生效。",
+                    12f, HanDesignTokens.textSecondary(light), false);
+                LinearLayout.LayoutParams mhlp = new LinearLayout.LayoutParams(-1, -2);
+                mhlp.topMargin = sheet.px(8);
+                matCard.addView(matHint, mhlp);
+                sheet.addSection(matCard, 0);
+
+                // Section A: 6 Free One-Tap Theme Packs
                 LinearLayout packCard = sheet.sectionCard("一键主题套装（联动强调色 · 背景 · 汉原厂车漆）");
                 for (int i = 0; i < HanThemeWorkshop.PACKS.length; i++) {
                     final HanThemeWorkshop.ThemePack pk = HanThemeWorkshop.PACKS[i];
@@ -289,6 +329,13 @@ public final class HanCardStudioSheet {
                             HanThemeWorkshop.savePackId(c, pk.id);
                             HanCarModelView.savePaint(c, pk.carPaintId);
                             if (host != null) host.onApplyThemePack(pk);
+                            if (pk.preferLight != light) {
+                                // Dismiss dark/light modal when switching theme polarity so no stale-polarity modal lingers
+                                toast(c, "已套用主题：" + pk.name);
+                                sheet.dismiss();
+                                return;
+                            }
+                            sheet.refreshGlassSurface();
                             sheet.showInlineFeedback("已套用主题：" + pk.name, true);
                             renderRef[0].run();
                         }
@@ -298,44 +345,42 @@ public final class HanCardStudioSheet {
                     rlp.topMargin = sheet.px(8);
                     packCard.addView(row, rlp);
                 }
-                sheet.addSection(packCard, 0);
+                sheet.addSection(packCard, 12);
 
                 // Section B: Performance Governor & DEC-03 Compatible Snapshot Blur
                 final boolean compatBlur = HanThemeWorkshop.isCompatSnapshotBlurEnabled(c);
-                LinearLayout perfCard = sheet.sectionCard("显示效果与流畅度调节");
-                LinearLayout pRow = new LinearLayout(c);
+                LinearLayout perfCard = sheet.sectionCard("显示效果与流畅度");
                 final String[] perfIds = {HanThemeWorkshop.PERF_SMOOTH_60, HanThemeWorkshop.PERF_BALANCED_30, HanThemeWorkshop.PERF_LITE_STATIC};
-                final String[] perfLbls = {"丝滑 60fps", "均衡 30fps（推荐）", "极速静态（省电）"};
-                for (int i = 0; i < perfIds.length; i++) {
-                    final String pid = perfIds[i];
-                    addChip(c, pRow, perfLbls[i], pid.equals(curPerf), light, sheet.px(46), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
-                        public void onClick(View v) {
-                            HanThemeWorkshop.setPerfMode(c, pid);
-                            if (host != null) host.onPerfModeChanged(pid);
-                            sheet.showInlineFeedback("显示效果已切至：" + HanThemeWorkshop.perfModeLabel(pid), true);
-                            renderRef[0].run();
-                        }
-                    });
-                }
+                final String[] perfLbls = {"流畅 60 帧", "均衡 30 帧", "静态省电"};
+                int perfIdx = HanThemeWorkshop.PERF_BALANCED_30.equals(curPerf) ? 1
+                    : (HanThemeWorkshop.PERF_LITE_STATIC.equals(curPerf) ? 2 : 0);
+                HanUiControls.HanSegmentedBar perfSeg = new HanUiControls.HanSegmentedBar(
+                    c, perfLbls, null, perfIdx, light, 48);
+                siblingPerfSeg[0] = perfSeg;
+                perfSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+                    public void onSegmentSelected(int index) {
+                        String pid = perfIds[index];
+                        HanThemeWorkshop.setPerfMode(c, pid);
+                        if (host != null) host.onPerfModeChanged(pid);
+                        sheet.showInlineFeedback("显示效果已切至：" + perfLbls[index], true);
+                    }
+                });
                 LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
                 plp.topMargin = sheet.px(10);
-                perfCard.addView(pRow, plp);
+                perfCard.addView(perfSeg, plp);
 
                 if (Build.VERSION.SDK_INT >= 31) {
-                    LinearLayout bRow = new LinearLayout(c);
-                    addChip(c, bRow, compatBlur ? "兼容快照模糊：已开启" : "兼容快照模糊：已关闭",
-                        compatBlur, light, sheet.px(46), 0, new View.OnClickListener() {
-                            public void onClick(View v) {
-                                boolean next = !compatBlur;
+                    perfCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
+                    perfCard.addView(HanUiControls.settingSwitchRow(c, light,
+                        "背景模糊兼容模式", "背景出现闪烁或模糊异常时开启",
+                        compatBlur, new HanUiControls.OnCheckedChangeListener() {
+                            public void onCheckedChanged(boolean next) {
                                 if (host != null) host.onCompatBlurChanged(next);
                                 else HanThemeWorkshop.setCompatSnapshotBlurEnabled(c, next);
-                                sheet.showInlineFeedback(next ? "已开启兼容快照模糊" : "已恢复硬件实时模糊", true);
+                                sheet.showInlineFeedback(next ? "已开启背景模糊兼容模式" : "已恢复硬件实时模糊", true);
                                 renderRef[0].run();
                             }
-                        });
-                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-                    blp.topMargin = sheet.px(8);
-                    perfCard.addView(bRow, blp);
+                        }));
                 }
 
                 TextView blurHint = HanModalSheet.tv(c, "当前背景模糊：" + HanThemeWorkshop.blurEngineStatusLabel(c),
@@ -559,18 +604,15 @@ public final class HanCardStudioSheet {
                     prlp.topMargin = sheet.px(8);
                     paintCard.addView(pr, prlp);
                 }
-                LinearLayout sfxRow = new LinearLayout(c);
-                addIconChip(c, sfxRow, sfxOn ? HanDockIcons.IconKind.VOLUME_UP : HanDockIcons.IconKind.VOLUME_DOWN,
-                    sfxOn ? "换挡与控车音效：开启" : "换挡与控车音效：静音",
-                    sfxOn, light, sheet.px(44), 0, new View.OnClickListener() {
-                        public void onClick(View v) {
-                            HanThemeWorkshop.setCarSfxEnabled(c, !sfxOn);
-                            renderRef[0].run();
+                paintCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
+                paintCard.addView(HanUiControls.settingSwitchRow(c, light,
+                    "换挡与控车互动音效", "轻触车模门窗、车灯与挡位切换时播放提示音",
+                    sfxOn, new HanUiControls.OnCheckedChangeListener() {
+                        public void onCheckedChanged(boolean next) {
+                            HanThemeWorkshop.setCarSfxEnabled(c, next);
+                            sheet.showInlineFeedback(next ? "已开启控车互动音效" : "已静音控车互动音效", true);
                         }
-                    });
-                LinearLayout.LayoutParams sfxLp = new LinearLayout.LayoutParams(-1, -2);
-                sfxLp.topMargin = sheet.px(10);
-                paintCard.addView(sfxRow, sfxLp);
+                    }));
                 sheet.addSection(paintCard, 12);
 
                 // 4. Quick DiLink System Shortcuts

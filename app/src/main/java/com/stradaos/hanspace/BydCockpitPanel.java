@@ -72,9 +72,8 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     private final TextView modeBadge;
     private final FrameLayout closeBtn;
     private final HanDockIcons.IconView closeIc;
-    private final LinearLayout tabRow;
+    private final HanUiControls.HanSegmentedBar tabBar;
     private final TextView feedbackTv;
-    private final TextView[] tabViews = new TextView[TABS.length];
     private final ScrollView scroll;
     private final LinearLayout content;
     private final HanMotion.DrawerDragHelper dragHelper;
@@ -151,29 +150,17 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         head.addView(closeBtn, lp(px(44), px(44), px(8), 0));
         sheet.addView(head);
 
-        // ── 五标签栏（午夜蓝灰同源分段条，零省略号） ──
-        tabRow = new LinearLayout(c);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setPadding(px(4), px(4), px(4), px(4));
-        for (int i = 0; i < TABS.length; i++) {
-            final int idx = i;
-            TextView tvTab = tv(TABS[i], 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), true);
-            tvTab.setGravity(Gravity.CENTER);
-            tvTab.setSingleLine(true);
-            tvTab.setEllipsize(TextUtils.TruncateAt.END);
-            tvTab.setPadding(px(8), px(10), px(8), px(10));
-            tvTab.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) { selectTab(idx); }
-            });
-            HanMotion.attachPressFeedback(tvTab);
-            tabViews[i] = tvTab;
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i > 0) tlp.leftMargin = px(4);
-            tabRow.addView(tvTab, tlp);
-        }
+        // ── 五标签栏（双弹簧液态拉丝分段条，源自 MagicView LiquidPillSmin） ──
+        tabBar = new HanUiControls.HanSegmentedBar(c, TABS, null, activeTab, HanDesignTokens.isLight(), 46);
+        tabBar.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+            @Override
+            public void onSegmentSelected(int index) {
+                selectTab(index);
+            }
+        });
         LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(-1, -2);
         tabLp.topMargin = px(12);
-        sheet.addView(tabRow, tabLp);
+        sheet.addView(tabBar, tabLp);
 
         // Zero-reflow floating inline feedback pill anchored over bottom-center of sheet
         feedbackTv = tv("", 12.5f, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true);
@@ -204,23 +191,18 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         sheet.addView(bodyOverlay, scLp);
 
         applyThemeColors();
-        updateTabStyles();
     }
 
     private void applyThemeColors() {
         boolean light = HanDesignTokens.isLight();
         dim.setBackgroundColor(light ? 0x5AFFFFFF : 0x77000000);
-        sheet.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceSheet(light), px(24),
-            HanDesignTokens.hairlineStrong(light), Math.max(1, px(1))));
+        sheet.setBackground(HanLiquidGlass.createSheetDrawable(
+            getContext(), light, 24f, HanLiquidGlass.TIER_L3));
         titleTv.setTextColor(HanDesignTokens.textPrimary(light));
         statusTv.setTextColor(HanDesignTokens.textSecondary(light));
         closeBtn.setBackground(round(HanDesignTokens.surfaceControl(light), 22));
         closeIc.setColor(HanDesignTokens.textPrimary(light));
-        tabRow.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceCard(light), px(14),
-            HanDesignTokens.hairline(light), Math.max(1, px(1))));
-        updateTabStyles();
+        tabBar.setLightMode(light);
     }
 
     @Override
@@ -265,7 +247,9 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         if (index < 0 || index >= TABS.length || index == activeTab) return;
         activeTab = index;
         scrollRestoreGen++;
-        updateTabStyles();
+        if (tabBar.getSelectedIndex() != index) {
+            tabBar.setSelectedIndex(index, true);
+        }
         renderContent();
         scroll.scrollTo(0, 0);
         HanMotion.animateContentSwitch(content);
@@ -472,14 +456,6 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             modeBadge.setText("未连接车辆");
             modeBadge.setBackground(round(HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), 12));
             modeBadge.setTextColor(HanDesignTokens.textSecondary(HanDesignTokens.isLight()));
-        }
-    }
-
-    private void updateTabStyles() {
-        for (int i = 0; i < tabViews.length; i++) {
-            boolean sel = i == activeTab;
-            tabViews[i].setBackground(round(sel ? ACCENT : 0x00000000, 10));
-            tabViews[i].setTextColor(sel ? 0xFFFFFFFF : HanDesignTokens.textSecondary(HanDesignTokens.isLight()));
         }
     }
 

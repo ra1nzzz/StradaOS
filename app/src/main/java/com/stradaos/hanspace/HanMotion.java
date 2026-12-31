@@ -51,7 +51,166 @@ public final class HanMotion {
     public static final long DUR_EXIT         = 165L;
     public static final long DUR_DRAWER_ENTER = 270L;
     public static final long DUR_DRAWER_EXIT  = 185L;
-    public static final long DUR_REDUCED      = 95L;
+    public static final long DUR_REDUCED      = 75L;
+    public static final long MIN_CONFIRM_DWELL_MS = 350L;
+
+    // ── Closed-Form Damped Harmonic Oscillator (ported from MagicView AnalyticSpring1D.cs) ──
+
+    public static final SpringSpec SPRING_PILL_LEAD  = new SpringSpec(0.18, 0.04);
+    public static final SpringSpec SPRING_PILL_TRAIL = new SpringSpec(0.30, 0.12);
+    public static final SpringSpec SPRING_SWITCH     = new SpringSpec(0.22, 0.14);
+    public static final SpringSpec SPRING_SNAP       = new SpringSpec(0.20, 0.06);
+
+    /** Closed-form damped harmonic oscillator specification (durationSeconds, bounce). */
+    public static final class SpringSpec {
+        public final double durationSeconds;
+        public final double bounce;
+
+        public SpringSpec(double durationSeconds, double bounce) {
+            this.durationSeconds = (isFinite(durationSeconds) && durationSeconds > 0.0) ? durationSeconds : 0.0;
+            this.bounce = isFinite(bounce) ? Math.max(-0.95, Math.min(0.95, bounce)) : 0.0;
+        }
+
+        public double omega() {
+            return durationSeconds > 1e-6 ? (2.0 * Math.PI / durationSeconds) : 0.0;
+        }
+
+        public double zeta() {
+            return bounce >= 0.0
+                ? Math.max(0.05, 1.0 - bounce)
+                : 1.0 / Math.max(0.05, 1.0 + bounce);
+        }
+
+        /** Evaluates exact next (position, velocity) into out[0..1]. */
+        public void sample(double pos, double vel, double target, double dt, double[] out) {
+            if (!isFinite(target)) {
+                out[0] = 0.0;
+                out[1] = 0.0;
+                return;
+            }
+            if (durationSeconds <= 1e-6 || !isFinite(pos) || !isFinite(vel)) {
+                out[0] = target;
+                out[1] = 0.0;
+                return;
+            }
+            if (!isFinite(dt) || dt <= 0.0) {
+                out[0] = pos;
+                out[1] = vel;
+                return;
+            }
+            double w = omega();
+            double z = zeta();
+            double x0 = pos - target;
+            double x, v;
+            if (Math.abs(z - 1.0) < 1e-4) {
+                double e = Math.exp(-w * dt);
+                double c = vel + w * x0;
+                x = (x0 + c * dt) * e;
+                v = (vel - w * c * dt) * e;
+            } else if (z < 1.0) {
+                double wd = w * Math.sqrt(1.0 - z * z);
+                double e = Math.exp(-z * w * dt);
+                double b = (vel + z * w * x0) / wd;
+                double cos = Math.cos(wd * dt);
+                double sin = Math.sin(wd * dt);
+                x = e * (x0 * cos + b * sin);
+                v = e * ((b * wd - x0 * z * w) * cos - (x0 * wd + b * z * w) * sin);
+            } else {
+                double s = Math.sqrt(z * z - 1.0);
+                double r1 = -w * (z - s);
+                double r2 = -w * (z + s);
+                double c2 = (vel - r1 * x0) / (r2 - r1);
+                double c1 = x0 - c2;
+                double e1 = Math.exp(r1 * dt);
+                double e2 = Math.exp(r2 * dt);
+                x = c1 * e1 + c2 * e2;
+                v = c1 * r1 * e1 + c2 * r2 * e2;
+            }
+            double resPos = target + x;
+            if (!isFinite(resPos) || !isFinite(v)) {
+                out[0] = target;
+                out[1] = 0.0;
+            } else {
+                out[0] = resPos;
+                out[1] = v;
+            }
+        }
+    }
+
+    private static boolean isFinite(double v) {
+        return !Double.isNaN(v) && !Double.isInfinite(v);
+    }
+
+    /** Interruptible 1D analytical spring; {@link #retarget(double)} preserves live velocity. */
+    public static final class AnalyticSpring1D {
+        private double pos;
+        private double vel;
+        private double target;
+        private boolean settled;
+        private final double posEps;
+        private final double velEps;
+        private final double[] sampleBuf = new double[2];
+
+        private AnalyticSpring1D(double value, double posEps, double velEps) {
+            double safeVal = isFinite(value) ? value : 0.0;
+            this.pos = safeVal;
+            this.vel = 0.0;
+            this.target = safeVal;
+            this.settled = true;
+            this.posEps = (isFinite(posEps) && posEps > 0.0) ? posEps : 0.0015;
+            this.velEps = (isFinite(velEps) && velEps > 0.0) ? velEps : 0.015;
+        }
+
+        public static AnalyticSpring1D create(double value, double posEps, double velEps) {
+            return new AnalyticSpring1D(value, posEps, velEps);
+        }
+
+        public static AnalyticSpring1D normalized(double value) {
+            return new AnalyticSpring1D(value, 0.0015, 0.015);
+        }
+
+        public double getPos() { return pos; }
+        public double getVel() { return vel; }
+        public double getTarget() { return target; }
+        public boolean isSettled() { return settled; }
+
+        public void snap(double value) {
+            double safeVal = isFinite(value) ? value : 0.0;
+            this.pos = safeVal;
+            this.vel = 0.0;
+            this.target = safeVal;
+            this.settled = true;
+        }
+
+        public void retarget(double nextTarget) {
+            if (!isFinite(nextTarget)) return;
+            this.target = nextTarget;
+            if (Math.abs(pos - nextTarget) > posEps || Math.abs(vel) > velEps) {
+                this.settled = false;
+            } else {
+                this.pos = nextTarget;
+                this.vel = 0.0;
+                this.settled = true;
+            }
+        }
+
+        public boolean step(SpringSpec spec, double dt) {
+            if (settled || !isFinite(dt) || dt <= 0.0 || spec == null) return false;
+            spec.sample(pos, vel, target, dt, sampleBuf);
+            double nextPos = sampleBuf[0];
+            double nextVel = sampleBuf[1];
+            if (!isFinite(nextPos) || !isFinite(nextVel)
+                || (Math.abs(nextPos - target) <= posEps && Math.abs(nextVel) <= velEps)) {
+                pos = target;
+                vel = 0.0;
+                settled = true;
+            } else {
+                pos = nextPos;
+                vel = nextVel;
+            }
+            return true;
+        }
+    }
 
     public static final float PRESS_SCALE_CONTROL = 0.955f;
     public static final float PRESS_SCALE_CARD    = 0.975f;
@@ -869,6 +1028,121 @@ public final class HanMotion {
         });
         v.setTag(R.id.han_motion_shake_anim, va);
         va.start();
+    }
+
+    // ───────────────────────── 8. Inline Two-Step Destructive Confirmation (MagicView ArmOrExecute) ─────────────────────────
+
+    private static final class ArmState {
+        boolean armed;
+        long armedAtMs;
+        long expiresAtMs;
+        CharSequence origText;
+        android.content.res.ColorStateList origTextColors;
+        android.graphics.drawable.Drawable origBg;
+        Runnable resetTask;
+        boolean detachHooked;
+    }
+
+    /** Pure JVM-testable confirmation window evaluator (0=re-arm/expired, 1=dwell ignore, 2=execute). */
+    public static int evaluateArmConfirmWindow(long nowElapsedMs, long armedAtMs, long expiresAtMs) {
+        if (nowElapsedMs >= expiresAtMs) return 0;
+        if (nowElapsedMs - armedAtMs < MIN_CONFIRM_DWELL_MS) return 1;
+        return 2;
+    }
+
+    /** Explicitly disarms any pending two-step confirmation on a button (e.g. when sibling state changes). */
+    public static void disarmButton(TextView button) {
+        if (button == null) return;
+        Object tag = button.getTag(R.id.han_motion_arm_state);
+        if (tag instanceof ArmState) {
+            resetArmedButton(button, (ArmState) tag);
+        }
+    }
+
+    /**
+     * Non-modal two-step inline confirmation for medium-risk destructive actions (e.g. deleting an
+     * automation rule or resetting layout). Uses monotonic {@code elapsedRealtime()} (survives sleep
+     * safely by expiring!) with an explicit upper-bound deadline so delayed UI dispatch can NEVER
+     * execute an expired confirmation.
+     */
+    public static boolean armOrExecute(final TextView button, String confirmLabel,
+                                       int armedBgColor, int armedFgColor,
+                                       Runnable execute, long timeoutMs) {
+        if (button == null) return false;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long hold = Math.max(1200L, Math.min(8000L, timeoutMs));
+        Object tag = button.getTag(R.id.han_motion_arm_state);
+        final ArmState st = (tag instanceof ArmState) ? (ArmState) tag : new ArmState();
+        if (!(tag instanceof ArmState)) {
+            button.setTag(R.id.han_motion_arm_state, st);
+        }
+        if (!st.detachHooked) {
+            st.detachHooked = true;
+            button.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) { }
+                @Override public void onViewDetachedFromWindow(View v) {
+                    resetArmedButton(button, st);
+                }
+            });
+        }
+
+        if (st.armed) {
+            int decision = evaluateArmConfirmWindow(now, st.armedAtMs, st.expiresAtMs);
+            if (decision == 1) {
+                return false;
+            }
+            if (decision == 2) {
+                resetArmedButton(button, st);
+                if (execute == null) return false;
+                execute.run();
+                return true;
+            }
+            // Expired before delayed reset ran -> reset and re-arm cleanly
+            resetArmedButton(button, st);
+        }
+
+        st.origText = button.getText();
+        st.origTextColors = button.getTextColors();
+        st.origBg = button.getBackground();
+        st.armed = true;
+        st.armedAtMs = now;
+        st.expiresAtMs = now + hold;
+
+        button.setText(confirmLabel != null ? confirmLabel : "再点一次确认");
+        button.setTextColor(armedFgColor);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(armedBgColor);
+        bg.setCornerRadius(Math.round(12f * density(button)));
+        button.setBackground(bg);
+        pulseConfirm(button);
+
+        if (st.resetTask != null) button.removeCallbacks(st.resetTask);
+        st.resetTask = new Runnable() {
+            @Override
+            public void run() {
+                resetArmedButton(button, st);
+            }
+        };
+        button.postDelayed(st.resetTask, hold);
+        return false;
+    }
+
+    private static void resetArmedButton(TextView button, ArmState st) {
+        if (st == null) return;
+        if (st.resetTask != null && button != null) {
+            button.removeCallbacks(st.resetTask);
+            st.resetTask = null;
+        }
+        if (!st.armed || button == null) return;
+        st.armed = false;
+        st.armedAtMs = 0L;
+        st.expiresAtMs = 0L;
+        cancelTaggedAnimator(button, R.id.han_motion_pulse_anim);
+        button.setScaleX(1f);
+        button.setScaleY(1f);
+        if (st.origText != null) button.setText(st.origText);
+        if (st.origTextColors != null) button.setTextColor(st.origTextColors);
+        button.setBackground(st.origBg);
     }
 
     private static final Runnable NO_OP = new Runnable() {

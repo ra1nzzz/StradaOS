@@ -75,6 +75,10 @@ public final class HanThemeWorkshop {
             "#4D6BFF", 0xFF4D6BFF, HanPrefs.WALLPAPER_LIVE_OCEAN,
             "aurora_blue", 0.78f, 24, false),
         new ThemePack(
+            "liquid_glisse", "液态流光", "Glissé 通透折光 · 单点钴蓝 · 玄空黑曜石",
+            "#3D7FFF", 0xFF3D7FFF, HanPrefs.WALLPAPER_LIVE_STARLIGHT,
+            "obsidian_black", 0.72f, 24, false),
+        new ThemePack(
             "dragon_crimson", "龙颜赤焰", "赤帝红韵 · 晨曦鎏金光晕",
             "#D94653", 0xFFD94653, HanPrefs.WALLPAPER_LIVE_DAWN,
             "emperor_red", 0.78f, 22, false),

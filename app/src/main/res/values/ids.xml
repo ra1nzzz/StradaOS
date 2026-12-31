@@ -4,4 +4,5 @@
     <item name="han_motion_step_anim" type="id" />
     <item name="han_motion_shake_anim" type="id" />
     <item name="han_motion_pulse_anim" type="id" />
+    <item name="han_motion_arm_state" type="id" />
 </resources>

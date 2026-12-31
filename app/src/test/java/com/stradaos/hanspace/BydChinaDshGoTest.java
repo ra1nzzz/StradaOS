@@ -1909,8 +1909,9 @@ public class BydChinaDshGoTest {
         assertEquals(15000L, ts.estimatedPositionMs(6000L));
         assertEquals(60000L, ts.estimatedPositionMs(999999L));
 
-        // 5. HanThemeWorkshop: 5 free theme packs, perf governor, DiLink boot delay & favorite apps CSV
-        assertEquals(5, HanThemeWorkshop.PACKS.length);
+        // 5. HanThemeWorkshop: 6 free theme packs (incl. liquid_glisse), perf governor, DiLink boot delay & favorite apps CSV
+        assertEquals(6, HanThemeWorkshop.PACKS.length);
+        assertEquals("liquid_glisse", HanThemeWorkshop.findPack("液态流光").id);
         assertEquals("dragon_crimson", HanThemeWorkshop.findPack("龙颜赤焰").id);
         assertEquals(16L, HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.PERF_SMOOTH_60));
         assertEquals(33L, HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.PERF_BALANCED_30));
@@ -2078,6 +2079,109 @@ public class BydChinaDshGoTest {
         } finally {
             fis.close();
         }
+    }
+
+    @Test
+    public void testWave8LiquidGlassSdfAnalyticSpringAndStepFunPreset() {
+        // 1. Glisse superellipse SDF invariants
+        HanLiquidGlass.EdgeSample center = HanLiquidGlass.edgeOf(0.0, 0.0, 50.0, 40.0, 16.0, 2.8);
+        assertTrue("Center must be inside (negative distance)", center.distance < -30.0);
+
+        HanLiquidGlass.EdgeSample rightEdge = HanLiquidGlass.edgeOf(50.0, 0.0, 50.0, 40.0, 16.0, 2.8);
+        assertEquals(0.0, rightEdge.distance, 1e-4);
+        assertEquals(1.0, rightEdge.nx, 1e-4);
+        assertEquals(0.0, rightEdge.ny, 1e-4);
+
+        HanLiquidGlass.EdgeSample cornerOut = HanLiquidGlass.edgeOf(50.0, 40.0, 50.0, 40.0, 16.0, 2.8);
+        assertTrue("Outer corner beyond rounded squircle must have positive distance", cornerOut.distance > 0.0);
+        double normLen = Math.hypot(cornerOut.nx, cornerOut.ny);
+        assertEquals("Outward normal must be unit length", 1.0, normLen, 1e-4);
+
+        assertEquals(HanLiquidGlass.MATERIAL_LIQUID, HanLiquidGlass.normalizeMaterial("liquid"));
+        assertEquals(HanLiquidGlass.MATERIAL_LIQUID, HanLiquidGlass.normalizeMaterial(null));
+        assertEquals(HanLiquidGlass.MATERIAL_CLASSIC, HanLiquidGlass.normalizeMaterial("classic"));
+        assertEquals(HanLiquidGlass.MATERIAL_CLASSIC, HanLiquidGlass.normalizeMaterial("matte"));
+
+        // 2. AnalyticSpring1D convergence across underdamped and critically damped regimes
+        HanMotion.AnalyticSpring1D sUnder = HanMotion.AnalyticSpring1D.normalized(0.0);
+        sUnder.retarget(1.0);
+        assertFalse(sUnder.isSettled());
+        for (int i = 0; i < 120; i++) sUnder.step(HanMotion.SPRING_SWITCH, 0.016);
+        assertTrue("Underdamped spring must settle", sUnder.isSettled());
+        assertEquals(1.0, sUnder.getPos(), 1e-3);
+
+        HanMotion.AnalyticSpring1D sCrit = HanMotion.AnalyticSpring1D.normalized(0.0);
+        sCrit.retarget(1.0);
+        HanMotion.SpringSpec crit = new HanMotion.SpringSpec(0.20, 0.0);
+        for (int i = 0; i < 120; i++) sCrit.step(crit, 0.016);
+        assertTrue("Critically damped spring must settle", sCrit.isSettled());
+        assertEquals(1.0, sCrit.getPos(), 1e-3);
+
+        // Interruptible retarget preserves non-zero live velocity
+        HanMotion.AnalyticSpring1D sRetarget = HanMotion.AnalyticSpring1D.create(0.0, 0.05, 0.5);
+        sRetarget.retarget(100.0);
+        sRetarget.step(HanMotion.SPRING_PILL_LEAD, 0.032);
+        double midVel = sRetarget.getVel();
+        assertTrue("Mid-flight spring must carry positive velocity", midVel > 0.0);
+        sRetarget.retarget(0.0);
+        assertEquals("Retarget must preserve live velocity", midVel, sRetarget.getVel(), 1e-6);
+
+        // Reduce motion duration aligns with MagicView 75ms gentle crossfade
+        assertEquals(75L, HanMotion.DUR_REDUCED);
+
+        // 3. StepFun text preset + built-in StepAudio 3 realtime URL & custom wss validator
+        String[] stepfun = DshGoProviders.findPreset("stepfun");
+        assertNotNull("StepFun text preset must exist", stepfun);
+        assertEquals("https://api.stepfun.com/v1", stepfun[2]);
+        assertTrue(DshGoProviders.DEFAULT_REALTIME_URL.contains("api.stepfun.com/v1/realtime"));
+        assertTrue(HanSystemSheets.isValidRealtimeWsUrl("wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime"));
+        assertFalse(HanSystemSheets.isValidRealtimeWsUrl("ws://insecure.example.com/realtime"));
+        assertFalse(HanSystemSheets.isValidRealtimeWsUrl("wss://user:pass@api.example.com/realtime"));
+        assertFalse(HanSystemSheets.isValidRealtimeWsUrl("wss:///missing-host"));
+        assertFalse(HanSystemSheets.isValidRealtimeWsUrl("not a url"));
+
+        // 4. GPT P0/P1 hardening: confirmation window boundaries, nine-slice Dock geometry, overdamped & invalid spring safety
+        assertEquals("349ms inside dwell must be ignored (1)", 1,
+            HanMotion.evaluateArmConfirmWindow(1349L, 1000L, 3800L));
+        assertEquals("350ms after dwell must execute (2)", 2,
+            HanMotion.evaluateArmConfirmWindow(1350L, 1000L, 3800L));
+        assertEquals("2800ms deadline must expire & re-arm (0)", 0,
+            HanMotion.evaluateArmConfirmWindow(3800L, 1000L, 3800L));
+        assertEquals("Past deadline after delayed UI dispatch must expire (0)", 0,
+            HanMotion.evaluateArmConfirmWindow(5000L, 1000L, 3800L));
+
+        // 58u Dock with 29u radius (tile=32): must cap cornerH=29, cornerW=32 (zero full-atlas horizontal stretch!)
+        float[] corners = new float[4];
+        HanLiquidGlass.computeNineSliceCorners(32, 720, 58, corners);
+        assertEquals(32f, corners[0], 1e-4f);
+        assertEquals(29f, corners[1], 1e-4f);
+        assertEquals(32f, corners[2], 1e-4f);
+        assertEquals(29f, corners[3], 1e-4f);
+
+        // Overdamped spring & negative-velocity retarget & invalid threshold resilience
+        HanMotion.AnalyticSpring1D sOver = HanMotion.AnalyticSpring1D.normalized(0.0);
+        sOver.retarget(1.0);
+        HanMotion.SpringSpec over = new HanMotion.SpringSpec(0.24, -0.35);
+        for (int i = 0; i < 200; i++) sOver.step(over, 0.016);
+        assertTrue("Overdamped spring must converge finitely", sOver.isSettled());
+        assertEquals(1.0, sOver.getPos(), 1e-3);
+
+        HanMotion.AnalyticSpring1D sNeg = HanMotion.AnalyticSpring1D.create(100.0, 0.05, 0.5);
+        sNeg.retarget(0.0);
+        sNeg.step(HanMotion.SPRING_PILL_LEAD, 0.032);
+        double negVel = sNeg.getVel();
+        assertTrue("Moving downward must have negative velocity", negVel < 0.0);
+        sNeg.retarget(100.0);
+        assertEquals("Retarget must preserve negative velocity", negVel, sNeg.getVel(), 1e-6);
+
+        // Invalid negative epsilon / NaN values must sanitize safely and settle cleanly
+        HanMotion.AnalyticSpring1D sBad = HanMotion.AnalyticSpring1D.create(Double.NaN, -1.0, -5.0);
+        assertEquals(0.0, sBad.getPos(), 1e-6);
+        sBad.retarget(Double.NaN);
+        assertTrue(sBad.isSettled());
+        sBad.retarget(1.0);
+        for (int i = 0; i < 120; i++) sBad.step(HanMotion.SPRING_SWITCH, 0.016);
+        assertTrue("Sanitized spring must still settle", sBad.isSettled());
     }
 
     private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,

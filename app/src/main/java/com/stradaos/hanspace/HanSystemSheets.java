@@ -42,6 +42,7 @@ public final class HanSystemSheets {
         void onToggleMapBackdrop();
         void onSelectPreset(String presetId);
         void onToggleAutoDriveLayout();
+        void onSetAutoDriveLayout(boolean enabled);
         void onOpenAvatarMenu();
         void onOpenWallpaperPicker();
         void onOpenSetupWizard();
@@ -56,6 +57,7 @@ public final class HanSystemSheets {
         void onOpenCardStudio();
         void onOpenToolbox();
         void onToggleCompatSnapshotBlur(boolean compatOn);
+        void onGlassMaterialChanged(boolean liquid);
     }
 
     private HanSystemSheets() { }
@@ -66,6 +68,22 @@ public final class HanSystemSheets {
                                          boolean autoDrive, String demoLabel, final Actions act) {
         final HanModalSheet sheet = new HanModalSheet(c, "控制中心",
             "座舱视觉、车辆智驾与系统维护", light, 0.78f, 0.86f);
+
+        // Quick Material Switcher Strip (Liquid Glass vs Matte Glass, instant hot-switch)
+        boolean curLiquid = HanLiquidGlass.isLiquidGlass(c);
+        HanUiControls.HanSegmentedBar matSeg = new HanUiControls.HanSegmentedBar(
+            c, new String[]{"液态玻璃", "磨砂玻璃"}, null,
+            curLiquid ? 0 : 1, light, 48);
+        matSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+            public void onSegmentSelected(int index) {
+                boolean next = index == 0;
+                if (act != null) act.onGlassMaterialChanged(next);
+                else HanLiquidGlass.setLiquidGlass(c, next);
+                sheet.refreshGlassSurface();
+                sheet.showInlineFeedback("已切换为" + HanLiquidGlass.materialLabel(next), true);
+            }
+        });
+        sheet.addSection(matSeg, 0);
 
         // Group 1: 座舱视觉 (borderless section group — zero nested card boxes)
         LinearLayout gVisual = controlGroup(c, sheet, light, "座舱视觉");
@@ -84,11 +102,11 @@ public final class HanSystemSheets {
             new View.OnClickListener() {
                 public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenCardStudio(); }
             },
-            HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 显示", "5 套免费主题与流畅度调节", false,
+            HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 显示", "6 套免费主题与液态折光", false,
             new View.OnClickListener() {
                 public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenWallpaperPicker(); }
             });
-        sheet.addSection(gVisual, 0);
+        sheet.addSection(gVisual, 10);
 
         // Group 2: 车辆与智驾 (borderless section group)
         LinearLayout gVehicle = controlGroup(c, sheet, light, "车辆与智驾");
@@ -928,19 +946,26 @@ public final class HanSystemSheets {
         final int[] scrollGen = {0};
         final boolean useRail = sheet.isLandscape();
         final LinearLayout[] navCells = new LinearLayout[tabNames.length];
+        final View[] navBars = new View[tabNames.length];
         final HanDockIcons.IconView[] navIcons = new HanDockIcons.IconView[tabNames.length];
         final TextView[] navTexts = new TextView[tabNames.length];
         final Runnable[] switchTabRef = new Runnable[1];
         final Runnable[] refreshSameTabRef = new Runnable[1];
 
         if (useRail) {
-            LinearLayout rail = sheet.enableLeftRail(192);
+            LinearLayout rail = sheet.enableLeftRail(198);
             for (int i = 0; i < tabNames.length; i++) {
                 final int idx = i;
                 LinearLayout item = new LinearLayout(c);
                 item.setOrientation(LinearLayout.HORIZONTAL);
                 item.setGravity(Gravity.CENTER_VERTICAL);
-                item.setPadding(sheet.px(12), 0, sheet.px(12), 0);
+                item.setPadding(sheet.px(6), 0, sheet.px(12), 0);
+
+                View bar = new View(c);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(sheet.px(3.5f), sheet.px(22));
+                blp.rightMargin = sheet.px(9);
+                item.addView(bar, blp);
+
                 HanDockIcons.IconView iv = new HanDockIcons.IconView(c, tabIcons[i], HanDesignTokens.textSecondary(light));
                 iv.setStrokeDp(1.75f);
                 item.addView(iv, new LinearLayout.LayoutParams(sheet.px(18), sheet.px(18)));
@@ -959,6 +984,7 @@ public final class HanSystemSheets {
                 });
                 HanMotion.attachPressFeedback(item);
                 navCells[i] = item;
+                navBars[i] = bar;
                 navIcons[i] = iv;
                 navTexts[i] = tv;
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, sheet.px(48));
@@ -1007,12 +1033,7 @@ public final class HanSystemSheets {
             public void run() {
                 for (int i = 0; i < navCells.length; i++) {
                     boolean sel = i == curTab[0];
-                    navCells[i].setBackground(HanModalSheet.roundBg(c,
-                        sel ? HanDesignTokens.ACCENT_PRIMARY : (useRail ? 0x00000000 : HanDesignTokens.surfaceControl(light)),
-                        12, 0));
-                    int fg = sel ? 0xFFFFFFFF : HanDesignTokens.textSecondary(light);
-                    navIcons[i].setColor(fg);
-                    navTexts[i].setTextColor(fg);
+                    HanUiControls.styleRailNavItem(c, navCells[i], navBars[i], navIcons[i], navTexts[i], sel, light, useRail);
                 }
                 sheet.getBody().removeAllViews();
                 int t = curTab[0];
@@ -1164,62 +1185,76 @@ public final class HanSystemSheets {
         sheet.addSection(demoCard, 12);
     }
 
+    private static String buildVoiceSummaryText(Context c, DshGoProviders.Config cfg) {
+        String vm = DshGoProviders.normalizeVoiceMode(cfg.voiceMode);
+        String curModeLabel = DshGoVoiceEngine.MODE_REALTIME_WS.equals(vm) ? "实时全双工 (StepAudio 3)"
+            : DshGoVoiceEngine.MODE_HYBRID.equals(vm) ? "纯本地语音识别"
+            : "自动选择（优先实时）";
+        String backendLabel = DshGoProviders.MODE_REMOTE.equals(cfg.mode) ? "远程主机"
+            : (DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) && cfg.hasApiKey()) ? (cfg.displayName() + " 云端大模型")
+            : "离线快捷车控（免密钥）";
+        boolean hasRtKey = DshGoProviders.nonEmpty(cfg.realtimeApiKey);
+        String rtLabel;
+        if (!hasRtKey) {
+            rtLabel = "未配置 · 使用本地识别";
+        } else if (DshGoVoiceEngine.MODE_HYBRID.equals(vm)) {
+            rtLabel = "已配置（" + findVoiceLabel(cfg.realtimeVoice) + "）· 当前使用本地识别";
+        } else {
+            rtLabel = "已配置（" + findVoiceLabel(cfg.realtimeVoice) + "）· 优先使用实时语音";
+        }
+        return "语音模式：" + curModeLabel
+            + "\n文字对话：" + backendLabel
+            + "\n实时语音：" + rtLabel
+            + "\n唤醒词：" + c.getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE)
+                .getString(DshGoProviders.PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD);
+    }
+
     private static void buildVoiceTab(final Context c, final HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
         final DshGoProviders.Config cfg = DshGoProviders.loadConfig(c);
         LinearLayout vCard = sheet.sectionCard("语音引擎与大模型配置");
-        String curModeLabel = DshGoVoiceEngine.MODE_REALTIME_WS.equals(cfg.voiceMode) ? "实时全双工 (StepAudio 3)"
-            : DshGoVoiceEngine.MODE_HYBRID.equals(cfg.voiceMode) ? "纯本地语音识别"
-            : "自动选择（优先实时）";
-        String backendLabel = DshGoProviders.MODE_REMOTE.equals(cfg.mode) ? "远程主机"
-            : DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) ? (cfg.displayName() + " 云端大模型")
-            : "离线快捷模式（无需密钥）";
-        addInfoText(c, vCard, "语音模式：" + curModeLabel
-            + "\n对话服务：" + backendLabel
-            + "\n唤醒词：" + c.getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE)
-                .getString(DshGoProviders.PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD), light, sheet.px(8));
-        LinearLayout r1 = new LinearLayout(c);
+        final TextView summaryTv = addInfoText(c, vCard, buildVoiceSummaryText(c, cfg), light, sheet.px(8));
+
         final String[] modes = {DshGoVoiceEngine.MODE_AUTO, DshGoVoiceEngine.MODE_REALTIME_WS, DshGoVoiceEngine.MODE_HYBRID};
         final String[] labels = {"自动选择", "实时全双工", "本地识别"};
-        for (int i = 0; i < modes.length; i++) {
-            final String m = modes[i];
-            final String lbl = labels[i];
-            addToggleBtn(c, r1, lbl, m.equals(cfg.voiceMode), light, sheet.px(46), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
-                public void onClick(View v) {
-                    DshGoProviders.Config nc = DshGoProviders.loadConfig(c);
-                    nc.voiceMode = m;
-                    DshGoProviders.saveConfig(c, nc);
-                    if (act != null) act.onReloadVoiceSettings();
-                    sheet.showInlineFeedback("语音模式已切至：" + lbl, true);
-                    if (refresh != null) refresh.run();
-                }
-            });
-        }
+        int modeIdx = DshGoVoiceEngine.MODE_REALTIME_WS.equals(cfg.voiceMode) ? 1
+            : (DshGoVoiceEngine.MODE_HYBRID.equals(cfg.voiceMode) ? 2 : 0);
+        HanUiControls.HanSegmentedBar modeSeg = new HanUiControls.HanSegmentedBar(c, labels, null, modeIdx, light, 48);
+        modeSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+            public void onSegmentSelected(int index) {
+                DshGoProviders.Config nc = DshGoProviders.loadConfig(c);
+                nc.voiceMode = modes[index];
+                DshGoProviders.saveConfig(c, nc);
+                summaryTv.setText(buildVoiceSummaryText(c, nc));
+                if (act != null) act.onReloadVoiceSettings();
+                sheet.showInlineFeedback("语音模式已切至：" + labels[index], true);
+            }
+        });
         LinearLayout.LayoutParams r1lp = new LinearLayout.LayoutParams(-1, -2);
         r1lp.topMargin = sheet.px(10);
-        vCard.addView(r1, r1lp);
+        vCard.addView(modeSeg, r1lp);
 
         LinearLayout r2 = new LinearLayout(c);
-        addNavChip(c, r2, "自定义唤醒词", 0, sheet.px(46), light, new View.OnClickListener() {
+        addNavChip(c, r2, "自定义唤醒词", 0, sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) {
                 if (act != null) act.onOpenWakeCustomizer();
             }
         });
-        addNavChip(c, r2, "大肥鱼形象与皮肤", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+        addNavChip(c, r2, "大肥鱼形象与皮肤", sheet.px(8), sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) {
                 if (act != null) act.onOpenAvatarMenu();
             }
         });
-        addNavChip(c, r2, "大模型与语音 API 配置", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+        addNavChip(c, r2, "模型与实时语音配置", sheet.px(8), sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) {
                 openAiApiConfigSheet(c, light, act, refresh);
             }
         });
         LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(-1, -2);
-        r2lp.topMargin = sheet.px(8);
+        r2lp.topMargin = sheet.px(10);
         vCard.addView(r2, r2lp);
 
         LinearLayout r3 = new LinearLayout(c);
-        addNavChip(c, r3, "打开大肥鱼完整对话面板", 0, sheet.px(46), light, new View.OnClickListener() {
+        addNavChip(c, r3, "打开大肥鱼完整对话面板", 0, sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismissImmediate();
                 if (act != null) act.onOpenDshGoPanel();
@@ -1231,20 +1266,65 @@ public final class HanSystemSheets {
         sheet.addSection(vCard, 0);
     }
 
-    /** Native HanModalSheet with progressive disclosure: hides cloud key fields in offline mode. */
+    private static String findVoiceLabel(String voiceId) {
+        if (voiceId != null) {
+            for (int i = 0; i < DshGoProviders.STEPFUN_VOICES.length; i++) {
+                if (DshGoProviders.STEPFUN_VOICES[i][0].equals(voiceId)) return DshGoProviders.STEPFUN_VOICES[i][1];
+            }
+        }
+        return "默认音色";
+    }
+
+    /** Pure JVM-testable validator for custom Realtime WebSocket overrides (must be wss:// with host and no userinfo). */
+    public static boolean isValidRealtimeWsUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim();
+        if (u.length() == 0) return false;
+        try {
+            java.net.URI uri = java.net.URI.create(u);
+            if (!"wss".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null || host.trim().length() == 0) return false;
+            if (uri.getUserInfo() != null) return false;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Self-explanatory AI & Voice Configuration Sheet:
+     * - Decouples Text LLM (Card A) from Realtime Full-Duplex Voice (Card B) so either can be used standalone or together.
+     * - Isolates Cloud vs Remote credential drafts and clears the cloud API key on provider change so keys never leak to another host.
+     * - Validates custom wss:// realtime URLs and toggles advanced URL visibility in place without disrupting focus or animations.
+     */
     private static void openAiApiConfigSheet(final Context c, final boolean light, final Actions act, final Runnable refresh) {
-        final HanModalSheet sheet = new HanModalSheet(c, "大模型与语音音色配置",
-            "按需选择离线快捷或云端大模型，无需填写多余配置", light, 0.78f, 0.84f);
+        final HanModalSheet sheet = new HanModalSheet(c, "模型与语音",
+            "文字对话和实时语音可分别配置，按需单配或双配", light, 0.80f, 0.86f);
         final DshGoProviders.Config cfg = DshGoProviders.loadConfig(c);
         final String[] selMode = {cfg.mode != null ? cfg.mode : DshGoProviders.MODE_OFFLINE};
-        final String[] selProv = {cfg.providerId != null ? cfg.providerId : "deepseek"};
+        final String origProv = (cfg.providerId != null && !"dshgo_remote".equals(cfg.providerId))
+            ? cfg.providerId : "deepseek";
+        final String[] selProv = {origProv};
+        final String origCloudKey = cfg.apiKey != null ? cfg.apiKey : "";
         final String[] selVoice = {cfg.realtimeVoice != null && cfg.realtimeVoice.length() > 0
             ? cfg.realtimeVoice : DshGoProviders.DEFAULT_REALTIME_VOICE};
+        final boolean customRtInitial = cfg.realtimeWsUrl != null
+            && cfg.realtimeWsUrl.trim().length() > 0
+            && !DshGoProviders.DEFAULT_REALTIME_URL.equals(cfg.realtimeWsUrl.trim());
+        final boolean[] showAdvancedRtUrl = {customRtInitial};
 
-        final EditText baseEt = styledInput(c, sheet, light, "接口地址（留空使用渠道默认）", cfg.baseUrl, false);
-        final EditText modelEt = styledInput(c, sheet, light, "模型名称（如 deepseek-chat / qwen-plus）", cfg.model, false);
-        final EditText keyEt = styledInput(c, sheet, light, "大模型 API Key（sk-...）", cfg.apiKey, true);
-        final EditText rtKeyEt = styledInput(c, sheet, light, "StepAudio 3 实时语音密钥（可选）", cfg.realtimeApiKey, true);
+        // Separate Cloud & Remote EditTexts so switching modes NEVER leaks credentials across destinations!
+        final EditText cloudBaseEt = styledInput(c, sheet, light, "接口地址（选渠道后自动填，留空用默认）", cfg.baseUrl, false, true);
+        final EditText cloudModelEt = styledInput(c, sheet, light, "模型名称（如 deepseek-chat / step-2-mini / qwen-plus）", cfg.model, false, true);
+        final EditText cloudKeyEt = styledInput(c, sheet, light, "云端大模型 API Key（sk-...）", cfg.apiKey, true, false);
+        final EditText remoteUrlEt = styledInput(c, sheet, light, "远程主机地址（如 http://192.168.x.x:18766）", cfg.remoteBaseUrl, false, true);
+        final EditText remoteTokenEt = styledInput(c, sheet, light, "远程主机访问令牌（可选）", cfg.remoteToken, true, false);
+
+        final EditText rtKeyEt = styledInput(c, sheet, light, "阶跃星辰实时语音 Key（仅填 Key 即用）", cfg.realtimeApiKey, true, false);
+        final EditText rtUrlEt = styledInput(c, sheet, light, "自定义 wss:// 地址（留空默认连 StepFun）",
+            customRtInitial ? cfg.realtimeWsUrl : "", false, true);
+        rtUrlEt.setVisibility(customRtInitial ? View.VISIBLE : View.GONE);
 
         final int[] scrollGen = {0};
         final Runnable[] renderRef = new Runnable[1];
@@ -1253,100 +1333,144 @@ public final class HanSystemSheets {
                 final int gen = ++scrollGen[0];
                 final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
-                int secNum = 1;
 
-                LinearLayout mCard = sheet.sectionCard((secNum++) + ". 对话服务模式");
-                LinearLayout mRow = new LinearLayout(c);
-                final String[] mIds = {DshGoProviders.MODE_OFFLINE, DshGoProviders.MODE_EMBEDDED, DshGoProviders.MODE_REMOTE};
-                final String[] mLbls = {"离线快捷（免密钥）", "直连云端大模型", "远程主控主机"};
-                for (int i = 0; i < mIds.length; i++) {
-                    final String mid = mIds[i];
-                    addToggleBtn(c, mRow, mLbls[i], mid.equals(selMode[0]), light, sheet.px(44), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
-                        public void onClick(View v) {
-                            if (mid.equals(selMode[0])) return;
-                            selMode[0] = mid;
-                            scrollGen[0]++;
-                            renderRef[0].run();
-                            sheet.getScrollView().scrollTo(0, 0);
-                            HanMotion.animateContentSwitch(sheet.getBody());
-                        }
-                    });
-                }
-                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
-                mlp.topMargin = sheet.px(8);
-                mCard.addView(mRow, mlp);
                 boolean isOffline = DshGoProviders.MODE_OFFLINE.equals(selMode[0]);
-                if (isOffline) {
-                    addInfoText(c, mCard, "离线快捷模式无需配置任何 API Key，空调、座椅、导航与音乐等常用口令均可本地响应。如需自由闲聊可切换至「直连云端大模型」。", light, sheet.px(8));
-                }
-                sheet.addSection(mCard, 0);
+                boolean isCloud = DshGoProviders.MODE_EMBEDDED.equals(selMode[0]);
 
-                if (!isOffline) {
-                    if (DshGoProviders.MODE_EMBEDDED.equals(selMode[0])) {
-                        LinearLayout pCard = sheet.sectionCard((secNum++) + ". 大模型渠道预设");
-                        int cols = 3;
-                        for (int i = 0; i < DshGoProviders.PRESETS.length; i += cols) {
-                            LinearLayout row = new LinearLayout(c);
-                            for (int j = 0; j < cols; j++) {
-                                int idx = i + j;
-                                if (idx >= DshGoProviders.PRESETS.length) {
-                                    row.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
-                                    continue;
-                                }
-                                final String[] pr = DshGoProviders.PRESETS[idx];
-                                addToggleBtn(c, row, pr[1], pr[0].equals(selProv[0]), light, sheet.px(44), j == 0 ? 0 : sheet.px(6), new View.OnClickListener() {
-                                    public void onClick(View v) {
+                // Card A: Text / Regular LLM Channel (typing, shortcuts, fallback)
+                LinearLayout textCard = sheet.sectionCard("文字对话");
+                addInfoText(c, textCard, "用于打字聊天、快捷场景与本地语音降级兜底。", light, sheet.px(4));
+
+                final String[] mIds = {DshGoProviders.MODE_OFFLINE, DshGoProviders.MODE_EMBEDDED, DshGoProviders.MODE_REMOTE};
+                final String[] mLbls = {"离线车控", "云端模型", "远程主机"};
+                int mIdx = isCloud ? 1 : (DshGoProviders.MODE_REMOTE.equals(selMode[0]) ? 2 : 0);
+                HanUiControls.HanSegmentedBar modeSeg = new HanUiControls.HanSegmentedBar(c, mLbls, null, mIdx, light, 48);
+                modeSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+                    public void onSegmentSelected(int index) {
+                        String mid = mIds[index];
+                        if (mid.equals(selMode[0])) return;
+                        selMode[0] = mid;
+                        renderRef[0].run();
+                        scrollGen[0]++; // Cancel stale savedY restore so view lands cleanly at top
+                        sheet.getScrollView().scrollTo(0, 0);
+                        HanMotion.animateContentSwitch(sheet.getBody());
+                    }
+                });
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+                mlp.topMargin = sheet.px(10);
+                textCard.addView(modeSeg, mlp);
+
+                if (isOffline) {
+                    addInfoText(c, textCard, "离线模式支持空调、座椅、导航与音乐等常用车控指令，无需填写密钥；下方仍可单独配置实时语音。", light, sheet.px(8));
+                } else if (isCloud) {
+                    List<String[]> cloudPresets = new ArrayList<String[]>();
+                    for (int i = 0; i < DshGoProviders.PRESETS.length; i++) {
+                        if (!"dshgo_remote".equals(DshGoProviders.PRESETS[i][0])) {
+                            cloudPresets.add(DshGoProviders.PRESETS[i]);
+                        }
+                    }
+                    int cols = 3;
+                    for (int i = 0; i < cloudPresets.size(); i += cols) {
+                        LinearLayout row = new LinearLayout(c);
+                        for (int j = 0; j < cols; j++) {
+                            int idx = i + j;
+                            if (idx >= cloudPresets.size()) {
+                                row.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
+                                continue;
+                            }
+                            final String[] pr = cloudPresets.get(idx);
+                            addToggleBtn(c, row, pr[1], pr[0].equals(selProv[0]), light, sheet.px(48), j == 0 ? 0 : sheet.px(6), new View.OnClickListener() {
+                                public void onClick(View v) {
+                                    if (!pr[0].equals(selProv[0])) {
+                                        // P0-02: Never let an old provider's secret follow a new provider destination!
+                                        cloudKeyEt.setText(pr[0].equals(origProv) ? origCloudKey : "");
                                         selProv[0] = pr[0];
-                                        if (pr[2].length() > 0) baseEt.setText(pr[2]);
-                                        if (pr[3].length() > 0) modelEt.setText(pr[3]);
+                                        cloudBaseEt.setText(pr[2] != null ? pr[2] : "");
+                                        cloudModelEt.setText(pr[3] != null ? pr[3] : "");
+                                        if (pr[3] == null || pr[3].length() == 0) {
+                                            cloudModelEt.setHint("请输入该渠道模型名称或接入点 ID");
+                                        } else {
+                                            cloudModelEt.setHint("模型名称（如 " + pr[3] + "）");
+                                        }
                                         renderRef[0].run();
                                     }
-                                });
-                            }
-                            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                            rlp.topMargin = sheet.px(6);
-                            pCard.addView(row, rlp);
-                        }
-                        sheet.addSection(pCard, 12);
-                    }
-
-                    LinearLayout kCard = sheet.sectionCard((secNum++) + (DshGoProviders.MODE_EMBEDDED.equals(selMode[0])
-                        ? ". 接口地址、模型与密钥" : ". 远程主机地址与密钥"));
-                    attachSingleParent(kCard, baseEt, sheet.px(44), sheet.px(8));
-                    if (DshGoProviders.MODE_EMBEDDED.equals(selMode[0])) {
-                        attachSingleParent(kCard, modelEt, sheet.px(44), sheet.px(8));
-                    }
-                    attachSingleParent(kCard, keyEt, sheet.px(44), sheet.px(8));
-                    attachSingleParent(kCard, rtKeyEt, sheet.px(44), sheet.px(8));
-                    sheet.addSection(kCard, 12);
-
-                    LinearLayout vCard2 = sheet.sectionCard((secNum++) + ". StepAudio 3 实时语音音色");
-                    for (int i = 0; i < DshGoProviders.STEPFUN_VOICES.length; i += 2) {
-                        LinearLayout row = new LinearLayout(c);
-                        for (int j = 0; j < 2 && (i + j) < DshGoProviders.STEPFUN_VOICES.length; j++) {
-                            final String[] vr = DshGoProviders.STEPFUN_VOICES[i + j];
-                            addToggleBtn(c, row, vr[1], vr[0].equals(selVoice[0]), light, sheet.px(44), j == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
-                                public void onClick(View v) { selVoice[0] = vr[0]; renderRef[0].run(); }
+                                }
                             });
                         }
-                        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
-                        vlp.topMargin = sheet.px(6);
-                        vCard2.addView(row, vlp);
+                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                        rlp.topMargin = sheet.px(6);
+                        textCard.addView(row, rlp);
                     }
-                    sheet.addSection(vCard2, 12);
+                    attachSingleParent(textCard, cloudBaseEt, sheet.px(48), sheet.px(10));
+                    attachSingleParent(textCard, cloudModelEt, sheet.px(48), sheet.px(8));
+                    attachSingleParent(textCard, cloudKeyEt, sheet.px(48), sheet.px(8));
+                } else {
+                    attachSingleParent(textCard, remoteUrlEt, sheet.px(48), sheet.px(10));
+                    attachSingleParent(textCard, remoteTokenEt, sheet.px(48), sheet.px(8));
                 }
+                sheet.addSection(textCard, 0);
+
+                // Card B: Independent StepAudio 3 Realtime Full-Duplex Voice (works standalone even in offline text mode!)
+                LinearLayout rtCard = sheet.sectionCard("实时语音（StepAudio 3 · 独立配置）");
+                addInfoText(c, rtCard, "填写阶跃星辰密钥后，可使用实时全双工对话与插话打断。系统已内置默认地址（stepaudio-3-realtime），无需手填 URL；留空时使用本地识别。", light, sheet.px(4));
+                attachSingleParent(rtCard, rtKeyEt, sheet.px(48), sheet.px(10));
+
+                rtCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
+                TextView vTitle = HanModalSheet.tv(c, "语音音色", 12.5f, HanDesignTokens.textSecondary(light), true);
+                LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(-1, -2);
+                vtlp.topMargin = sheet.px(10);
+                rtCard.addView(vTitle, vtlp);
+                for (int i = 0; i < DshGoProviders.STEPFUN_VOICES.length; i += 2) {
+                    LinearLayout row = new LinearLayout(c);
+                    for (int j = 0; j < 2 && (i + j) < DshGoProviders.STEPFUN_VOICES.length; j++) {
+                        final String[] vr = DshGoProviders.STEPFUN_VOICES[i + j];
+                        addToggleBtn(c, row, vr[1], vr[0].equals(selVoice[0]), light, sheet.px(48), j == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
+                            public void onClick(View v) { selVoice[0] = vr[0]; renderRef[0].run(); }
+                        });
+                    }
+                    LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+                    vlp.topMargin = sheet.px(6);
+                    rtCard.addView(row, vlp);
+                }
+
+                rtCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
+                rtCard.addView(HanUiControls.settingSwitchRow(c, light,
+                    "自定义连接地址（高级）",
+                    "默认直连 StepFun 官方实时语音，开启后可替换为兼容 wss:// 地址",
+                    showAdvancedRtUrl[0], new HanUiControls.OnCheckedChangeListener() {
+                        public void onCheckedChanged(boolean next) {
+                            showAdvancedRtUrl[0] = next;
+                            // Toggle in-place without rebuilding sheet so switch spring & input focus stay smooth!
+                            rtUrlEt.setVisibility(next ? View.VISIBLE : View.GONE);
+                        }
+                    }));
+                attachSingleParent(rtCard, rtUrlEt, sheet.px(48), sheet.px(6));
+                rtUrlEt.setVisibility(showAdvancedRtUrl[0] ? View.VISIBLE : View.GONE);
+                sheet.addSection(rtCard, 12);
 
                 TextView save = HanModalSheet.pill(c, "保存模型与语音配置", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
                 save.setMinimumHeight(sheet.px(48));
                 save.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
+                        String customUrl = showAdvancedRtUrl[0] ? rtUrlEt.getText().toString().trim() : "";
+                        if (customUrl.length() > 0 && !isValidRealtimeWsUrl(customUrl)) {
+                            HanMotion.shakeError(rtUrlEt);
+                            sheet.showInlineFeedback("请输入有效的安全语音地址（wss://...）", false);
+                            return;
+                        }
                         DshGoProviders.Config nc = DshGoProviders.loadConfig(c);
                         nc.mode = selMode[0];
-                        nc.providerId = selProv[0];
-                        nc.baseUrl = baseEt.getText().toString().trim();
-                        nc.model = modelEt.getText().toString().trim();
-                        nc.apiKey = keyEt.getText().toString().trim();
+                        if (DshGoProviders.MODE_EMBEDDED.equals(nc.mode)) {
+                            nc.providerId = selProv[0];
+                            nc.baseUrl = cloudBaseEt.getText().toString().trim();
+                            nc.model = cloudModelEt.getText().toString().trim();
+                            nc.apiKey = cloudKeyEt.getText().toString().trim();
+                        } else if (DshGoProviders.MODE_REMOTE.equals(nc.mode)) {
+                            nc.remoteBaseUrl = remoteUrlEt.getText().toString().trim();
+                            nc.remoteToken = remoteTokenEt.getText().toString().trim();
+                        }
                         nc.realtimeApiKey = rtKeyEt.getText().toString().trim();
+                        nc.realtimeWsUrl = customUrl.length() > 0 ? customUrl : DshGoProviders.DEFAULT_REALTIME_URL;
                         nc.realtimeVoice = selVoice[0];
                         DshGoProviders.saveConfig(c, nc);
                         DshGoService.reloadConfig(c);
@@ -1371,13 +1495,17 @@ public final class HanSystemSheets {
         sheet.show();
     }
 
-    private static EditText styledInput(Context c, HanModalSheet sheet, boolean light, String hint, String value, boolean secret) {
+    private static EditText styledInput(Context c, HanModalSheet sheet, boolean light, String hint, String value, boolean secret, boolean uriNoSpellcheck) {
         EditText et = new EditText(c);
         et.setSingleLine(true);
         et.setHint(hint);
         et.setHintTextColor(HanDesignTokens.textMuted(light));
         et.setTextColor(HanDesignTokens.textPrimary(light));
-        if (secret) et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (secret) {
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        } else if (uriNoSpellcheck) {
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        }
         if (value != null && value.length() > 0) et.setText(value);
         et.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
         et.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
@@ -1397,63 +1525,66 @@ public final class HanSystemSheets {
         final boolean hudOn = BydClusterHudBridge.isHudSyncEnabled(c);
         BydClusterHudBridge.DisplayCandidate cd = BydClusterHudBridge.detectClusterDisplay(c);
         LinearLayout hCard = sheet.sectionCard(cd != null ? "原车 W-HUD 抬头显示与仪表盘投射" : "原车 W-HUD 抬头显示");
-        addInfoText(c, hCard, cd != null
-            ? ("已检测到仪表投射屏：" + cd.name)
-            : "当前设备未检测到可投射副屏仪表，连接实车后将自动显示仪表投射选项。", light, sheet.px(8));
+        hCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "W-HUD 导航信息同步",
+            cd != null ? ("已检测到仪表投射屏：" + cd.name) : "实时将高德导航转向与车速推送至前风挡 W-HUD",
+            hudOn, new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    BydHal.OpResult r = BydClusterHudBridge.setHudMasterSwitch(c, next);
+                    boolean ok = r != null && r.ok;
+                    if (ok) {
+                        BydClusterHudBridge.setHudSyncEnabled(c, next);
+                    } else if (refresh != null) {
+                        refresh.run();
+                    }
+                    sheet.showInlineFeedback(sanitizeVehicleOpMessage(r != null ? r.message : null), ok);
+                }
+            }));
         LinearLayout hr = new LinearLayout(c);
-        addToggleBtn(c, hr, hudOn ? "W-HUD 同步：开" : "W-HUD 同步：关", hudOn, light, sheet.px(46), 0, new View.OnClickListener() {
-            public void onClick(View v) {
-                BydClusterHudBridge.setHudSyncEnabled(c, !hudOn);
-                BydHal.OpResult r = BydClusterHudBridge.setHudMasterSwitch(c, !hudOn);
-                sheet.showInlineFeedback(r.message, r.ok);
-                if (refresh != null) refresh.run();
-            }
-        });
-        addNavChip(c, hr, "P 挡测试 W-HUD", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+        addNavChip(c, hr, "P 挡测试 W-HUD", 0, sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) {
                 BydHal.OpResult r = BydClusterHudBridge.testHudInPark(c, BydHal.readSnapshot(c));
-                sheet.showInlineFeedback(r.message, r.ok);
+                sheet.showInlineFeedback(sanitizeVehicleOpMessage(r != null ? r.message : null), r != null && r.ok);
             }
         });
         if (cd != null) {
-            addNavChip(c, hr, "投射高德到仪表", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+            addNavChip(c, hr, "投射高德到仪表", sheet.px(8), sheet.px(48), light, new View.OnClickListener() {
                 public void onClick(View v) {
                     BydHal.OpResult r = BydClusterHudBridge.projectAppToCluster(c, "com.autonavi.amapauto");
-                    sheet.showInlineFeedback(r.message, r.ok);
+                    sheet.showInlineFeedback(sanitizeVehicleOpMessage(r != null ? r.message : null), r != null && r.ok);
                 }
             });
         }
         LinearLayout.LayoutParams hrlp = new LinearLayout.LayoutParams(-1, -2);
-        hrlp.topMargin = sheet.px(10);
+        hrlp.topMargin = sheet.px(8);
         hCard.addView(hr, hrlp);
         sheet.addSection(hCard, 0);
 
         final boolean bsOn = BydBlindSpotController.isEnabled(c);
         final boolean bsAvm = BydBlindSpotController.isAutoAvmEnabled(c);
-        LinearLayout bCard = sheet.sectionCard("打转向灯盲区辅助");
-        LinearLayout br = new LinearLayout(c);
-        addToggleBtn(c, br, bsOn ? "盲区提示卡：开" : "盲区提示卡：关", bsOn, light, sheet.px(46), 0, new View.OnClickListener() {
-            public void onClick(View v) {
-                BydBlindSpotController.setEnabled(c, !bsOn);
-                sheet.showInlineFeedback(!bsOn ? "已开启转向盲区提示" : "已关闭转向盲区提示", true);
-                if (refresh != null) refresh.run();
-            }
-        });
-        addToggleBtn(c, br, bsAvm ? "自动调360侧视：开" : "自动调360侧视：关", bsAvm, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
-            public void onClick(View v) {
-                BydBlindSpotController.setAutoAvmEnabled(c, !bsAvm);
-                sheet.showInlineFeedback(!bsAvm ? "打转向灯时将自动唤起 360 侧视" : "已关闭自动唤起 360 侧视", true);
-                if (refresh != null) refresh.run();
-            }
-        });
-        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(-1, -2);
-        brlp.topMargin = sheet.px(10);
-        bCard.addView(br, brlp);
+        LinearLayout bCard = sheet.sectionCard("转向盲区辅助");
+        bCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "转向灯盲区提示卡", "拨动左右转向灯时在屏幕边缘浮现提示卡",
+            bsOn, new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    BydBlindSpotController.setEnabled(c, next);
+                    sheet.showInlineFeedback(next ? "已开启转向盲区提示" : "已关闭转向盲区提示", true);
+                }
+            }));
+        bCard.addView(HanUiControls.insetDivider(c, light, sheet.px(4)));
+        bCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "转向时自动显示侧视画面", "变道与转弯时自动触发原车全景侧视画面",
+            bsAvm, new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    BydBlindSpotController.setAutoAvmEnabled(c, next);
+                    sheet.showInlineFeedback(next ? "打转向灯时将自动唤起 360 侧视" : "已关闭自动唤起 360 侧视", true);
+                }
+            }));
         LinearLayout pr = new LinearLayout(c);
-        addNavChip(c, pr, "预览左转向卡片", 0, sheet.px(44), light, new View.OnClickListener() {
+        addNavChip(c, pr, "预览左转向卡片", 0, sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) { BydBlindSpotController.preview(c, BydBlindSpotController.SIDE_LEFT); }
         });
-        addNavChip(c, pr, "预览右转向卡片", sheet.px(8), sheet.px(44), light, new View.OnClickListener() {
+        addNavChip(c, pr, "预览右转向卡片", sheet.px(8), sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) { BydBlindSpotController.preview(c, BydBlindSpotController.SIDE_RIGHT); }
         });
         LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(-1, -2);
@@ -1467,66 +1598,66 @@ public final class HanSystemSheets {
         final boolean volPause = BydAutomationEngine.isVolumeKnobPauseEnabled(c);
 
         LinearLayout topCard = sheet.sectionCard("智能场景自动化（行驶时限制部分操作）");
+        topCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "静音时暂停播放", "按中控音量滚轮静音时同步暂停音乐，再按恢复播放",
+            volPause, new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    BydAutomationEngine.setVolumeKnobPauseEnabled(c, next);
+                    sheet.showInlineFeedback(next ? "已启用音量静音键暂停媒体" : "已关闭音量静音键暂停媒体", true);
+                }
+            }));
         LinearLayout tr = new LinearLayout(c);
-        addIconBtn(c, tr, HanDockIcons.IconKind.PLUS, "新建规则", true, light, sheet.px(46), 0, new View.OnClickListener() {
+        addIconBtn(c, tr, HanDockIcons.IconKind.PLUS, "新建场景规则", true, light, sheet.px(48), 0, new View.OnClickListener() {
             public void onClick(View v) { openNewRuleSheet(c, light, eng, refresh); }
         });
-        addToggleBtn(c, tr, volPause ? "音量旋钮改暂停：开" : "音量旋钮改暂停：关", volPause, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
-            public void onClick(View v) {
-                BydAutomationEngine.setVolumeKnobPauseEnabled(c, !volPause);
-                sheet.showInlineFeedback(!volPause ? "已启用音量静音键暂停媒体" : "已关闭音量静音键暂停媒体", true);
-                if (refresh != null) refresh.run();
-            }
-        });
         LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(-1, -2);
-        trlp.topMargin = sheet.px(10);
+        trlp.topMargin = sheet.px(8);
         topCard.addView(tr, trlp);
         sheet.addSection(topCard, 0);
 
         List<BydAutomationEngine.Rule> rules = eng.getRules();
         for (int i = 0; i < rules.size(); i++) {
             final BydAutomationEngine.Rule r = rules.get(i);
-            LinearLayout rc = sheet.sectionCard(r.name + (r.fireCount > 0 ? " · 已触发 " + r.fireCount + " 次" : ""));
-            addInfoText(c, rc, r.describeSummary(), light, sheet.px(6));
-            LinearLayout actions = new LinearLayout(c);
-            addToggleBtn(c, actions, r.enabled ? "已启用" : "已停用", r.enabled, light, sheet.px(44), 0, new View.OnClickListener() {
-                public void onClick(View v) {
-                    final boolean nextEnabled = !r.enabled;
-                    eng.toggleRule(c, r.id, nextEnabled);
-                    sheet.showInlineFeedback(nextEnabled ? ("已启用规则：" + r.name) : ("已停用规则：" + r.name), true);
-                    if (refresh != null) refresh.run();
-                }
-            });
-            addNavChip(c, actions, "试运行", sheet.px(8), sheet.px(44), light, new View.OnClickListener() {
-                public void onClick(View v) {
-                    sheet.showInlineFeedback(eng.dryRun(c, r), true);
-                    if (act != null) act.onRefreshTelemetry();
-                    if (refresh != null) refresh.run();
-                }
-            });
-            TextView delBtn = HanModalSheet.pill(c, "删除",
+            LinearLayout rc = sheet.sectionCard(null);
+            final TextView delBtn = HanModalSheet.pill(c, "删除",
                 HanDesignTokens.accentWash(HanDesignTokens.STATUS_DANGER, light),
                 HanDesignTokens.STATUS_DANGER, 12.5f);
+            rc.addView(HanUiControls.settingSwitchRow(c, light,
+                r.name + (r.fireCount > 0 ? " · 已触发 " + r.fireCount + " 次" : ""),
+                r.describeSummary(), r.enabled,
+                new HanUiControls.OnCheckedChangeListener() {
+                    public void onCheckedChanged(boolean next) {
+                        HanMotion.disarmButton(delBtn);
+                        eng.toggleRule(c, r.id, next);
+                        sheet.showInlineFeedback(next ? ("已启用规则：" + r.name) : ("已停用规则：" + r.name), true);
+                    }
+                }));
+            LinearLayout actions = new LinearLayout(c);
+            addNavChip(c, actions, "试运行", 0, sheet.px(48), light, new View.OnClickListener() {
+                public void onClick(View v) {
+                    HanMotion.disarmButton(delBtn);
+                    sheet.showInlineFeedback(eng.dryRun(c, r), true);
+                    if (act != null) act.onRefreshTelemetry();
+                }
+            });
             delBtn.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    HanModalSheet.showConfirm(c, light,
-                        "删除规则「" + r.name + "」？",
-                        "删除后该规则将不再自动触发，如需使用可重新创建。",
-                        "确认删除", "保留", true, true,
+                    HanMotion.armOrExecute(delBtn, "再点一次删除",
+                        HanDesignTokens.STATUS_DANGER, 0xFFFFFFFF,
                         new Runnable() {
                             public void run() {
                                 eng.deleteRule(c, r.id);
                                 sheet.showInlineFeedback("已删除规则：" + r.name, true);
                                 if (refresh != null) refresh.run();
                             }
-                        }, null);
+                        }, 2800L);
                 }
             });
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, sheet.px(44), 1f);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, sheet.px(48), 1f);
             dlp.leftMargin = sheet.px(8);
             actions.addView(delBtn, dlp);
             LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
-            alp.topMargin = sheet.px(8);
+            alp.topMargin = sheet.px(6);
             rc.addView(actions, alp);
             sheet.addSection(rc, 10);
         }
@@ -1655,39 +1786,70 @@ public final class HanSystemSheets {
     }
 
     private static void buildUiCapsuleTab(final Context c, final HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
+        final boolean isLiquid = HanLiquidGlass.isLiquidGlass(c);
+        final HanUiControls.HanSegmentedBar[] siblingFloatSeg = new HanUiControls.HanSegmentedBar[1];
+        LinearLayout glassCard = sheet.sectionCard("玻璃材质");
+        HanUiControls.HanSegmentedBar matSeg = new HanUiControls.HanSegmentedBar(
+            c, new String[]{"液态玻璃", "磨砂玻璃"}, null,
+            isLiquid ? 0 : 1, light, 48);
+        matSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+            public void onSegmentSelected(int index) {
+                boolean next = index == 0;
+                if (act != null) act.onGlassMaterialChanged(next);
+                else HanLiquidGlass.setLiquidGlass(c, next);
+                sheet.refreshGlassSurface();
+                if (siblingFloatSeg[0] != null) siblingFloatSeg[0].refreshMaterial();
+                sheet.showInlineFeedback("已切换为" + HanLiquidGlass.materialLabel(next), true);
+            }
+        });
+        LinearLayout.LayoutParams matLp = new LinearLayout.LayoutParams(-1, -2);
+        matLp.topMargin = sheet.px(10);
+        glassCard.addView(matSeg, matLp);
+
+        if (Build.VERSION.SDK_INT >= 31) {
+            final boolean compatBlur = HanThemeWorkshop.isCompatSnapshotBlurEnabled(c);
+            glassCard.addView(HanUiControls.insetDivider(c, light, sheet.px(10)));
+            glassCard.addView(HanUiControls.settingSwitchRow(c, light,
+                "背景模糊兼容模式",
+                "背景出现闪烁或模糊异常时开启 · 当前：" + HanThemeWorkshop.blurEngineStatusLabel(c),
+                compatBlur, new HanUiControls.OnCheckedChangeListener() {
+                    public void onCheckedChanged(boolean next) {
+                        if (act != null) act.onToggleCompatSnapshotBlur(next);
+                        else HanThemeWorkshop.setCompatSnapshotBlurEnabled(c, next);
+                        sheet.showInlineFeedback(next ? "已开启背景模糊兼容模式" : "已恢复硬件实时模糊", true);
+                        if (refresh != null) refresh.run();
+                    }
+                }));
+        } else {
+            addInfoText(c, glassCard, "液态玻璃带边缘高光与柔和折光，磨砂玻璃更沉稳柔和。切换后立即生效；背景模糊已自动适配（"
+                + HanThemeWorkshop.blurEngineStatusLabel(c) + "）。", light, sheet.px(8));
+        }
+        sheet.addSection(glassCard, 0);
+
         final boolean capOn = HanFloatingCapsuleService.isEnabled(c);
         final String curFloatMode = HanFloatingCapsuleService.getDisplayMode(c);
         LinearLayout cCard = sheet.sectionCard("全局悬浮窗（倒车时自动隐藏）");
-        addInfoText(c, cCard, "切到原生高德、视频或其他应用时自动浮现；支持三形态一键切换，长按悬浮窗亦可随时切换形态。", light, sheet.px(8));
-        LinearLayout cr = new LinearLayout(c);
-        addToggleBtn(c, cr, capOn ? "悬浮窗：已启用" : "悬浮窗：已关闭", capOn, light, sheet.px(46), 0, new View.OnClickListener() {
-            public void onClick(View v) {
-                if (!capOn && !HanFloatingCapsuleService.canDrawOverlay(c)) {
-                    sheet.showInlineFeedback("请先在系统设置中开启悬浮窗权限", false);
-                    if (Build.VERSION.SDK_INT >= 23) {
-                        try {
-                            c.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                        } catch (Throwable ignored) { }
+        cCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "切换到其他应用时显示悬浮窗",
+            "在原生高德、视频或其他应用上自动浮现，长按悬浮窗可随时切换形态",
+            capOn, new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    if (next && !HanFloatingCapsuleService.canDrawOverlay(c)) {
+                        sheet.showInlineFeedback("请先在系统设置中开启悬浮窗权限", false);
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            try {
+                                c.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            } catch (Throwable ignored) { }
+                        }
+                        if (refresh != null) refresh.run();
+                        return;
                     }
-                    return;
+                    HanFloatingCapsuleService.setEnabled(c, next);
+                    sheet.showInlineFeedback(next ? "已启用全局悬浮窗" : "已关闭全局悬浮窗", true);
+                    if (act != null) act.onRefreshTelemetry();
                 }
-                HanFloatingCapsuleService.setEnabled(c, !capOn);
-                sheet.showInlineFeedback(!capOn ? "已启用全局悬浮窗" : "已关闭全局悬浮窗", true);
-                if (act != null) act.onRefreshTelemetry();
-                if (refresh != null) refresh.run();
-            }
-        });
-        addIconBtn(c, cr, HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 性能", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
-            public void onClick(View v) { if (act != null) act.onOpenWallpaperPicker(); }
-        });
-        addIconBtn(c, cr, HanDockIcons.IconKind.TOOLBOX, "车主工具箱", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
-            public void onClick(View v) { if (act != null) act.onOpenToolbox(); }
-        });
-        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(-1, -2);
-        crlp.topMargin = sheet.px(10);
-        cCard.addView(cr, crlp);
+            }));
 
-        LinearLayout mr = new LinearLayout(c);
         final String[] fModes = {
             HanFloatingCapsuleService.MODE_CAPSULE,
             HanFloatingCapsuleService.MODE_LYRICS_BAR,
@@ -1699,65 +1861,55 @@ public final class HanSystemSheets {
             HanDockIcons.IconKind.FLOAT_BALL
         };
         final String[] fLabels = {"车况+歌词胶囊", "悬浮歌词条", "全局小白点"};
-        for (int i = 0; i < fModes.length; i++) {
-            final String fm = fModes[i];
-            addIconBtn(c, mr, fIcons[i], fLabels[i], fm.equals(curFloatMode), light, sheet.px(44), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
-                public void onClick(View v) {
-                    HanFloatingCapsuleService.setDisplayMode(c, fm);
-                    sheet.showInlineFeedback("悬浮形态已切至：" + HanFloatingCapsuleService.modeLabel(fm), true);
-                    if (act != null) act.onRefreshTelemetry();
-                    if (refresh != null) refresh.run();
-                }
-            });
-        }
+        int fIdx = HanFloatingCapsuleService.MODE_LYRICS_BAR.equals(curFloatMode) ? 1
+            : (HanFloatingCapsuleService.MODE_ASSISTIVE_BALL.equals(curFloatMode) ? 2 : 0);
+        HanUiControls.HanSegmentedBar floatSeg = new HanUiControls.HanSegmentedBar(c, fLabels, fIcons, fIdx, light, 48);
+        siblingFloatSeg[0] = floatSeg;
+        floatSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+            public void onSegmentSelected(int index) {
+                String fm = fModes[index];
+                HanFloatingCapsuleService.setDisplayMode(c, fm);
+                sheet.showInlineFeedback("悬浮形态已切至：" + HanFloatingCapsuleService.modeLabel(fm), true);
+                if (act != null) act.onRefreshTelemetry();
+            }
+        });
         LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(-1, -2);
         mrlp.topMargin = sheet.px(8);
-        cCard.addView(mr, mrlp);
-        sheet.addSection(cCard, 0);
+        cCard.addView(floatSeg, mrlp);
+        sheet.addSection(cCard, 12);
 
-        LinearLayout lCard = sheet.sectionCard("座舱布局 DIY、龙颜车模与防丢行程开机延时");
-        addInfoText(c, lCard, "性能档位：" + HanThemeWorkshop.perfModeLabel(HanThemeWorkshop.getPerfMode(c))
-            + " · 开机安全延时：" + HanThemeWorkshop.getBootDelaySec(c) + " 秒", light, sheet.px(8));
+        boolean autoDriveOn = HanPrefs.open(c) != null && HanPrefs.open(c).getBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, false);
+        LinearLayout lCard = sheet.sectionCard("座舱布局与工坊");
+        lCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "根据挡位自动切换布局",
+            "挂入 P 挡时切换至休憩布局，挂 D 挡恢复驾驶导航三栏",
+            autoDriveOn, new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    if (act != null) act.onSetAutoDriveLayout(next);
+                    else if (refresh != null) refresh.run();
+                }
+            }));
+        lCard.addView(HanUiControls.insetDivider(c, light, sheet.px(4)));
+        lCard.addView(HanUiControls.settingActionRow(c, light,
+            HanDockIcons.IconKind.APPS, "座舱布局预设", "一键切换龙颜车模舞台与常用三栏布局", "7 套",
+            new View.OnClickListener() {
+                public void onClick(View v) { openPresetSheet(c, light, act); }
+            }));
+        lCard.addView(HanUiControls.insetDivider(c, light, sheet.px(4)));
         LinearLayout lr = new LinearLayout(c);
-        addNavChip(c, lr, "7 套布局预设", 0, sheet.px(46), light, new View.OnClickListener() {
-            public void onClick(View v) { openPresetSheet(c, light, act); }
+        addIconBtn(c, lr, HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 性能", false, light, sheet.px(48), 0, new View.OnClickListener() {
+            public void onClick(View v) { if (act != null) act.onOpenWallpaperPicker(); }
         });
-        addIconBtn(c, lr, HanDockIcons.IconKind.LAYERS, "卡片自由工坊", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
+        addIconBtn(c, lr, HanDockIcons.IconKind.LAYERS, "卡片自由工坊", false, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) { if (act != null) act.onOpenCardStudio(); }
         });
-        addNavChip(c, lr, "切换 P/D 智适应", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
-            public void onClick(View v) { if (act != null) act.onToggleAutoDriveLayout(); }
+        addIconBtn(c, lr, HanDockIcons.IconKind.TOOLBOX, "车主工具箱", false, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
+            public void onClick(View v) { if (act != null) act.onOpenToolbox(); }
         });
         LinearLayout.LayoutParams lrlp = new LinearLayout.LayoutParams(-1, -2);
         lrlp.topMargin = sheet.px(10);
         lCard.addView(lr, lrlp);
         sheet.addSection(lCard, 12);
-
-        // DEC-03: Only expose interactive RenderEffect bypass toggle on Android 12+ (API 31+) where RenderEffect exists
-        LinearLayout blurCard = sheet.sectionCard("显示效果与背景模糊");
-        if (Build.VERSION.SDK_INT >= 31) {
-            final boolean compatBlur = HanThemeWorkshop.isCompatSnapshotBlurEnabled(c);
-            addInfoText(c, blurCard, "当前背景模糊：" + HanThemeWorkshop.blurEngineStatusLabel(c)
-                + "\n如遇模拟器或部分显卡背景模糊异常，可开启兼容快照模式。", light, sheet.px(8));
-            LinearLayout br = new LinearLayout(c);
-            addToggleBtn(c, br, compatBlur ? "兼容快照模糊：已开启" : "兼容快照模糊：已关闭",
-                compatBlur, light, sheet.px(48), 0, new View.OnClickListener() {
-                    public void onClick(View v) {
-                        boolean next = !compatBlur;
-                        if (act != null) act.onToggleCompatSnapshotBlur(next);
-                        else HanThemeWorkshop.setCompatSnapshotBlurEnabled(c, next);
-                        sheet.showInlineFeedback(next ? "已切至兼容快照模糊模式" : "已恢复硬件实时模糊", true);
-                        if (refresh != null) refresh.run();
-                    }
-                });
-            LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(-1, -2);
-            brlp.topMargin = sheet.px(10);
-            blurCard.addView(br, brlp);
-        } else {
-            addInfoText(c, blurCard, "当前系统已自动采用高效背景模糊（" + HanThemeWorkshop.blurEngineStatusLabel(c) + "），无需手动调节。",
-                light, sheet.px(8));
-        }
-        sheet.addSection(blurCard, 12);
     }
 
     private static void buildLedgerDiagTab(final Context c, final HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
@@ -1842,7 +1994,7 @@ public final class HanSystemSheets {
         final SharedPreferences sp = HanPrefs.open(c);
         String curUrl = sp != null ? sp.getString(BydSentryTelemetry.PREF_WEBHOOK_URL, "") : "";
         final String[] selType = {sp != null ? sp.getString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, "wecom") : "wecom"};
-        final EditText urlEt = styledInput(c, sheet, light, "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...", curUrl, false);
+        final EditText urlEt = styledInput(c, sheet, light, "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...", curUrl, false, true);
 
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
@@ -1955,12 +2107,13 @@ public final class HanSystemSheets {
         return lv <= 0 ? "关" : lv == 1 ? "低档" : "高档";
     }
 
-    private static void addInfoText(Context c, LinearLayout parent, String text, boolean light, int topPx) {
+    private static TextView addInfoText(Context c, LinearLayout parent, String text, boolean light, int topPx) {
         TextView t = HanModalSheet.tv(c, text, 12.5f, HanDesignTokens.textSecondary(light), false);
         t.setLineSpacing(5f, 1.06f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = topPx;
         parent.addView(t, lp);
+        return t;
     }
 
     private static void addToggleBtn(Context c, LinearLayout row, String label, boolean active,

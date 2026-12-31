@@ -98,11 +98,8 @@ public final class HanModalSheet {
         card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(px(22), px(18), px(22), px(18));
-        card.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceSheet(light),
-            px(HanDesignTokens.RADIUS_SHEET),
-            HanDesignTokens.hairlineStrong(light),
-            Math.max(1, px(1))));
+        card.setBackground(HanLiquidGlass.createSheetDrawable(
+            context, light, HanDesignTokens.RADIUS_SHEET, HanLiquidGlass.TIER_L3));
         cardOverlay.addView(card, new FrameLayout.LayoutParams(-1, -1));
 
         // Header
@@ -221,6 +218,13 @@ public final class HanModalSheet {
         leftRail.setVisibility(View.VISIBLE);
         railDivider.setVisibility(View.VISIBLE);
         return leftRail;
+    }
+
+    /** Hot-refreshes sheet shell surface when glass material style changes while open. */
+    public void refreshGlassSurface() {
+        card.setBackground(HanLiquidGlass.createSheetDrawable(
+            ctx, light, HanDesignTokens.RADIUS_SHEET, HanLiquidGlass.TIER_L3));
+        card.invalidate();
     }
 
     public void setSubtitle(String text) {

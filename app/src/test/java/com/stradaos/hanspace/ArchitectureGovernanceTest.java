@@ -306,6 +306,14 @@ public class ArchitectureGovernanceTest {
         assertEquals("L1 HanMotion may only depend on HanPrefs",
             new TreeSet<String>(Collections.singletonList("HanPrefs")),
             graph.get("HanMotion"));
+
+        assertEquals("L1 HanLiquidGlass may only depend on HanDesignTokens & HanPrefs",
+            new TreeSet<String>(Arrays.asList("HanDesignTokens", "HanPrefs")),
+            graph.get("HanLiquidGlass"));
+
+        assertEquals("L2 HanUiControls may only depend on HanDesignTokens, HanDockIcons, HanLiquidGlass & HanMotion",
+            new TreeSet<String>(Arrays.asList("HanDesignTokens", "HanDockIcons", "HanLiquidGlass", "HanMotion")),
+            graph.get("HanUiControls"));
     }
 
     @Test

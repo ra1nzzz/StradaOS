@@ -92,7 +92,7 @@ public class HanMapCard extends FrameLayout {
 
         // ── Top-Center Single Floating Turn HUD / Search Card (Concept A pure unobstructed corridor) ──
         hudCardWrap = stage != null
-            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage).softRim()
+            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage).softRim().tier(HanLiquidGlass.TIER_L2)
             : new FrameLayout(c);
         hudCardWrap.setClickable(true);
         hudCardWrap.setOnClickListener(new OnClickListener() {
@@ -204,7 +204,7 @@ public class HanMapCard extends FrameLayout {
 
         // ── Retracted-Mode Floating Controls Capsule (hidden until side cards retract during map pan) ──
         retractedWrap = stage != null
-            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage).softRim()
+            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage).softRim().tier(HanLiquidGlass.TIER_L2)
             : new FrameLayout(c);
         retractedWrap.setClickable(true);
         retractedWrap.setVisibility(GONE);

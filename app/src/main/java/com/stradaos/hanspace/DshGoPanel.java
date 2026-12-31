@@ -278,9 +278,8 @@ public class DshGoPanel extends FrameLayout {
     private void applyThemeColors() {
         boolean light = HanDesignTokens.isLight();
         dim.setBackgroundColor(light ? 0x5AFFFFFF : 0x77000000);
-        sheet.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceSheet(light), px(24),
-            HanDesignTokens.hairlineStrong(light), Math.max(1, px(1))));
+        sheet.setBackground(HanLiquidGlass.createSheetDrawable(
+            getContext(), light, 24f, HanLiquidGlass.TIER_L3));
         titleTv.setTextColor(HanDesignTokens.textPrimary(light));
         badgeTv.setTextColor(HanDesignTokens.textSecondary(light));
         int ctrlBg = HanDesignTokens.surfaceControl(light);
