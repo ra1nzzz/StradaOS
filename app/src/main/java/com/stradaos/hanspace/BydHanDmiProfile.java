@@ -41,6 +41,28 @@ public final class BydHanDmiProfile {
     public static final int AC_MIN_WIND = 1;
     public static final int AC_MAX_WIND = 7;
 
+    /** 座椅通风/加热 UI 档位常量（L0 SSOT，供 BydAutoServiceClient 与 BydHal 共享） */
+    public static final int SEAT_OFF = 0;
+    public static final int SEAT_LOW = 1;
+    public static final int SEAT_HIGH = 2;
+
+    /** Shizuku 特权服务包名与 DiLink 4.0 常见 BYD 权限清单（L0 SSOT） */
+    public static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
+    public static final String[] BYD_PERMISSIONS = {
+        "android.permission.BYDAUTO_AC_COMMON",
+        "android.permission.BYDAUTO_BODYWORK_COMMON",
+        "android.permission.BYDAUTO_DOOR_LOCK_COMMON",
+        "android.permission.BYDAUTO_SETTING_COMMON",
+        "android.permission.BYDAUTO_TYRE_COMMON",
+        "android.permission.BYDAUTO_PM2P5_COMMON",
+        "android.permission.BYDAUTO_LIGHT_COMMON",
+        "android.permission.BYDAUTO_ENGINE_COMMON",
+        "android.permission.BYDAUTO_STATISTIC_COMMON",
+        "android.permission.BYDAUTO_SPEED_COMMON",
+        "android.permission.BYDAUTO_GEARBOX_COMMON",
+        "android.permission.BYDAUTO_CHARGING_COMMON"
+    };
+
     /** 冷态目标胎压及告警阈值 (kPa) */
     public static final int TYRE_TARGET_KPA = 250;
     public static final int TYRE_LOW_WARN_KPA = 210;

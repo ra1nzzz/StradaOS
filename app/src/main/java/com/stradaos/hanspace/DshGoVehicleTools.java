@@ -385,7 +385,7 @@ public final class DshGoVehicleTools {
                         "action", propEnum("string", "人设/语音/唤醒操作", new String[]{"status", "set_persona", "set_emotion", "voice_mode", "stop_speech", "set_wake_word", "get_wake_config"}),
                         "enabled", prop("boolean", "是否启用鲸鱼娘人设（false=专业模式）"),
                         "emotion", propEnum("string", "表情情绪", new String[]{"neutral", "smile", "happy", "shy_tsundere", "thinking_up", "surprised", "sleepy", "alert"}),
-                        "voice_mode", propEnum("string", "语音模式（auto=实时优先自动降级本地/realtime_ws/hybrid）", new String[]{DshGoVoiceEngine.MODE_AUTO, DshGoVoiceEngine.MODE_REALTIME_WS, DshGoVoiceEngine.MODE_HYBRID}),
+                        "voice_mode", propEnum("string", "语音模式（auto=实时优先自动降级本地/realtime_ws/hybrid）", new String[]{DshGoProviders.VOICE_MODE_AUTO, DshGoProviders.VOICE_MODE_REALTIME_WS, DshGoProviders.VOICE_MODE_HYBRID}),
                         "wake_word", prop("string", "自定义唤醒词（逗号分隔，每个 2-16 字）"),
                         "wake_enabled", prop("boolean", "是否启用语音唤醒待命"),
                         "continuous_dialog_sec", prop("integer", "连续对话窗口时长（0-120秒）"),
@@ -515,7 +515,7 @@ public final class DshGoVehicleTools {
         private final List<JSONObject> sentryEvents = new ArrayList<JSONObject>();
         private boolean whalePersonaEnabled = true;
         private String whaleEmotion = "neutral";
-        private String voiceMode = DshGoVoiceEngine.MODE_HYBRID;
+        private String voiceMode = DshGoProviders.VOICE_MODE_HYBRID;
         private String wakeWord = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
         private boolean wakeEnabled = true;
         private int continuousDialogSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
@@ -582,7 +582,7 @@ public final class DshGoVehicleTools {
             sentryEvents.clear();
             whalePersonaEnabled = true;
             whaleEmotion = "neutral";
-            voiceMode = DshGoVoiceEngine.MODE_HYBRID;
+            voiceMode = DshGoProviders.VOICE_MODE_HYBRID;
             wakeWord = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
             wakeEnabled = true;
             continuousDialogSec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
@@ -1477,8 +1477,8 @@ public final class DshGoVehicleTools {
                         ? "呜哇！别喊大肥鱼啦…不对，我才不胖！"
                         : ("已更新鲸鱼娘表情：" + whaleEmotion + "。");
             } else if ("voice_mode".equals(action)) {
-                String vm = args != null ? args.optString("voice_mode", DshGoVoiceEngine.MODE_AUTO).trim().toLowerCase(Locale.US) : DshGoVoiceEngine.MODE_AUTO;
-                voiceMode = DshGoVoiceEngine.normalizeVoiceMode(vm);
+                String vm = args != null ? args.optString("voice_mode", DshGoProviders.VOICE_MODE_AUTO).trim().toLowerCase(Locale.US) : DshGoProviders.VOICE_MODE_AUTO;
+                voiceMode = DshGoProviders.normalizeVoiceMode(vm);
                 msg = "已切换语音模式为：" + voiceMode + "。";
             } else if ("set_wake_word".equals(action)) {
                 if (args != null && args.has("wake_word")) {

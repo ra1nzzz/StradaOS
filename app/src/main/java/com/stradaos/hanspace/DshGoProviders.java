@@ -16,6 +16,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,6 +54,19 @@ public final class DshGoProviders {
     public static final String PREF_CONTINUOUS_DIALOG_SEC = "dshgo_continuous_dialog_sec";
     public static final String PREF_NOWAKE_QUICK = "dshgo_nowake_quick";
     public static final String PREF_AUTO_DRIVE_LAYOUT = HanPrefs.KEY_AUTO_DRIVE_LAYOUT;
+
+    /** Canonical voice mode identifiers (L0 SSOT; aliased by DshGoVoiceEngine). */
+    public static final String VOICE_MODE_AUTO = "auto";
+    public static final String VOICE_MODE_HYBRID = "hybrid";
+    public static final String VOICE_MODE_REALTIME_WS = "realtime_ws";
+
+    public static String normalizeVoiceMode(String mode) {
+        if (mode == null) return VOICE_MODE_AUTO;
+        String m = mode.trim().toLowerCase(Locale.US);
+        if (VOICE_MODE_REALTIME_WS.equals(m)) return VOICE_MODE_REALTIME_WS;
+        if (VOICE_MODE_HYBRID.equals(m)) return VOICE_MODE_HYBRID;
+        return VOICE_MODE_AUTO;
+    }
 
     public static final String DEFAULT_REALTIME_URL = "wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime";
     public static final String DEFAULT_REALTIME_VOICE = "qingchunshaonv";
@@ -134,7 +148,7 @@ public final class DshGoProviders {
             this.bridgePort = DEFAULT_BRIDGE_PORT;
             this.bridgeToken = "";
             this.whalePersona = true;
-            this.voiceMode = DshGoVoiceEngine.MODE_AUTO;
+            this.voiceMode = VOICE_MODE_AUTO;
             this.realtimeWsUrl = DEFAULT_REALTIME_URL;
             this.realtimeApiKey = "";
             this.realtimeVoice = DEFAULT_REALTIME_VOICE;
@@ -324,8 +338,8 @@ public final class DshGoProviders {
         c.bridgePort = (port >= 1024 && port <= 65535) ? port : DEFAULT_BRIDGE_PORT;
         c.bridgeToken = p.getString(PREF_BRIDGE_TOKEN, "").trim();
         c.whalePersona = p.getBoolean(PREF_WHALE_PERSONA, true);
-        String vm = p.getString(PREF_VOICE_MODE, DshGoVoiceEngine.MODE_AUTO);
-        c.voiceMode = DshGoVoiceEngine.normalizeVoiceMode(vm);
+        String vm = p.getString(PREF_VOICE_MODE, VOICE_MODE_AUTO);
+        c.voiceMode = normalizeVoiceMode(vm);
         String rtUrl = p.getString(PREF_REALTIME_URL, "");
         c.realtimeWsUrl = nonEmpty(rtUrl) ? migrateRealtimeUrl(rtUrl.trim()) : DEFAULT_REALTIME_URL;
         c.realtimeApiKey = p.getString(PREF_REALTIME_KEY, "").trim();
@@ -372,7 +386,7 @@ public final class DshGoProviders {
         e.putInt(PREF_BRIDGE_PORT, (cfg.bridgePort >= 1024 && cfg.bridgePort <= 65535) ? cfg.bridgePort : DEFAULT_BRIDGE_PORT);
         if (cfg.bridgeToken != null) e.putString(PREF_BRIDGE_TOKEN, cfg.bridgeToken.trim());
         e.putBoolean(PREF_WHALE_PERSONA, cfg.whalePersona);
-        e.putString(PREF_VOICE_MODE, DshGoVoiceEngine.normalizeVoiceMode(cfg.voiceMode));
+        e.putString(PREF_VOICE_MODE, normalizeVoiceMode(cfg.voiceMode));
         e.putString(PREF_REALTIME_URL, nonEmpty(cfg.realtimeWsUrl) ? migrateRealtimeUrl(cfg.realtimeWsUrl.trim()) : DEFAULT_REALTIME_URL);
         e.putString(PREF_REALTIME_KEY, cfg.realtimeApiKey != null ? cfg.realtimeApiKey.trim() : "");
         e.putString(PREF_REALTIME_VOICE, nonEmpty(cfg.realtimeVoice) ? cfg.realtimeVoice.trim() : DEFAULT_REALTIME_VOICE);

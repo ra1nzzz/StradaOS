@@ -142,7 +142,7 @@ public final class BydAdbKeeper {
             } catch (Throwable ignored) { }
         }
 
-        if (prefs.getBoolean("home_guard", false) && !BydCarActions.isAccessibilityGuardEnabled(ctx)) {
+        if (prefs.getBoolean("home_guard", false) && !isAccessibilityGuardEnabled(ctx)) {
             try {
                 String cur = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
                 String comp = ctx.getPackageName() + "/com.stradaos.hanspace.NotifArt";
@@ -155,5 +155,25 @@ public final class BydAdbKeeper {
         }
 
         return applied;
+    }
+
+    /** Canonical L1 check whether HanSpace NotifArt AccessibilityService guard is active. */
+    public static boolean isAccessibilityGuardEnabled(Context ctx) {
+        if (ctx == null) return false;
+        if (NotifArt.running) return true;
+        try {
+            String flat = Settings.Secure.getString(
+                ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (flat == null || flat.length() == 0) return false;
+            String pkgPrefix = ctx.getPackageName() + "/";
+            String[] parts = flat.split(":");
+            for (int i = 0; i < parts.length; i++) {
+                String entry = parts[i];
+                if (entry.startsWith(pkgPrefix) && entry.contains("NotifArt")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
     }
 }

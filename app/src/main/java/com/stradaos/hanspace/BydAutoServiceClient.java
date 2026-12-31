@@ -464,9 +464,9 @@ public final class BydAutoServiceClient {
 
     /** Maps autoservice raw seat level (0..5) to UI level (0=off,1=low,2=high). */
     public static int seatRawToUiLevel(int raw) {
-        if (raw <= 0) return BydHal.SEAT_OFF;
-        if (raw == 1 || raw == 2) return BydHal.SEAT_LOW;
-        return BydHal.SEAT_HIGH;
+        if (raw <= 0) return BydHanDmiProfile.SEAT_OFF;
+        if (raw == 1 || raw == 2) return BydHanDmiProfile.SEAT_LOW;
+        return BydHanDmiProfile.SEAT_HIGH;
     }
 
     /** Converts BYD gearbox enum to display gear letter. */
@@ -480,14 +480,9 @@ public final class BydAutoServiceClient {
         }
     }
 
-    /** Readable description of BYD AC return codes (negative int values). */
+    /** Readable description of BYD AC return codes (delegates to L0 BydReflect). */
     public static String describeAcReturnCode(int code) {
-        if (code == 0 || code == 5) return "成功";
-        if (code == -2147482648) return "车机拒绝指令 (AC_COMMAND_FAILED)";
-        if (code == -2147482647) return "CAN 总线忙 (AC_COMMAND_BUSY)";
-        if (code == -2147482646) return "指令超时 (AC_COMMAND_TIMEOUT)";
-        if (code == -2147482645) return "参数无效 (AC_COMMAND_INVALID_VALUE)";
-        return "返回码 " + code;
+        return BydReflect.describeAcReturnCode(code);
     }
 
     public static String formatUtf16LeHex(String text) {

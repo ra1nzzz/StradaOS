@@ -40,9 +40,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class DshGoVoiceEngine {
 
-    public static final String MODE_AUTO = "auto";
-    public static final String MODE_HYBRID = "hybrid";
-    public static final String MODE_REALTIME_WS = "realtime_ws";
+    public static final String MODE_AUTO = DshGoProviders.VOICE_MODE_AUTO;
+    public static final String MODE_HYBRID = DshGoProviders.VOICE_MODE_HYBRID;
+    public static final String MODE_REALTIME_WS = DshGoProviders.VOICE_MODE_REALTIME_WS;
 
     public static final int SAMPLE_RATE_IN = 24000;
     public static final int SAMPLE_RATE_OUT = 24000;
@@ -141,11 +141,7 @@ public final class DshGoVoiceEngine {
     }
 
     public static String normalizeVoiceMode(String mode) {
-        if (mode == null) return MODE_AUTO;
-        String m = mode.trim().toLowerCase(Locale.US);
-        if (MODE_REALTIME_WS.equals(m)) return MODE_REALTIME_WS;
-        if (MODE_HYBRID.equals(m)) return MODE_HYBRID;
-        return MODE_AUTO;
+        return DshGoProviders.normalizeVoiceMode(mode);
     }
 
     /** Linear interpolation upsampler from 16kHz mono PCM16LE to 24kHz mono PCM16LE. */
@@ -884,7 +880,8 @@ public final class DshGoVoiceEngine {
                     client.connect(10000);
                     client.awaitSessionCreated(3000L);
                     JSONArray tools = DshGoVehicleTools.toolSchemas();
-                    String instr = DshGoService.getRuntime() != null ? DshGoService.getRuntime().buildSystemPrompt() : "";
+                    DshGoRuntime activeRt = DshGoRuntime.getActive();
+                    String instr = activeRt != null ? activeRt.buildSystemPrompt() : "";
                     boolean updated = client.sendSessionUpdate(
                             instr, tools, cfg.realtimeVoice, cfg.realtimeWebSearch,
                             cfg.realtimeVadSilenceMs, cfg.realtimeVadEnergy, 5000L);
@@ -942,8 +939,9 @@ public final class DshGoVoiceEngine {
                         argsObj = new JSONObject();
                     }
                     emitRealtimeTool(toolName, false, "执行中…");
-                    DshGoSafetyGate gate = (DshGoService.getRuntime() != null)
-                            ? DshGoService.getRuntime().getSafetyGate() : new DshGoSafetyGate();
+                    DshGoRuntime activeRt = DshGoRuntime.getActive();
+                    DshGoSafetyGate gate = (activeRt != null)
+                            ? activeRt.getSafetyGate() : new DshGoSafetyGate();
                     JSONObject result = DshGoVehicleTools.execute(toolName, argsObj, gate, approvalHandler);
                     String summary = result != null ? result.optString("message", toolName) : toolName;
                     emitRealtimeTool(toolName, true, summary);

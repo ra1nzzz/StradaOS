@@ -44,6 +44,17 @@ public final class DshGoRuntime {
     public static final long DEFAULT_DEADLINE_MS = 120_000L;
 
     private static final Pattern SAFE_SESSION_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
+    private static volatile DshGoRuntime sActiveRuntime;
+
+    /** Registers the active singleton runtime (called by DshGoService; breaks DshGoVoiceEngine -> DshGoService cycle). */
+    public static void setActive(DshGoRuntime runtime) {
+        sActiveRuntime = runtime;
+    }
+
+    /** Returns the active runtime if initialized, or null. */
+    public static DshGoRuntime getActive() {
+        return sActiveRuntime;
+    }
 
     public static class BusyException extends RuntimeException {
         public BusyException() {

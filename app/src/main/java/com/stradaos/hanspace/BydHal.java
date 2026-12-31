@@ -42,10 +42,10 @@ public final class BydHal {
     public static final String DEV_GEARBOX = "gearbox.BYDAutoGearboxDevice";
     public static final String DEV_CHARGING = "charging.BYDAutoChargingDevice";
 
-    /** 座椅通风/加热 UI 档位 -> SDK 档位转换（UI: 0=关,1=低,2=高；SDK: 1=OFF,2=LOW,3=HIGH） */
-    public static final int SEAT_OFF = 0;
-    public static final int SEAT_LOW = 1;
-    public static final int SEAT_HIGH = 2;
+    /** 座椅通风/加热 UI 档位 -> SDK 档位转换（引用 L0 BydHanDmiProfile 权威常量） */
+    public static final int SEAT_OFF = BydHanDmiProfile.SEAT_OFF;
+    public static final int SEAT_LOW = BydHanDmiProfile.SEAT_LOW;
+    public static final int SEAT_HIGH = BydHanDmiProfile.SEAT_HIGH;
 
     /** 车窗动作常量 */
     public static final int WIN_CLOSE = 0;
@@ -378,12 +378,28 @@ public final class BydHal {
         int turnSignal = 1; // 1=off, 2=left, 4=right, 6=hazard
     }
 
+    /** Downstream domain snapshot observer (inverts BydHal -> domain service dependency). */
+    public interface SnapshotObserver {
+        void onSnapshot(Context ctx, Snapshot snapshot);
+    }
+
     private static final Object LOCK = new Object();
     private static final DemoState DEMO = new DemoState();
     private static final CopyOnWriteArrayList<Listener> LISTENERS = new CopyOnWriteArrayList<Listener>();
+    private static final CopyOnWriteArrayList<SnapshotObserver> SNAPSHOT_OBSERVERS = new CopyOnWriteArrayList<SnapshotObserver>();
     private static volatile Boolean demoOverride = null;
     private static volatile Snapshot lastSnapshot = null;
     private static volatile boolean demoLoaded = false;
+
+    public static void addSnapshotObserver(SnapshotObserver observer) {
+        if (observer != null && !SNAPSHOT_OBSERVERS.contains(observer)) {
+            SNAPSHOT_OBSERVERS.add(observer);
+        }
+    }
+
+    public static void removeSnapshotObserver(SnapshotObserver observer) {
+        if (observer != null) SNAPSHOT_OBSERVERS.remove(observer);
+    }
 
     private BydHal() { }
 
@@ -499,22 +515,11 @@ public final class BydHal {
         }
         if (c != null) {
             saveSummary(c, s);
-            try {
-                BydTripLedger ledger = BydTripLedger.getInstance(c);
-                if (s.demoMode) {
-                    ledger.seedDemoHistoryIfEmpty(s.trim, s.timestampMs);
-                }
-                ledger.onSnapshot(s);
-            } catch (Throwable ignored) { }
-            try {
-                BydSentryTelemetry.getInstance(c).onSnapshot(c, s, s.timestampMs);
-            } catch (Throwable ignored) { }
-            try {
-                BydBlindSpotController.onSnapshot(c, s);
-            } catch (Throwable ignored) { }
-            try {
-                BydAutomationEngine.getInstance(c).onSnapshot(c, s);
-            } catch (Throwable ignored) { }
+            for (int i = 0; i < SNAPSHOT_OBSERVERS.size(); i++) {
+                try {
+                    SNAPSHOT_OBSERVERS.get(i).onSnapshot(c, s);
+                } catch (Throwable ignored) { }
+            }
         }
         lastSnapshot = s;
         return s;

@@ -71,19 +71,19 @@ public final class HanThemeWorkshop {
     public static final ThemePack[] PACKS = {
         new ThemePack(
             "ocean_whale", "深海鲸光", "星际钴蓝 · 极光蓝汉车模",
-            "#4D6BFF", 0xFF4D6BFF, HanWallpaperView.MODE_LIVE_OCEAN,
+            "#4D6BFF", 0xFF4D6BFF, HanPrefs.WALLPAPER_LIVE_OCEAN,
             "aurora_blue", 0.78f, 24, false),
         new ThemePack(
             "dragon_crimson", "龙颜赤焰", "赤帝红韵 · 晨曦鎏金光晕",
-            "#D94653", 0xFFD94653, HanWallpaperView.MODE_LIVE_DAWN,
+            "#D94653", 0xFFD94653, HanPrefs.WALLPAPER_LIVE_DAWN,
             "emperor_red", 0.78f, 22, false),
         new ThemePack(
             "cyber_neon", "玄空石墨", "雨夜静谧 · 玄空黑曜石",
-            "#25D9D0", 0xFF25D9D0, HanWallpaperView.MODE_LIVE_RAIN_NEON,
+            "#25D9D0", 0xFF25D9D0, HanPrefs.WALLPAPER_LIVE_RAIN_NEON,
             "obsidian_black", 0.76f, 24, false),
         new ThemePack(
             "jade_mountain", "千山墨翠", "国风千山翠 · 星海流光",
-            "#22C58B", 0xFF22C58B, HanWallpaperView.MODE_LIVE_STARLIGHT,
+            "#22C58B", 0xFF22C58B, HanPrefs.WALLPAPER_LIVE_STARLIGHT,
             "emerald_green", 0.78f, 22, false),
         new ThemePack(
             "alabaster_minimal", "极简雪域", "雪域白车漆 · 液态高清静谧",

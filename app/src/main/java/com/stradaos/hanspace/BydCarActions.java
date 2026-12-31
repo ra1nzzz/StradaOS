@@ -29,21 +29,8 @@ public final class BydCarActions {
     public static final String ACTION_AUTO_VIDEO_BUTTON = "com.byd.ACTION_AUTO_VIDEO_BUTTON";
     public static final String ACTION_ROTATE_SCREEN = "com.byd.ACTION_ROTATE_SCREEN";
 
-    /** DiLink 4.0 常见需声明/授权的 BYD 权限清单（实车上写权限与部分 *_GET 仍可能受系统签名限制） */
-    public static final String[] BYD_PERMISSIONS = {
-        "android.permission.BYDAUTO_AC_COMMON",
-        "android.permission.BYDAUTO_BODYWORK_COMMON",
-        "android.permission.BYDAUTO_DOOR_LOCK_COMMON",
-        "android.permission.BYDAUTO_SETTING_COMMON",
-        "android.permission.BYDAUTO_TYRE_COMMON",
-        "android.permission.BYDAUTO_PM2P5_COMMON",
-        "android.permission.BYDAUTO_LIGHT_COMMON",
-        "android.permission.BYDAUTO_ENGINE_COMMON",
-        "android.permission.BYDAUTO_STATISTIC_COMMON",
-        "android.permission.BYDAUTO_SPEED_COMMON",
-        "android.permission.BYDAUTO_GEARBOX_COMMON",
-        "android.permission.BYDAUTO_CHARGING_COMMON"
-    };
+    /** DiLink 4.0 常见需声明/授权的 BYD 权限清单（引用 L0 BydHanDmiProfile 权威来源） */
+    public static final String[] BYD_PERMISSIONS = BydHanDmiProfile.BYD_PERMISSIONS;
 
     /** 分屏辅助常量（DiLink 与 Android 7.0+ 标准多窗口） */
     public static final int FLAG_ACTIVITY_LAUNCH_ADJACENT = 0x00001000;
@@ -155,7 +142,7 @@ public final class BydCarActions {
 
     public static boolean openShizukuApp(Context ctx) {
         if (ctx == null) return false;
-        return launchPackage(ctx, BydShizukuBridge.SHIZUKU_PKG);
+        return launchPackage(ctx, BydHanDmiProfile.SHIZUKU_PKG);
     }
 
     private static boolean launchExportedActivityByKeyword(Context ctx, String[] pkgs, String keywordLower) {
@@ -765,22 +752,7 @@ public final class BydCarActions {
     }
 
     public static boolean isAccessibilityGuardEnabled(Context ctx) {
-        if (ctx == null) return false;
-        if (NotifArt.running) return true;
-        try {
-            String flat = Settings.Secure.getString(
-                ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            if (flat == null || flat.length() == 0) return false;
-            String pkgPrefix = ctx.getPackageName() + "/";
-            String[] parts = flat.split(":");
-            for (int i = 0; i < parts.length; i++) {
-                String entry = parts[i];
-                if (entry.startsWith(pkgPrefix) && entry.contains("NotifArt")) {
-                    return true;
-                }
-            }
-        } catch (Throwable ignored) { }
-        return false;
+        return BydAdbKeeper.isAccessibilityGuardEnabled(ctx);
     }
 
     /** 可选比亚迪协同模式无障碍守护、通用版默认入口与原厂小迪语音共存/恢复脚本（全部注释化，按需取消注释执行）。 */

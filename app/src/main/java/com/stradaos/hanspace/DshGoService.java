@@ -47,6 +47,7 @@ public class DshGoService extends Service {
         DshGoProviders.Config cfg = DshGoProviders.loadConfig(app);
         if (sRuntime == null) {
             sRuntime = new DshGoRuntime(app);
+            DshGoRuntime.setActive(sRuntime);
         } else {
             sRuntime.setConfig(cfg);
         }
@@ -93,6 +94,7 @@ public class DshGoService extends Service {
         DshGoProviders.Config cfg = DshGoProviders.loadConfig(app);
         if (sRuntime == null) {
             sRuntime = new DshGoRuntime(app);
+            DshGoRuntime.setActive(sRuntime);
         } else {
             sRuntime.setConfig(cfg);
         }

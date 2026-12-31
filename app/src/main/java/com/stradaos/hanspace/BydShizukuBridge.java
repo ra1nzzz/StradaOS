@@ -25,7 +25,7 @@ import moe.shizuku.server.IShizukuService;
  */
 public final class BydShizukuBridge {
 
-    public static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
+    public static final String SHIZUKU_PKG = BydHanDmiProfile.SHIZUKU_PKG;
     public static final int REQ_CODE_PERMISSION = 9023;
 
     private static final int SERVER_API_VERSION = 13;
@@ -343,8 +343,8 @@ public final class BydShizukuBridge {
                 cmds.add("pm grant " + pkg + " android.permission.RECORD_AUDIO");
                 cmds.add("pm grant " + pkg + " android.permission.ACCESS_FINE_LOCATION");
                 cmds.add("pm grant " + pkg + " android.permission.ACCESS_COARSE_LOCATION");
-                for (int i = 0; i < BydCarActions.BYD_PERMISSIONS.length; i++) {
-                    cmds.add("pm grant " + pkg + " " + BydCarActions.BYD_PERMISSIONS[i]);
+                for (int i = 0; i < BydHanDmiProfile.BYD_PERMISSIONS.length; i++) {
+                    cmds.add("pm grant " + pkg + " " + BydHanDmiProfile.BYD_PERMISSIONS[i]);
                 }
                 cmds.add("appops set " + pkg + " SYSTEM_ALERT_WINDOW allow");
                 cmds.add("appops set " + pkg + " WRITE_SETTINGS allow");

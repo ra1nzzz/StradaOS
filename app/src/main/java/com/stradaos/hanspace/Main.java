@@ -16554,6 +16554,7 @@ public class Main extends Activity {
     private void startByd() {
         if (bydStarted || !bydOn()) return;
         bydStarted = true;
+        try { BydVehicleCoordinator.attach(this); } catch (Throwable ignored) { }
         try { BydHal.addListener(bydListener); } catch (Throwable e) { Guard.log("BYD HAL: " + e); }
         try { ChinaCarNav.registerHudReceiver(this, bydHudListener); } catch (Throwable ignored) { }
         try { BydHal.readSnapshot(this); } catch (Throwable ignored) { }

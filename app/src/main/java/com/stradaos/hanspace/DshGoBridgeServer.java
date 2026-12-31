@@ -600,7 +600,7 @@ public final class DshGoBridgeServer {
         boolean fallback = curLayout != null && curLayout.optBoolean("fallbackTriggered", false);
         int colCount = curLayout != null && curLayout.optJSONArray("columns") != null ? curLayout.optJSONArray("columns").length() : 3;
         boolean personaOn = personaData.optBoolean("persona_enabled", true);
-        String voiceMode = personaData.optString("voice_mode", DshGoVoiceEngine.MODE_HYBRID);
+        String voiceMode = personaData.optString("voice_mode", DshGoProviders.VOICE_MODE_HYBRID);
 
         JSONObject rowMetrics = new JSONObject();
         put(rowMetrics, "type", "row");
