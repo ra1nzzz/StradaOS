@@ -14,7 +14,7 @@ updated_at: 2026-12-31
 ## 背景与问题
 
 基线扫描（Tarjan 强连通分量分析）显示 HanSpace 63 个子系统类存在 **3 组循环依赖环（共 19 个类）**：
-1. **BYD HAL 10 类大环**：`BydHal.readSnapshot()` 直接硬编码调用 `BydTripLedger`、`BydSentryTelemetry`、`BydEnergyDataSync`、`BydClusterHudBridge`，且 `BydHal`、`BydAutoServiceClient`、`BydShizukuBridge`、`BydCarActions` 之间互相引用座椅挡位、权限清单、错误码翻译与无障碍守卫开关。
+1. **BYD HAL 10 类大环**：`BydHal.readSnapshot()` 直接硬编码调用 `BydTripLedger`、`BydSentryTelemetry`、`BydBlindSpotController`、`BydAutomationEngine`，且 `BydHal`、`BydAutoServiceClient`、`BydShizukuBridge`、`BydCarActions` 之间互相引用座椅挡位、权限清单、错误码翻译与无障碍守卫开关。
 2. **DSHGO 7 类环**：`DshGoVoiceEngine` 既定义语音模式常量供上层/配置层使用，又反向引用 `DshGoService.getRuntime()` 获取运行中的 `DshGoRuntime`。
 3. **Theme 2 类环**：`HanThemeWorkshop` 反向引用视图层 `HanWallpaperView.MODE_LIVE_*`。
 

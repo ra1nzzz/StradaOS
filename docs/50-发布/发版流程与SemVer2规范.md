@@ -32,7 +32,7 @@ updated_at: 2026-12-31
 2. **同步更新知识库**：更新 [当前状态](../00-项目/当前状态.md) 与本页发版记录表，确保代码版本与文档版本完全一致。
 3. **全门禁验证**：
    - `./gradlew testDebugUnitTest assembleRelease`
-   - `python3 scripts/i18n_check.py`
+   - `python3 .github/scripts/i18n_check.py`
    - `python3 <skill>/scripts/audit_knowledge_base.py docs`
    - `cd dshgo-runtime && go test ./...`
 4. **APK 产物核验（`aapt2`）**：
