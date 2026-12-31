@@ -47,4 +47,4 @@ updated_at: 2026-12-31
 | :--- | ---: | :--- | :--- | :--- |
 | `3.2.0` | 99 | `6d90654e4478` / tree `7674be86fd07` | `HanSpace-3.2.0.apk` | `origin/main` 方案 A 1:1 视觉保真基线 |
 | `3.3.1` | 101 | `f513dc8ab649` / tree `92871e5553bb` | `HanSpace-3.3.1.apk` | API 29 11 项仿真修复 + SemVer 2.0 引入；本地工作区已验证 |
-| `3.4.0`（本治理周期目标） | 102 | `refactor/arch-governance` 最终发版 commit | `HanSpace-3.4.0.apk` | Wave 1–5 架构降熵 + 知识库统一 + `ArchitectureGovernanceTest` + 独立复审 + API 29 回归（完成前不声称已发布） |
+| `3.4.0` | 102 | `refactor/arch-governance`（基于 `6337803` + `bumpSemver`） | `HanSpace-3.4.0.apk`（3.77 MB） | 40/40 JUnit（含 `ArchitectureGovernanceTest`）、`i18n_check` 0 错、`audit_knowledge_base` 0 issues、`aapt2` `HAS_CATEGORY_HOME=False`、API 29 五屏仿真零崩溃已验证（实车 DiLink 4.0 待车主实测） |
