@@ -132,15 +132,6 @@ public class OfflineMap {
         return new OfflineMap(f);
     }
 
-    /** Versión Play (Android 11+): el .map elegido con el selector de Android (content://…, con permiso guardado). */
-    static OfflineMap open(android.net.Uri u) throws IOException {
-        java.io.FileInputStream in;
-        try { in = Store.open(u); }
-        catch (SecurityException e) { throw new IOException("sin permiso para leer el archivo"); }
-        catch (java.io.FileNotFoundException e) { throw new IOException("no se encuentra el archivo"); }
-        return new OfflineMap(null, u.toString(), Store.name(u), in);
-    }
-
     void close() {
         try { ch.close(); } catch (Throwable ignored) { }
         try { raf.close(); } catch (Throwable ignored) { }

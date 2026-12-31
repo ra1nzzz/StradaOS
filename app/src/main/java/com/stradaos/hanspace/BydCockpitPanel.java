@@ -37,7 +37,7 @@ import java.util.Locale;
 
 /**
  * 2022 比亚迪汉 DM-i 专属座舱控制面板。
- * 遵循 VehiclePanel 视觉风格（Main.BG/CARD/INNER/BTN/RED/TEXT/MUTED/SOFT/LIGHT），
+ * 遵循 VehiclePanel 视觉风格（HanDesignTokens.bgCanvas(HanDesignTokens.isLight())/CARD/INNER/BTN/RED/TEXT/MUTED/SOFT/LIGHT），
  * 自适应 1920×1080 横屏与 1080×1920 竖屏，支持背景模糊、边缘滑回与返回键关闭。
  */
 public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
@@ -105,7 +105,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         addView(blur, new LayoutParams(-1, -1));
 
         dim = new View(c);
-        dim.setBackgroundColor(Main.LIGHT ? 0x66FFFFFF : 0x77000000);
+        dim.setBackgroundColor(HanDesignTokens.isLight() ? 0x66FFFFFF : 0x77000000);
         addView(dim, new LayoutParams(-1, -1));
         dim.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { close(); }
@@ -115,9 +115,9 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(px(18), px(14), px(18), px(14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Main.LIGHT ? PANEL_LIGHT : PANEL_DARK);
+        bg.setColor(HanDesignTokens.isLight() ? PANEL_LIGHT : PANEL_DARK);
         bg.setCornerRadius(px(24));
-        bg.setStroke(Math.max(1, px(1)), Main.LIGHT ? RIM_LIGHT : RIM_DARK);
+        bg.setStroke(Math.max(1, px(1)), HanDesignTokens.isLight() ? RIM_LIGHT : RIM_DARK);
         sheet.setBackground(bg);
         sheet.setClickable(true);
         addView(sheet, buildSheetLayoutParams());
@@ -159,20 +159,20 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(c);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(tv("汉 DM-i 座舱控制", 21, Main.TEXT, true));
-        statusTv = tv("", 12, Main.MUTED, false);
+        titles.addView(tv("汉 DM-i 座舱控制", 21, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true));
+        statusTv = tv("", 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         statusTv.setSingleLine(true);
         statusTv.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(statusTv);
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
 
-        modeBadge = pill("待检测", HanDesignTokens.surfaceControl(Main.LIGHT), HanDesignTokens.textSecondary(Main.LIGHT));
+        modeBadge = pill("待检测", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textSecondary(HanDesignTokens.isLight()));
         head.addView(modeBadge, lp(-2, px(34), px(8), 0));
 
         FrameLayout closeBtn = new FrameLayout(c);
         closeBtn.setContentDescription("关闭");
-        closeBtn.setBackground(round(HanDesignTokens.surfaceControl(Main.LIGHT), 22));
-        HanDockIcons.IconView closeIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.CLOSE, HanDesignTokens.textPrimary(Main.LIGHT));
+        closeBtn.setBackground(round(HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), 22));
+        HanDockIcons.IconView closeIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.CLOSE, HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         closeIc.setStrokeDp(1.9f);
         closeBtn.addView(closeIc, new LayoutParams(px(18), px(18), Gravity.CENTER));
         closeBtn.setOnClickListener(new OnClickListener() {
@@ -186,11 +186,11 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabRow.setPadding(px(4), px(4), px(4), px(4));
         tabRow.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceCard(Main.LIGHT), px(14),
-            HanDesignTokens.hairline(Main.LIGHT), Math.max(1, px(1))));
+            HanDesignTokens.surfaceCard(HanDesignTokens.isLight()), px(14),
+            HanDesignTokens.hairline(HanDesignTokens.isLight()), Math.max(1, px(1))));
         for (int i = 0; i < TABS.length; i++) {
             final int idx = i;
-            TextView tvTab = tv(TABS[i], 13, Main.SOFT, true);
+            TextView tvTab = tv(TABS[i], 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), true);
             tvTab.setGravity(Gravity.CENTER);
             tvTab.setSingleLine(true);
             tvTab.setEllipsize(TextUtils.TruncateAt.END);
@@ -379,7 +379,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             int h = Math.max(1, b.getHeight() / f);
             Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(bm);
-            cv.drawColor(Main.BG);
+            cv.drawColor(HanDesignTokens.bgCanvas(HanDesignTokens.isLight()));
             cv.scale(1f / f, 1f / f);
             int vis = getVisibility();
             if (b != this) setVisibility(INVISIBLE);
@@ -390,7 +390,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             blur.setImageBitmap(bm);
         } catch (Throwable t) {
             blur.setImageDrawable(null);
-            blur.setBackgroundColor(Main.BG);
+            blur.setBackgroundColor(HanDesignTokens.bgCanvas(HanDesignTokens.isLight()));
         }
     }
 
@@ -410,24 +410,24 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         statusTv.setText(hdr.toString());
         if (s.demoMode) {
             modeBadge.setText("演示沙盒");
-            modeBadge.setBackground(round(ObdDialogs.AMBER, 12));
+            modeBadge.setBackground(round(HanDesignTokens.STATUS_WARN, 12));
             modeBadge.setTextColor(0xFF1A1400);
         } else if (s.shizukuAutoserviceActive) {
             modeBadge.setText("Shizuku 直连");
-            modeBadge.setBackground(round(ObdDialogs.GOOD, 12));
+            modeBadge.setBackground(round(HanDesignTokens.STATUS_OK, 12));
             modeBadge.setTextColor(0xFFFFFFFF);
         } else if (s.hardwareDetected && s.deniedDeviceCount == 0) {
             modeBadge.setText("真机已连接");
-            modeBadge.setBackground(round(ObdDialogs.GOOD, 12));
+            modeBadge.setBackground(round(HanDesignTokens.STATUS_OK, 12));
             modeBadge.setTextColor(0xFFFFFFFF);
         } else if (s.hardwareDetected) {
             modeBadge.setText("需授权(" + s.deniedDeviceCount + ")");
-            modeBadge.setBackground(round(ObdDialogs.DANGER, 12));
+            modeBadge.setBackground(round(HanDesignTokens.STATUS_DANGER, 12));
             modeBadge.setTextColor(0xFFFFFFFF);
         } else {
             modeBadge.setText("未检测到BYD");
-            modeBadge.setBackground(round(Main.INNER, 12));
-            modeBadge.setTextColor(Main.MUTED);
+            modeBadge.setBackground(round(HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), 12));
+            modeBadge.setTextColor(HanDesignTokens.textSecondary(HanDesignTokens.isLight()));
         }
     }
 
@@ -435,7 +435,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         for (int i = 0; i < tabViews.length; i++) {
             boolean sel = i == activeTab;
             tabViews[i].setBackground(round(sel ? ACCENT : 0x00000000, 10));
-            tabViews[i].setTextColor(sel ? 0xFFFFFFFF : Main.SOFT);
+            tabViews[i].setTextColor(sel ? 0xFFFFFFFF : HanDesignTokens.textSecondary(HanDesignTokens.isLight()));
         }
     }
 
@@ -459,11 +459,11 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         modelCard.setOrientation(LinearLayout.VERTICAL);
         modelCard.setPadding(px(8), px(8), px(8), px(6));
         modelCard.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceCard(Main.LIGHT), px(18),
-            HanDesignTokens.hairline(Main.LIGHT), Math.max(1, px(1))));
+            HanDesignTokens.surfaceCard(HanDesignTokens.isLight()), px(18),
+            HanDesignTokens.hairline(HanDesignTokens.isLight()), Math.max(1, px(1))));
         HanCarModelView cm = new HanCarModelView(getContext());
         cm.setCompactMode(true);
-        cm.setLightMode(Main.LIGHT);
+        cm.setLightMode(HanDesignTokens.isLight());
         cm.setSnapshot(s);
         cm.setHost(new HanCarModelView.Host() {
             public void onOpenCockpit() { }
@@ -478,14 +478,14 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         LinearLayout row1 = metricRow(
             metricCard("SOC 电量", s.socPct != null ? s.socPct + "%" : "—",
                 s.charging != null && s.charging.booleanValue() ? "充电中" : "SOH " + fmtInt(s.sohPct, "%"),
-                s.socPct != null && s.socPct.intValue() <= 20 ? ObdDialogs.AMBER : ObdDialogs.GOOD),
-            metricCard("纯电续航", fmtInt(s.evRangeKm, " km"), "WLTC " + spec.wltcEvKm + " km", Main.TEXT)
+                s.socPct != null && s.socPct.intValue() <= 20 ? HanDesignTokens.STATUS_WARN : HanDesignTokens.STATUS_OK),
+            metricCard("纯电续航", fmtInt(s.evRangeKm, " km"), "WLTC " + spec.wltcEvKm + " km", HanDesignTokens.textPrimary(HanDesignTokens.isLight()))
         );
         LinearLayout row2 = metricRow(
-            metricCard("燃油续航", fmtInt(s.fuelRangeKm, " km"), spec.fuelTankL + "L 油箱", Main.TEXT),
+            metricCard("燃油续航", fmtInt(s.fuelRangeKm, " km"), spec.fuelTankL + "L 油箱", HanDesignTokens.textPrimary(HanDesignTokens.isLight())),
             metricCard("12V 小电瓶", s.voltage12V != null ? String.format(Locale.US, "%.1f V", s.voltage12V) : "—",
                 s.batteryPowerKw != null ? String.format(Locale.US, "功率 %.1f kW", s.batteryPowerKw) : spec.ehsCode,
-                s.voltage12V != null && s.voltage12V.floatValue() < 12.0f ? ObdDialogs.DANGER : Main.TEXT)
+                s.voltage12V != null && s.voltage12V.floatValue() < 12.0f ? HanDesignTokens.STATUS_DANGER : HanDesignTokens.textPrimary(HanDesignTokens.isLight()))
         );
         if (narrow) {
             topMetrics.addView(row1);
@@ -502,9 +502,9 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         LinearLayout driveCard = card("行驶状态与 DM-i 双里程");
         LinearLayout dr = new LinearLayout(getContext());
         dr.addView(chipInfo("挡位", s.gear != null ? s.gear : "—", ACCENT), new LinearLayout.LayoutParams(0, -2, 1));
-        dr.addView(chipInfo("车速", s.speedKmh != null ? String.format(Locale.US, "%.0f km/h", s.speedKmh) : "—", Main.TEXT), weightLp(1, 8));
-        dr.addView(chipInfo("总里程", fmtInt(s.totalOdoKm, " km"), Main.TEXT), weightLp(1, 8));
-        dr.addView(chipInfo("HEV/EV", (s.hevOdoKm != null ? s.hevOdoKm : "—") + "/" + (s.evOdoKm != null ? s.evOdoKm : "—"), Main.SOFT), weightLp(1, 8));
+        dr.addView(chipInfo("车速", s.speedKmh != null ? String.format(Locale.US, "%.0f km/h", s.speedKmh) : "—", HanDesignTokens.textPrimary(HanDesignTokens.isLight())), weightLp(1, 8));
+        dr.addView(chipInfo("总里程", fmtInt(s.totalOdoKm, " km"), HanDesignTokens.textPrimary(HanDesignTokens.isLight())), weightLp(1, 8));
+        dr.addView(chipInfo("HEV/EV", (s.hevOdoKm != null ? s.hevOdoKm : "—") + "/" + (s.evOdoKm != null ? s.evOdoKm : "—"), HanDesignTokens.textSecondary(HanDesignTokens.isLight())), weightLp(1, 8));
         driveCard.addView(dr, topLp(8));
 
         // 模式切换与动能回收
@@ -531,7 +531,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         // SOC 保电目标
         LinearLayout socRow = new LinearLayout(getContext());
         socRow.setGravity(Gravity.CENTER_VERTICAL);
-        socRow.addView(tv("SOC 保电目标", 13, Main.SOFT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        socRow.addView(tv("SOC 保电目标", 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), true), new LinearLayout.LayoutParams(0, -2, 1));
         int[] targets = {25, 50, 70};
         for (int i = 0; i < targets.length; i++) {
             final int t = targets[i];
@@ -553,7 +553,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         LinearLayout advCard = card("能耗策略建议");
         LinearLayout advHead = new LinearLayout(getContext());
         advHead.setGravity(Gravity.CENTER_VERTICAL);
-        advHead.addView(tv("推荐 " + adv.recommendedMode + " · 保电 " + adv.recommendedSocTarget + "%", 14, ObdDialogs.GOOD, true),
+        advHead.addView(tv("推荐 " + adv.recommendedMode + " · 保电 " + adv.recommendedSocTarget + "%", 14, HanDesignTokens.STATUS_OK, true),
             new LinearLayout.LayoutParams(0, -2, 1));
         advHead.addView(toggleBtn(adviceHighway ? "高速工况" : "市区工况", adviceHighway, new OnClickListener() {
             public void onClick(View v) {
@@ -562,7 +562,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             }
         }), lp(px(96), px(32), px(8), 0));
         advCard.addView(advHead, topLp(6));
-        TextView advMsg = tv(adv.reason + "\n" + adv.chargingAdvice, 12, Main.SOFT, false);
+        TextView advMsg = tv(adv.reason + "\n" + adv.chargingAdvice, 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         advMsg.setSingleLine(false);
         advMsg.setLineSpacing(px(3), 1f);
         advCard.addView(advMsg, topLp(6));
@@ -582,12 +582,12 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             + " / " + (s.outsideTempC != null ? "外" + s.outsideTempC + "°" : "外—");
         LinearLayout br1 = new LinearLayout(getContext());
         br1.addView(chipInfo("剩余电量", s.remainKwh != null ? String.format(Locale.US, "%.1f kWh", s.remainKwh.floatValue()) : "—", ACCENT), new LinearLayout.LayoutParams(0, -2, 1));
-        br1.addView(chipInfo("SOH 估算", s.sohEstPct != null ? s.sohEstPct + "%" : "—", ObdDialogs.GOOD), weightLp(1, 8));
-        br1.addView(chipInfo("电芯极值", cellStr, Main.TEXT), weightLp(1, 8));
+        br1.addView(chipInfo("SOH 估算", s.sohEstPct != null ? s.sohEstPct + "%" : "—", HanDesignTokens.STATUS_OK), weightLp(1, 8));
+        br1.addView(chipInfo("电芯极值", cellStr, HanDesignTokens.textPrimary(HanDesignTokens.isLight())), weightLp(1, 8));
         LinearLayout br2 = new LinearLayout(getContext());
-        br2.addView(chipInfo("电池温度", bTempStr, Main.TEXT), new LinearLayout.LayoutParams(0, -2, 1));
-        br2.addView(chipInfo("油量/累计", fuelStr, Main.TEXT), weightLp(1, 8));
-        br2.addView(chipInfo("发动机/温区", (s.engineRpm != null ? s.engineRpm + " rpm" : "0 rpm") + " · " + ambStr, Main.SOFT), weightLp(1, 8));
+        br2.addView(chipInfo("电池温度", bTempStr, HanDesignTokens.textPrimary(HanDesignTokens.isLight())), new LinearLayout.LayoutParams(0, -2, 1));
+        br2.addView(chipInfo("油量/累计", fuelStr, HanDesignTokens.textPrimary(HanDesignTokens.isLight())), weightLp(1, 8));
+        br2.addView(chipInfo("发动机/温区", (s.engineRpm != null ? s.engineRpm + " rpm" : "0 rpm") + " · " + ambStr, HanDesignTokens.textSecondary(HanDesignTokens.isLight())), weightLp(1, 8));
         bmsCard.addView(br1, topLp(8));
         bmsCard.addView(br2, topLp(8));
         content.addView(bmsCard, topLp(10));
@@ -607,7 +607,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         // 仿真车速调试滑块
         LinearLayout simCard = card("仿真车速调试（演示沙盒 / 测试联调）");
         int curSpd = s.speedKmh != null ? Math.round(s.speedKmh.floatValue()) : 0;
-        final TextView spdLbl = tv("当前仿真车速：" + curSpd + " km/h · 挡位 " + (s.gear != null ? s.gear : "—"), 13, Main.SOFT, false);
+        final TextView spdLbl = tv("当前仿真车速：" + curSpd + " km/h · 挡位 " + (s.gear != null ? s.gear : "—"), 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         simCard.addView(spdLbl, topLp(6));
         SeekBar sb = new SeekBar(getContext());
         sb.setMax(160);
@@ -679,7 +679,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         // 风量 1-7
         LinearLayout wRow = new LinearLayout(getContext());
         wRow.setGravity(Gravity.CENTER_VERTICAL);
-        wRow.addView(tv("风量 " + wind + " 档", 13, Main.SOFT, true), new LinearLayout.LayoutParams(px(74), -2));
+        wRow.addView(tv("风量 " + wind + " 档", 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), true), new LinearLayout.LayoutParams(px(74), -2));
         for (int lv = BydHanDmiProfile.AC_MIN_WIND; lv <= BydHanDmiProfile.AC_MAX_WIND; lv++) {
             final int target = lv;
             TextView b = toggleBtn(String.valueOf(lv), wind == lv, new OnClickListener() {
@@ -718,9 +718,9 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         LinearLayout pmCard = card("绿净 PM2.5 与负离子空气净化");
         LinearLayout pmRow = new LinearLayout(getContext());
         pmRow.addView(metricCard("车内 PM2.5", fmtInt(s.pm25In, ""), pmQualityLabel(s.pm25In),
-            s.pm25In != null && s.pm25In.intValue() > 75 ? ObdDialogs.AMBER : ObdDialogs.GOOD),
+            s.pm25In != null && s.pm25In.intValue() > 75 ? HanDesignTokens.STATUS_WARN : HanDesignTokens.STATUS_OK),
             new LinearLayout.LayoutParams(0, -2, 1));
-        pmRow.addView(metricCard("车外 PM2.5", fmtInt(s.pm25Out, ""), pmQualityLabel(s.pm25Out), Main.TEXT),
+        pmRow.addView(metricCard("车外 PM2.5", fmtInt(s.pm25Out, ""), pmQualityLabel(s.pm25Out), HanDesignTokens.textPrimary(HanDesignTokens.isLight())),
             weightLp(1, 10));
         pmCard.addView(pmRow, topLp(8));
 
@@ -744,7 +744,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         for (int i = 0; i < 6; i++) {
             Boolean openFlag = (s.doorsOpen != null && i < s.doorsOpen.length) ? s.doorsOpen[i] : null;
             View cell = statusChip(doorNames[i], openFlag == null ? "—" : openFlag.booleanValue() ? "未关" : "已关",
-                openFlag != null && openFlag.booleanValue() ? ObdDialogs.AMBER : ObdDialogs.GOOD);
+                openFlag != null && openFlag.booleanValue() ? HanDesignTokens.STATUS_WARN : HanDesignTokens.STATUS_OK);
             LinearLayout row = i < 3 ? dr1 : dr2;
             row.addView(cell, i % 3 == 0 ? new LinearLayout.LayoutParams(0, -2, 1) : weightLp(1, 8));
         }
@@ -830,7 +830,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             + "\n" + BydHanDmiProfile.SCREEN_SPEC
             + "\n硬件检测：" + (s.hardwareDetected ? "已发现 BYD 车机环境" : "非 BYD 设备（可使用演示沙盒体验）")
             + (s.vin != null && s.vin.length() > 0 ? "\nVIN：" + s.vin : ""),
-            12, Main.SOFT, false), topLp(6));
+            12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(6));
 
         TextView demoBtn = toggleBtn(s.demoMode ? "演示沙盒：已开启（点击切回真机）" : "演示沙盒：已关闭（点击开启体验）",
             s.demoMode, new OnClickListener() {
@@ -867,7 +867,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             + "电池：" + spec.batteryKwh + " kWh 刀片电池 · NEDC " + spec.nedcEvKm + "km / WLTC " + spec.wltcEvKm + "km\n"
             + "动力：" + spec.ehsCode + " (" + spec.motorKw + "kW/" + spec.motorNm + "N·m) + " + spec.engineCode + "\n"
             + "亏电油耗：" + spec.fuelConsL100 + " L/100km · 油箱 " + spec.fuelTankL + "L · " + spec.chargeSummary;
-        TextView specTv = tv(specLine, 12, Main.SOFT, false);
+        TextView specTv = tv(specLine, 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         specTv.setSingleLine(false);
         specTv.setLineSpacing(px(3), 1f);
         trimCard.addView(specTv, topLp(8));
@@ -913,7 +913,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
 
         // 权限状态表
         LinearLayout permCard = card("当前权限状态（严禁伪造权限上下文）");
-        TextView permTv = tv(BydCarActions.checkPermissionStatus(getContext()), 12, Main.SOFT, false);
+        TextView permTv = tv(BydCarActions.checkPermissionStatus(getContext()), 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         permTv.setSingleLine(false);
         permTv.setLineSpacing(px(2), 1f);
         permCard.addView(permTv, topLp(8));
@@ -948,7 +948,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             toast("无法弹出确认框：当前非 Activity 上下文");
             return;
         }
-        HanModalSheet.showConfirm(act, Main.LIGHT, title, message, posLabel, "取消", onConfirm, null);
+        HanModalSheet.showConfirm(act, HanDesignTokens.isLight(), title, message, posLabel, "取消", onConfirm, null);
     }
 
     private void showAdbCommandsDialog() {
@@ -965,7 +965,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             copyToClipboard(cmdText);
             return;
         }
-        HanModalSheet.showTextPreview(act, Main.LIGHT,
+        HanModalSheet.showTextPreview(act, HanDesignTokens.isLight(),
             "ADB 合法授权命令", "需在电脑终端通过 ADB 执行",
             cmdText, "一键复制", new Runnable() {
                 public void run() { copyToClipboard(cmdText); }
@@ -992,10 +992,10 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         String rollKwh = String.format(Locale.US, "%.1f", lJson.optDouble("rolling_kwh_per_100km", 0.0));
         String r50Kwh = String.format(Locale.US, "%.1f", lJson.optDouble("recent_50km_kwh_per_100km", 0.0));
         LinearLayout tRow = new LinearLayout(ctx);
-        tRow.addView(chipInfo("表显纯电", bmsEv, Main.SOFT), new LinearLayout.LayoutParams(0, -2, 1));
-        tRow.addView(chipInfo("实测预估", projEv, ObdDialogs.GOOD), weightLp(1, 6));
-        tRow.addView(chipInfo("滚动能耗", rollKwh + " 度/百km", Main.TEXT), weightLp(1, 6));
-        tRow.addView(chipInfo("近50km", r50Kwh + " 度/百km", Main.TEXT), weightLp(1, 6));
+        tRow.addView(chipInfo("表显纯电", bmsEv, HanDesignTokens.textSecondary(HanDesignTokens.isLight())), new LinearLayout.LayoutParams(0, -2, 1));
+        tRow.addView(chipInfo("实测预估", projEv, HanDesignTokens.STATUS_OK), weightLp(1, 6));
+        tRow.addView(chipInfo("滚动能耗", rollKwh + " 度/百km", HanDesignTokens.textPrimary(HanDesignTokens.isLight())), weightLp(1, 6));
+        tRow.addView(chipInfo("近50km", r50Kwh + " 度/百km", HanDesignTokens.textPrimary(HanDesignTokens.isLight())), weightLp(1, 6));
         tripCard.addView(tRow, topLp(8));
 
         JSONArray trips = lJson.optJSONArray("trips");
@@ -1010,7 +1010,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             drains != null ? drains.length() : 0,
             daily != null ? daily.length() : 0,
             lfpDue ? " · 建议本月慢充至100%校准刀片电池" : "");
-        TextView sumTv = tv(summaryLine, 12, lfpDue ? ObdDialogs.AMBER : Main.SOFT, false);
+        TextView sumTv = tv(summaryLine, 12, lfpDue ? HanDesignTokens.STATUS_WARN : HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         sumTv.setSingleLine(false);
         tripCard.addView(sumTv, topLp(8));
 
@@ -1027,7 +1027,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
                     tr.optDouble("kwh_per_100km", 0.0),
                     tr.optInt("start_soc", 0),
                     tr.optInt("end_soc", 0));
-                tripCard.addView(tv(line, 11, Main.MUTED, false), topLp(4));
+                tripCard.addView(tv(line, 11, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(4));
             }
         }
         if (drains != null && drains.length() > 0) {
@@ -1038,21 +1038,21 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
                     dr.optInt("start_soc", 0),
                     dr.optInt("end_soc", 0),
                     dr.optDouble("soc_drop_per_day", 0.0));
-                tripCard.addView(tv(dLine, 11, Main.SOFT, false), topLp(4));
+                tripCard.addView(tv(dLine, 11, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(4));
             }
         }
         content.addView(tripCard);
 
         // 2) 12V 护电与本地驻车哨兵
         LinearLayout sentryCard = card("12V 双重护电与零流量本地哨兵");
-        int bhColor = bh == BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF ? ObdDialogs.DANGER
-            : bh == BydSentryTelemetry.BatteryHealth.LOW_WARN ? ObdDialogs.AMBER : ObdDialogs.GOOD;
+        int bhColor = bh == BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF ? HanDesignTokens.STATUS_DANGER
+            : bh == BydSentryTelemetry.BatteryHealth.LOW_WARN ? HanDesignTokens.STATUS_WARN : HanDesignTokens.STATUS_OK;
         String bhLabel = bh == BydSentryTelemetry.BatteryHealth.CRITICAL_CUTOFF ? "临界断电保护"
             : bh == BydSentryTelemetry.BatteryHealth.LOW_WARN ? "偏低预警 (<12.2V)" : "健康";
         LinearLayout sRow = new LinearLayout(ctx);
         sRow.addView(statusChip("12V 护电", bhLabel, bhColor), new LinearLayout.LayoutParams(0, -2, 1));
-        sRow.addView(statusChip("本地哨兵", sentry.isArmed() ? "已布防" : "未开启", sentry.isArmed() ? ObdDialogs.GOOD : Main.MUTED), weightLp(1, 8));
-        sRow.addView(statusChip("断电锁存", sentry.isAutoCutoffTriggered() ? "已触发" : "正常", sentry.isAutoCutoffTriggered() ? ObdDialogs.DANGER : Main.SOFT), weightLp(1, 8));
+        sRow.addView(statusChip("本地哨兵", sentry.isArmed() ? "已布防" : "未开启", sentry.isArmed() ? HanDesignTokens.STATUS_OK : HanDesignTokens.textSecondary(HanDesignTokens.isLight())), weightLp(1, 8));
+        sRow.addView(statusChip("断电锁存", sentry.isAutoCutoffTriggered() ? "已触发" : "正常", sentry.isAutoCutoffTriggered() ? HanDesignTokens.STATUS_DANGER : HanDesignTokens.textSecondary(HanDesignTokens.isLight())), weightLp(1, 8));
         sentryCard.addView(sRow, topLp(8));
 
         TextView armBtn = toggleBtn(sentry.isArmed() ? "关闭本地驻车哨兵" : "开启本地驻车哨兵（<11.8V自动断电）", sentry.isArmed(), new OnClickListener() {
@@ -1072,10 +1072,10 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             int max = Math.min(3, events.size());
             for (int i = 0; i < max; i++) {
                 BydSentryTelemetry.GuardEvent ev = events.get(i);
-                sentryCard.addView(tv("• [" + ev.severity + "] " + ev.type + "：" + ev.detail, 11, Main.MUTED, false), topLp(4));
+                sentryCard.addView(tv("• [" + ev.severity + "] " + ev.type + "：" + ev.detail, 11, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(4));
             }
         } else {
-            sentryCard.addView(tv("暂无异常哨兵事件（停稳锁车且驻车开启后本地记录，零云端轮询）。", 11, Main.MUTED, false), topLp(6));
+            sentryCard.addView(tv("暂无异常哨兵事件（停稳锁车且驻车开启后本地记录，零云端轮询）。", 11, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(6));
         }
         content.addView(sentryCard, topLp(10));
 
@@ -1128,7 +1128,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
 
         final List<String[]> found = BydCarActions.detectInstalledInterconnectApps(ctx);
         if (found.isEmpty()) {
-            linkCard.addView(tv("未检测到 DiPlay / DiAuto / HiCar / CarLife / CarLink 接收端。", 11, Main.MUTED, false), topLp(8));
+            linkCard.addView(tv("未检测到 DiPlay / DiAuto / HiCar / CarLife / CarLink 接收端。", 11, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(8));
         } else {
             LinearLayout icRow = new LinearLayout(ctx);
             icRow.setOrientation(LinearLayout.VERTICAL);
@@ -1151,7 +1151,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         LinearLayout whCard = card("遥测 Webhook（企微 / 钉钉 / 飞书 / HA / ABRP）");
         final String whType = sp.getString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, "wecom");
         final boolean whSet = sp.getString(BydSentryTelemetry.PREF_WEBHOOK_URL, "").trim().length() > 0;
-        whCard.addView(tv("当前渠道：" + whType + " · URL：" + (whSet ? "已安全配置（请在设置中修改）" : "未配置"), 12, Main.SOFT, false), topLp(6));
+        whCard.addView(tv("当前渠道：" + whType + " · URL：" + (whSet ? "已安全配置（请在设置中修改）" : "未配置"), 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(6));
         LinearLayout whBtns = new LinearLayout(ctx);
         whBtns.addView(actionBtn("预览报文 JSON", new OnClickListener() {
             public void onClick(View v) {
@@ -1163,7 +1163,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
                 else p = BydSentryTelemetry.buildWeComPayload(s, lJson, "座舱预览");
                 final String txt = p != null ? p.toString() : "{}";
                 try {
-                    HanModalSheet previewSheet = HanModalSheet.showTextPreview(ctx, Main.LIGHT,
+                    HanModalSheet previewSheet = HanModalSheet.showTextPreview(ctx, HanDesignTokens.isLight(),
                         "遥测报文预览 (" + whType + ")", "脱敏 JSON 负载",
                         txt, "复制", new Runnable() {
                             public void run() { copyToClipboard(txt); }
@@ -1245,17 +1245,17 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(px(12), px(10), px(12), px(10));
-        box.setBackground(round(Main.INNER, 14));
-        box.addView(tv(label, 12, Main.MUTED, false));
+        box.setBackground(round(HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), 14));
+        box.addView(tv(label, 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false));
         LinearLayout row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView minus = pill("−", Main.BTN, Main.TEXT);
+        TextView minus = pill("−", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         minus.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { apply(BydHal.setAcTemp(getContext(), zone, tempC - 1)); }
         });
-        TextView val = tv(tempC + "°C", 22, Main.TEXT, true);
+        TextView val = tv(tempC + "°C", 22, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true);
         val.setGravity(Gravity.CENTER);
-        TextView plus = pill("+", Main.BTN, Main.TEXT);
+        TextView plus = pill("+", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         plus.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { apply(BydHal.setAcTemp(getContext(), zone, tempC + 1)); }
         });
@@ -1268,8 +1268,8 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
 
     private View seatBtn(String label, final int level, final boolean heating, final int seat) {
         String lvTxt = level == 0 ? "关" : level == 1 ? "低" : "高";
-        int bg = level == 0 ? Main.BTN : (heating ? 0xFFE06C3A : ACCENT);
-        int fg = level == 0 ? Main.TEXT : 0xFFFFFFFF;
+        int bg = level == 0 ? HanDesignTokens.surfaceControl(HanDesignTokens.isLight()) : (heating ? 0xFFE06C3A : ACCENT);
+        int fg = level == 0 ? HanDesignTokens.textPrimary(HanDesignTokens.isLight()) : 0xFFFFFFFF;
         TextView b = pill(label + "：" + lvTxt, bg, fg);
         b.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
@@ -1283,7 +1283,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     private View percentControl(final String label, final int pct, final boolean sunroof) {
         LinearLayout wrap = new LinearLayout(getContext());
         wrap.setOrientation(LinearLayout.VERTICAL);
-        final TextView titleTv = tv(label + "：" + pct + "%", 13, Main.SOFT, true);
+        final TextView titleTv = tv(label + "：" + pct + "%", 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), true);
         wrap.addView(titleTv);
         final SeekBar sb = new SeekBar(getContext());
         sb.setMax(100);
@@ -1324,14 +1324,14 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setPadding(px(12), px(10), px(12), px(10));
         int lv = kpa != null ? BydHanDmiProfile.tyreAlertLevel(kpa.intValue()) : -1;
-        int accent = lv == 2 ? ObdDialogs.DANGER : lv == 1 ? ObdDialogs.AMBER : lv == 0 ? ObdDialogs.GOOD : HanDesignTokens.textMuted(Main.LIGHT);
+        int accent = lv == 2 ? HanDesignTokens.STATUS_DANGER : lv == 1 ? HanDesignTokens.STATUS_WARN : lv == 0 ? HanDesignTokens.STATUS_OK : HanDesignTokens.textMuted(HanDesignTokens.isLight());
         GradientDrawable g = new GradientDrawable();
-        g.setColor(HanDesignTokens.surfaceControl(Main.LIGHT));
+        g.setColor(HanDesignTokens.surfaceControl(HanDesignTokens.isLight()));
         g.setCornerRadius(px(14));
         g.setStroke(Math.max(1, px(1)), (accent & 0x00FFFFFF) | 0x55000000);
         cell.setBackground(g);
-        cell.addView(tv(pos, 12, HanDesignTokens.textSecondary(Main.LIGHT), false));
-        cell.addView(tv(kpa != null ? BydHanDmiProfile.formatBar(kpa.intValue()) + " bar" : "—", 20, HanDesignTokens.textPrimary(Main.LIGHT), true), topLp(2));
+        cell.addView(tv(pos, 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false));
+        cell.addView(tv(kpa != null ? BydHanDmiProfile.formatBar(kpa.intValue()) + " bar" : "—", 20, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true), topLp(2));
         cell.addView(tv(kpa != null ? kpa + " kPa · " + BydHanDmiProfile.tyreAlertLabel(kpa.intValue()) : "暂无数据", 11, accent, true), topLp(2));
         return cell;
     }
@@ -1341,9 +1341,9 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(px(16), px(14), px(16), px(14));
         c.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceCard(Main.LIGHT), px(18),
-            HanDesignTokens.hairline(Main.LIGHT), Math.max(1, px(1))));
-        TextView t = tv(title, 12.5f, HanDesignTokens.textSecondary(Main.LIGHT), true);
+            HanDesignTokens.surfaceCard(HanDesignTokens.isLight()), px(18),
+            HanDesignTokens.hairline(HanDesignTokens.isLight()), Math.max(1, px(1))));
+        TextView t = tv(title, 12.5f, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         c.addView(t);
@@ -1362,14 +1362,14 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(px(14), px(12), px(14), px(12));
         c.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceCard(Main.LIGHT), px(16),
-            HanDesignTokens.hairline(Main.LIGHT), Math.max(1, px(1))));
-        c.addView(tv(label, 12, HanDesignTokens.textSecondary(Main.LIGHT), false));
+            HanDesignTokens.surfaceCard(HanDesignTokens.isLight()), px(16),
+            HanDesignTokens.hairline(HanDesignTokens.isLight()), Math.max(1, px(1))));
+        c.addView(tv(label, 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false));
         TextView v = tv(value, 20.5f, valColor, true);
         v.setSingleLine(true);
         v.setEllipsize(TextUtils.TruncateAt.END);
         c.addView(v, topLp(4));
-        TextView s = tv(sub, 11, HanDesignTokens.textMuted(Main.LIGHT), false);
+        TextView s = tv(sub, 11, HanDesignTokens.textMuted(HanDesignTokens.isLight()), false);
         s.setSingleLine(true);
         s.setEllipsize(TextUtils.TruncateAt.END);
         c.addView(s, topLp(2));
@@ -1381,9 +1381,9 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(px(10), px(8), px(10), px(8));
         c.setBackground(HanDesignTokens.roundRectPx(
-            HanDesignTokens.surfaceControl(Main.LIGHT), px(12),
-            HanDesignTokens.hairline(Main.LIGHT), Math.max(1, px(1))));
-        c.addView(tv(label, 11, HanDesignTokens.textSecondary(Main.LIGHT), false));
+            HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), px(12),
+            HanDesignTokens.hairline(HanDesignTokens.isLight()), Math.max(1, px(1))));
+        c.addView(tv(label, 11, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false));
         TextView v = tv(value, 16, color, true);
         v.setSingleLine(true);
         v.setEllipsize(TextUtils.TruncateAt.END);
@@ -1397,24 +1397,24 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         c.setGravity(Gravity.CENTER);
         c.setPadding(px(10), px(8), px(10), px(8));
         GradientDrawable g = new GradientDrawable();
-        g.setColor(HanDesignTokens.surfaceControl(Main.LIGHT));
+        g.setColor(HanDesignTokens.surfaceControl(HanDesignTokens.isLight()));
         g.setCornerRadius(px(12));
         g.setStroke(Math.max(1, px(1)), (color & 0x00FFFFFF) | 0x55000000);
         c.setBackground(g);
-        c.addView(tv(label, 12, HanDesignTokens.textSecondary(Main.LIGHT), false));
+        c.addView(tv(label, 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false));
         c.addView(tv(state, 14, color, true), topLp(2));
         return c;
     }
 
     private TextView toggleBtn(String text, boolean active, OnClickListener listener) {
-        TextView b = pill(text, active ? ACCENT : HanDesignTokens.surfaceControl(Main.LIGHT),
-            active ? 0xFFFFFFFF : HanDesignTokens.textPrimary(Main.LIGHT));
+        TextView b = pill(text, active ? ACCENT : HanDesignTokens.surfaceControl(HanDesignTokens.isLight()),
+            active ? 0xFFFFFFFF : HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         b.setOnClickListener(listener);
         return b;
     }
 
     private TextView actionBtn(String text, OnClickListener listener) {
-        TextView b = pill(text, HanDesignTokens.surfaceControl(Main.LIGHT), HanDesignTokens.textPrimary(Main.LIGHT));
+        TextView b = pill(text, HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         b.setOnClickListener(listener);
         return b;
     }
@@ -1422,7 +1422,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     private TextView tv(String s, float size, int color, boolean bold) {
         TextView t = new TextView(getContext());
         t.setText(s != null ? s : "");
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * Main.FONT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * HanDesignTokens.fontScale());
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);

@@ -879,7 +879,7 @@ public class HanMusicLyricsView extends LinearLayout {
     }
 
     private float spPx(float sp) {
-        return sp * k * Main.FONT;
+        return sp * k * HanDesignTokens.fontScale();
     }
 
     private void clearBackground() {

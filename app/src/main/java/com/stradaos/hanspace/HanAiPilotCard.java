@@ -303,7 +303,7 @@ public class HanAiPilotCard extends LinearLayout {
         final EditText et = new EditText(c);
         et.setSingleLine(true);
         et.setBackgroundColor(0x00000000);
-        et.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * k * Main.FONT);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * k * HanDesignTokens.fontScale());
         et.setTextColor(HanSpace.textPrimary(light));
         et.setHintTextColor(HanSpace.textMuted(light));
         et.setHint(whalePersona ? "和大肥鱼说点什么… 例如：把空调调到22度" : "输入控车或导航指令…");
@@ -1297,7 +1297,7 @@ public class HanAiPilotCard extends LinearLayout {
     private TextView tv(String text, float sp, int color, boolean bold) {
         TextView t = new TextView(getContext());
         t.setText(text != null ? text : "");
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * Main.FONT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * HanDesignTokens.fontScale());
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);

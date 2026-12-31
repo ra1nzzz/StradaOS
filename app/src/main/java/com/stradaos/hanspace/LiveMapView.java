@@ -113,7 +113,6 @@ public class LiveMapView extends View {
 
     /** Abre (o cierra) el mapa sin conexión según el ajuste «map_file». */
     static void loadFile(Context c) {
-        if (Canal.PLAY) Store.init(c);
         String p = c.getSharedPreferences("launcher", 0).getString("map_file", "");
         if (p.length() == 0) {
             if (fileMap != null) { fileMap.close(); mem.evictAll(); labelMem.evictAll(); }
@@ -131,7 +130,7 @@ public class LiveMapView extends View {
         // reintento de fileRetry vaciaba la memoria y el mapa de internet se apagaba y volvía a entrar: cada 10 s durante unos
         // 5 minutos (S23 Ultra de Andrés, 16 dic.)
         try {
-            OfflineMap m = Canal.PLAY && Store.isContent(p) ? OfflineMap.open(android.net.Uri.parse(p)) : OfflineMap.open(new File(p));
+            OfflineMap m = OfflineMap.open(new File(p));
             dropFileTiles();
             fileMap = m;
             fileErr = null;
@@ -428,11 +427,11 @@ public class LiveMapView extends View {
         deleteOld(new File(c.getCacheDir(), "tiles"));
         deleteOld(new File(c.getCacheDir(), "tiles_v2"));
         bright = c.getSharedPreferences("launcher", 0).getInt("map_bright", 1);
-        grid.setColor(MapStyle.now() == MapStyle.MIDNIGHT ? 0xFF1C1D20 : MapStyle.now() == MapStyle.CLEAN ? 0xFFE4E4E2 : Main.MAP_LIGHT ? 0xFFD5D9E0 : 0xFF22252C);
+        grid.setColor(MapStyle.now() == MapStyle.MIDNIGHT ? 0xFF1C1D20 : MapStyle.now() == MapStyle.CLEAN ? 0xFFE4E4E2 : HanDesignTokens.isMapLight() ? 0xFFD5D9E0 : 0xFF22252C);
         grid.setStrokeWidth(Math.max(1, s));
-        text.setColor(Main.MAP_LIGHT ? 0x99000000 : 0x99FFFFFF);
+        text.setColor(HanDesignTokens.isMapLight() ? 0x99000000 : 0x99FFFFFF);
         text.setTextSize(10 * s);
-        corner.setColor(Main.BG);
+        corner.setColor(HanDesignTokens.bgCanvas(HanDesignTokens.isLight()));
         routeOut.setStyle(Paint.Style.STROKE);
         routeOut.setStrokeCap(Paint.Cap.ROUND);
         routeOut.setStrokeJoin(Paint.Join.ROUND);
@@ -458,7 +457,7 @@ public class LiveMapView extends View {
             if (saved > 0 && saved < URLS.length) provider = saved;
         }
         loadFile(c);
-        tilt3d = sp.getBoolean("map_tilt", Prem.hanspace());
+        tilt3d = sp.getBoolean("map_tilt", true);
         speedZoom = sp.getInt("map_speed_zoom", 0);
         roadLabel = sp.getBoolean("map_road_name", true);
         crossLabels = sp.getBoolean("map_cross_names", true);
@@ -604,7 +603,7 @@ public class LiveMapView extends View {
         float tw = roadCacheW, pw = tw + 2 * padX;
         float px = Math.max(l, Math.min(r - pw, x - pw / 2f));
         roadR.set(px, py, px + pw, py + ph);
-        boolean light = Main.MAP_LIGHT;
+        boolean light = HanDesignTokens.isMapLight();
         roadBg.setColor(MapStyle.panel(light));
         c.drawRoundRect(roadR, ph / 2f, ph / 2f, roadBg);
         roadBg.setColor(MapStyle.labelEdge(light));
@@ -672,7 +671,7 @@ public class LiveMapView extends View {
         if (!bottomBlock.isEmpty()) crossUsed.add(new RectF(bottomBlock));            // Sport Cockpit: la pestaña de la hora
         if (!attrBox.isEmpty()) crossUsed.add(new RectF(attrBox));                    // Sport Cockpit: la atribución
         addFloating(crossUsed);                                                        // botones y tarjetas encima del mapa
-        boolean light = Main.MAP_LIGHT, fadingIn = false;
+        boolean light = HanDesignTokens.isMapLight(), fadingIn = false;
         for (CrossNames.Label lb : ls) {
             project(lb.la, lb.lo, 0, fx, fy, cx, cy, ts, n, mapBr, rot, tilted);
             project(lb.sla, lb.slo, 2, fx, fy, cx, cy, ts, n, mapBr, rot, tilted);
@@ -800,15 +799,15 @@ public class LiveMapView extends View {
     }
 
     private File tileFile(int pv, int layer, int z, int x, int y) {
-        return new File(dir, pv + "_" + layer + "_" + z + "_" + x + "_" + y + (Main.MAP_LIGHT && pv == 5 ? "L" : "") + ".png");
+        return new File(dir, pv + "_" + layer + "_" + z + "_" + x + "_" + y + (HanDesignTokens.isMapLight() && pv == 5 ? "L" : "") + ".png");
     }
 
     /** Clave de una tesela: capa, estilo (claro/oscuro y brillo), fuente, zoom, x, y. */
     private long key(int layer, int pv, int z, int x, int y) {
-        int style = (Main.MAP_LIGHT ? 4 : 0) | (bright & 3);
+        int style = (HanDesignTokens.isMapLight() ? 4 : 0) | (bright & 3);
         // 2.50 (#100): el estilo del mapa en los bits 53-54 (el zoom usa solo 5 bits: 48-52)
         // PR #107: con los nombres al derecho, la tesela del .map va sin nombres (bit 63)
-        long up = (layer == L_FILE && screenLabels) || (layer == L_BASE && Prem.hanspace()) ? 1L << 63 : 0L;
+        long up = (layer == L_FILE && screenLabels) || (layer == L_BASE && true) ? 1L << 63 : 0L;
         return up | ((long) layer << 61) | ((long) style << 58) | ((long) pv << 55) | ((long) MapStyle.now() << 53)
                 | ((long) z << 48) | ((long) x << 24) | (long) y;
     }
@@ -1456,8 +1455,8 @@ public class LiveMapView extends View {
             float bx = row ? x0 - side * i * (b + gap) : x0, by = row ? y0 : y0 + i * (b + gap);
             if (side > 0) btn[i].set(bx - b, by, bx, by + b); else btn[i].set(bx, by, bx + b, by + b);
         }
-        btnBg.setColor(MapStyle.panel(Main.MAP_LIGHT));
-        int fg = Main.MAP_LIGHT ? 0xFF1A1D24 : 0xFFFFFFFF;
+        btnBg.setColor(MapStyle.panel(HanDesignTokens.isMapLight()));
+        int fg = HanDesignTokens.isMapLight() ? 0xFF1A1D24 : 0xFFFFFFFF;
         btnFg.setStrokeWidth(2.4f * s);
         btnFg.setStrokeCap(Paint.Cap.ROUND);
         for (int i = 0; i < 3; i++) {
@@ -1465,7 +1464,7 @@ public class LiveMapView extends View {
             btnBg.setAlpha(pressedBtn == i ? 150 : 255);
             c.drawRoundRect(r, b / 2, b / 2, btnBg);
             float mx = r.centerX(), my = r.centerY(), l = 8 * s;
-            btnFg.setColor(i == 2 ? Main.RED : fg);
+            btnFg.setColor(i == 2 ? HanDesignTokens.accentColor() : fg);
             btnFg.setStyle(Paint.Style.STROKE);
             if (i < 2) {
                 c.drawLine(mx - l, my, mx + l, my, btnFg);
@@ -1490,7 +1489,7 @@ public class LiveMapView extends View {
         float w = getWidth(), h = getHeight();
         boolean bd = syncBackdrop();
         if (bd) c.drawRect(0, 0, w, h, back);
-        else c.drawColor(MapStyle.background(Main.MAP_LIGHT));
+        else c.drawColor(MapStyle.background(HanDesignTokens.isMapLight()));
         long now = SystemClock.uptimeMillis();
         if (!snapping) drawSeq++;
         if (!snapping && lastDrawAt > 0 && now - lastDrawAt < 250) {   // cuadro seguido del anterior: cuenta para la fluidez
@@ -1708,7 +1707,7 @@ public class LiveMapView extends View {
                     : provider == 7 ? "© 高德地图 AutoNavi"
                     : provider == 5 ? "© Esri, HERE, Garmin, © OpenStreetMap" : provider == 4 ? "© OpenStreetMap, SRTM · © OpenTopoMap" : I18n.t("© colaboradores de OpenStreetMap");
             float ax = w - text.measureText(attr) - 10 * s, ay = (Nav.active != null ? 96 : 14) * s;
-            if (Prem.hanspace()) {
+            if (true) {
                 ax = w - text.measureText(attr) - 14 * s;
                 ay = h - 7 * s;
             }
@@ -1720,18 +1719,18 @@ public class LiveMapView extends View {
                 if (Nav.active == null) ay = 13 * s;
             }
             int savedAttrCol = text.getColor();
-            if (Prem.hanspace()) text.setColor(Main.MAP_LIGHT ? 0x55223654 : 0x4E9CB8DC);
+            if (true) text.setColor(HanDesignTokens.isMapLight() ? 0x55223654 : 0x4E9CB8DC);
             if (attrCenter && attrMaxW > 0 && attrY >= 0 && text.measureText(attr) > attrMaxW) drawAttrFit(c, attr, ay);
             else {
                 c.drawText(attr, ax, ay, text);
                 attrBox.set(ax - 2 * s, ay - text.getTextSize() - 2 * s, ax + text.measureText(attr) + 2 * s, ay + 4 * s);
             }
-            if (Prem.hanspace()) text.setColor(savedAttrCol);
+            if (true) text.setColor(savedAttrCol);
             if (!attrCenter) attrBox.setEmpty();   // solo cuenta la centrada de Sport Cockpit (los demás temas, como siempre)
         }
         if (bd) c.drawPath(corners, back);
         else {
-            corner.setColor(Main.BG);
+            corner.setColor(HanDesignTokens.bgCanvas(HanDesignTokens.isLight()));
             c.drawPath(corners, corner);
         }
         drawButtons(c, w, h);
@@ -2025,8 +2024,8 @@ public class LiveMapView extends View {
         float maxX = (bd && fadeEdge == 1 && fadeLen > 0) ? Math.min(vR - padX, Math.max(minX + 40 * s, w - fadeLen * 0.52f)) : (vR - padX);
         float maxY = (bd && fadeEdge == 2 && fadeLen > 0) ? Math.min(vB - padY, Math.max(minY + 40 * s, h - fadeLen * 0.52f)) : (vB - padY);
         if (maxX <= minX || maxY <= minY) return;
-        int pk = (Main.MAP_LIGHT ? 8 : 0) | (bright & 3) << 1 | MapStyle.now() << 4;
-        if (lblPal == null || pk != lblPalKey) { lblPal = OfflineMap.palette(Main.MAP_LIGHT, bright, MapStyle.now()); lblPalKey = pk; }
+        int pk = (HanDesignTokens.isMapLight() ? 8 : 0) | (bright & 3) << 1 | MapStyle.now() << 4;
+        if (lblPal == null || pk != lblPalKey) { lblPal = OfflineMap.palette(HanDesignTokens.isMapLight(), bright, MapStyle.now()); lblPalKey = pk; }
         OfflineMap.Palette pal = lblPal;
 
         lblUsed.clear(); lblRoadDone.clear(); lblPlaceDone.clear(); lblRoads.clear(); lblPlaces.clear();
@@ -2059,7 +2058,7 @@ public class LiveMapView extends View {
             }
         }
 
-        boolean light = Main.MAP_LIGHT;
+        boolean light = HanDesignTokens.isMapLight();
         lblHalo.setStyle(Paint.Style.STROKE);
         lblHalo.setStrokeJoin(Paint.Join.ROUND);
         lblHalo.setStrokeCap(Paint.Cap.ROUND);
@@ -2259,7 +2258,7 @@ public class LiveMapView extends View {
 
     /** Degradado arriba: del color del fondo del mapa (con la opacidad a) a transparente, en el 30 % de arriba. */
     private void drawHorizon(Canvas c, float l, float top, float r, float h, float a) {
-        int col = MapStyle.background(Main.MAP_LIGHT);
+        int col = MapStyle.background(HanDesignTokens.isMapLight());
         int hh = Math.round(h * 0.30f);
         if (col != horizonColor || hh != horizonH || horizon.getShader() == null) {
             horizonColor = col; horizonH = hh;
@@ -2273,7 +2272,7 @@ public class LiveMapView extends View {
     }
 
     private void drawMarker(Canvas c, float x, float y, boolean rotated) {
-        boolean hs = Prem.hanspace();
+        boolean hs = true;
         c.save();
         // 2.47.2 (#104): con la vista 3D la flecha y su halo se acuestan sobre la calle (se aplastan con la misma
         // inclinación del mapa) en vez de verse flotando; en 2D, todo igual que siempre
@@ -2321,7 +2320,7 @@ public class LiveMapView extends View {
             arrow.setColor(0xF0E6FBFF);
             c.drawPath(tri, arrow);
         } else {
-            halo.setColor((Main.RED & 0x00FFFFFF) | 0x40000000);
+            halo.setColor((HanDesignTokens.accentColor() & 0x00FFFFFF) | 0x40000000);
             c.drawCircle(x, y, 22 * s, halo);
             c.rotate(rotated || Float.isNaN(dBr) ? 0 : dBr, x, y);
             tri.reset();
@@ -2331,7 +2330,7 @@ public class LiveMapView extends View {
             tri.lineTo(x - 10 * s, y + 11 * s);
             tri.close();
             arrow.setStyle(Paint.Style.FILL);
-            arrow.setColor(Main.RED);
+            arrow.setColor(HanDesignTokens.accentColor());
             c.drawPath(tri, arrow);
             arrow.setStyle(Paint.Style.STROKE);
             arrow.setStrokeWidth(2 * s);
@@ -2356,7 +2355,7 @@ public class LiveMapView extends View {
         rf.set(x - r, cy - r, x + r, cy + r);
         pinPath.arcTo(rf, 90 - a, -(360 - 2 * a), false);
         pinPath.close();
-        pinPaint.setColor(Prem.hanspace() ? HanSpace.SAPPHIRE : Main.RED);
+        pinPaint.setColor(true ? HanSpace.SAPPHIRE : HanDesignTokens.accentColor());
         c.drawPath(pinPath, pinPaint);
         pinPaint.setStyle(Paint.Style.STROKE);
         pinPaint.setStrokeWidth(2.5f * s);
@@ -2384,7 +2383,7 @@ public class LiveMapView extends View {
     private void drawRoute(Canvas c, double fx, double fy, float cx, float cy, float ts, int n) {
         java.util.List<Nav.Route> alts = Nav.altRoutes;
         if (alts != null && alts.size() > 1) {
-            routeBack.setColor(Main.MAP_LIGHT ? 0x554A5568 : 0x779AA2B1);
+            routeBack.setColor(HanDesignTokens.isMapLight() ? 0x554A5568 : 0x779AA2B1);
             for (int ai = 0; ai < alts.size(); ai++) {
                 Nav.Route ar = alts.get(ai);
                 if (ar == null || ar == Nav.active || ar.pts == null || ar.pts.length < 4) continue;
@@ -2432,7 +2431,7 @@ public class LiveMapView extends View {
             routePath.reset();
             if (viewTilt) { penOn = false; tiltSeg(carX, carY, startX, startY, rm); }
             else { routePath.moveTo(carX, carY); routePath.lineTo(startX, startY); }
-            routeBack.setColor(Main.MAP_LIGHT ? 0xAA000000 : 0xCCFFFFFF);
+            routeBack.setColor(HanDesignTokens.isMapLight() ? 0xAA000000 : 0xCCFFFFFF);
             c.drawPath(routePath, routeBack);
         }
         routePath.reset();
@@ -2466,7 +2465,7 @@ public class LiveMapView extends View {
                 lastY = sy;
             }
         }
-        if (Prem.hanspace()) {
+        if (true) {
             float origOutW = routeOut.getStrokeWidth();
             float origInW = routeIn.getStrokeWidth();
             routeOut.setColor(0x4038BDF8);
@@ -2481,8 +2480,8 @@ public class LiveMapView extends View {
             routeOut.setStrokeWidth(origOutW);
             routeIn.setStrokeWidth(origInW);
         } else {
-            routeOut.setColor(MapStyle.routeEdge(Main.MAP_LIGHT));
-            routeIn.setColor(Main.RED);
+            routeOut.setColor(MapStyle.routeEdge(HanDesignTokens.isMapLight()));
+            routeIn.setColor(HanDesignTokens.accentColor());
             c.drawPath(routePath, routeOut);
             c.drawPath(routePath, routeIn);
         }
@@ -2539,7 +2538,7 @@ public class LiveMapView extends View {
         destPin.setStyle(Paint.Style.FILL);
         destPin.setColor(0xFFFFFFFF);
         c.drawCircle(dxS, dyS, 10 * s, destPin);
-        destPin.setColor(Main.RED);
+        destPin.setColor(HanDesignTokens.accentColor());
         c.drawCircle(dxS, dyS, 6.5f * s, destPin);
     }
 
@@ -2583,7 +2582,7 @@ public class LiveMapView extends View {
         try {
             String ek = java.net.URLEncoder.encode(key, "UTF-8");
             return "https://api.tomtom.com/traffic/map/4/tile/flow/"
-                    + (Main.MAP_LIGHT ? "relative0" : "relative0-dark")
+                    + (HanDesignTokens.isMapLight() ? "relative0" : "relative0-dark")
                     + "/{z}/{x}/{y}.png?tileSize=256&key=" + ek;
         } catch (Throwable e) {
             return null;
@@ -2594,7 +2593,7 @@ public class LiveMapView extends View {
         String tpl = trafficTpl();
         if (tpl == null) return null;
         int tag = tpl.hashCode() & 0xFFFF;
-        File f = new File(dir, "tr_" + (Main.MAP_LIGHT ? "l" : "d") + "_" + tag + "_" + z + "_" + x + "_" + y + ".png");
+        File f = new File(dir, "tr_" + (HanDesignTokens.isMapLight() ? "l" : "d") + "_" + tag + "_" + z + "_" + x + "_" + y + ".png");
         long now = System.currentTimeMillis();
         if (f.exists() && Math.abs(now - f.lastModified()) < TRAFFIC_TTL_MS) {
             Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath());
@@ -2632,10 +2631,10 @@ public class LiveMapView extends View {
                         OfflineMap fm = fileMap;
                         if (fm != null) {
                             if (k < 0) {   // PR #107: nombres aparte, para dibujarlos al derecho
-                                OfflineMap.RenderResult rr = fm.renderWithLabels(z, x, y, fileTile, Main.MAP_LIGHT, bright, MapStyle.now());
+                                OfflineMap.RenderResult rr = fm.renderWithLabels(z, x, y, fileTile, HanDesignTokens.isMapLight(), bright, MapStyle.now());
                                 labelMem.put(labelKey(z, x, y), rr.labels);
                                 b = rr.bitmap;
-                            } else b = fm.render(z, x, y, fileTile, Main.MAP_LIGHT, bright, MapStyle.now());
+                            } else b = fm.render(z, x, y, fileTile, HanDesignTokens.isMapLight(), bright, MapStyle.now());
                         }
                     } else if (layer == L_TRAFFIC) {
                         b = fetchTrafficTile(z, x, y);
@@ -2649,7 +2648,7 @@ public class LiveMapView extends View {
                         }
                         if (b == null) {
                             String tpl = layer == 1 ? LABELS[pv] : URLS[pv];
-                            if (Main.MAP_LIGHT) tpl = tpl.replace("Dark_Gray", "Light_Gray");
+                            if (HanDesignTokens.isMapLight()) tpl = tpl.replace("Dark_Gray", "Light_Gray");
                             String url = tpl.replace("{z}", String.valueOf(z)).replace("{x}", String.valueOf(x)).replace("{y}", String.valueOf(y));
                             byte[] data;
                             try {
@@ -2665,7 +2664,7 @@ public class LiveMapView extends View {
                                     if (any != null) {
                                         netErrors++;
                                         netOffline = netErrors >= 3;
-                                        final Bitmap ab = DARKEN[(Integer) any[1]] ? MapStyle.apply((Bitmap) any[0], Main.MAP_LIGHT, bright) : (Bitmap) any[0];
+                                        final Bitmap ab = DARKEN[(Integer) any[1]] ? MapStyle.apply((Bitmap) any[0], HanDesignTokens.isMapLight(), bright) : (Bitmap) any[0];
                                         final long fk0 = k;
                                         ui.post(new Runnable() { public void run() {
                                             synchronized (queue) { pending.remove(fk0); }
@@ -2699,7 +2698,7 @@ public class LiveMapView extends View {
                                 netOffline = false;
                             }
                         }
-                        if (b != null && DARKEN[pv] && layer == 0) b = MapStyle.apply(b, Main.MAP_LIGHT, bright);   // 2.50: estilo del mapa (#100)
+                        if (b != null && DARKEN[pv] && layer == 0) b = MapStyle.apply(b, HanDesignTokens.isMapLight(), bright);   // 2.50: estilo del mapa (#100)
                     }
                 } catch (Throwable e) {
                     if (layer != L_FILE && layer != L_TRAFFIC) { netErrors++; netOffline = netErrors >= 3; }

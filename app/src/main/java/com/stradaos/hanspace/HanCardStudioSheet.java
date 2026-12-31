@@ -29,6 +29,7 @@ public final class HanCardStudioSheet {
         void onPickCustomWallpaperVideo();
         void onApplyThemePack(HanThemeWorkshop.ThemePack pack);
         void onPerfModeChanged(String perfMode);
+        void onCompatBlurChanged(boolean compatOn);
         void onRefreshAll();
     }
 
@@ -283,8 +284,9 @@ public final class HanCardStudioSheet {
                 }
                 sheet.addSection(packCard, 0);
 
-                // Section B: Performance Governor
-                LinearLayout perfCard = sheet.sectionCard("渲染帧率护航（DiLink 骁龙平台长途温控防掉帧）");
+                // Section B: Performance Governor & DEC-03 Compatible Snapshot Blur
+                final boolean compatBlur = HanThemeWorkshop.isCompatSnapshotBlurEnabled(c);
+                LinearLayout perfCard = sheet.sectionCard("视觉性能与渲染帧率护航（DiLink 温控 · 模拟器兼容）");
                 LinearLayout pRow = new LinearLayout(c);
                 final String[] perfIds = {HanThemeWorkshop.PERF_SMOOTH_60, HanThemeWorkshop.PERF_BALANCED_30, HanThemeWorkshop.PERF_LITE_STATIC};
                 final String[] perfLbls = {"丝滑 60fps", "均衡 30fps（推荐）", "极速静态（零功耗）"};
@@ -302,6 +304,27 @@ public final class HanCardStudioSheet {
                 LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
                 plp.topMargin = sheet.px(10);
                 perfCard.addView(pRow, plp);
+
+                LinearLayout bRow = new LinearLayout(c);
+                addChip(c, bRow, compatBlur ? "兼容快照模糊（绕过 RenderEffect）：开" : "兼容快照模糊（绕过 RenderEffect）：关",
+                    compatBlur, light, sheet.px(46), 0, new View.OnClickListener() {
+                        public void onClick(View v) {
+                            boolean next = !compatBlur;
+                            if (host != null) host.onCompatBlurChanged(next);
+                            else HanThemeWorkshop.setCompatSnapshotBlurEnabled(c, next);
+                            toast(c, next ? "已开启兼容快照模糊（绕过 RenderEffect）" : "已关闭兼容快照模糊");
+                            renderRef[0].run();
+                        }
+                    });
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+                blp.topMargin = sheet.px(8);
+                perfCard.addView(bRow, blp);
+
+                TextView blurHint = HanModalSheet.tv(c, "当前毛玻璃引擎：" + HanThemeWorkshop.blurEngineStatusLabel(c),
+                    11.5f, HanDesignTokens.textSecondary(light), false);
+                LinearLayout.LayoutParams bhlp = new LinearLayout.LayoutParams(-1, -2);
+                bhlp.topMargin = sheet.px(6);
+                perfCard.addView(blurHint, bhlp);
                 sheet.addSection(perfCard, 12);
 
                 // Section C: Backdrop & Live Wallpapers (zero emojis)

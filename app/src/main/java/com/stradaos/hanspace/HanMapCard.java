@@ -549,7 +549,7 @@ public class HanMapCard extends FrameLayout {
     private TextView tv(String text, float sp, int color, boolean bold) {
         TextView t = new TextView(getContext());
         t.setText(text != null ? text : "");
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * Main.FONT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * HanDesignTokens.fontScale());
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);

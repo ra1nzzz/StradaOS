@@ -88,16 +88,24 @@ public class Guard {
     /** Algo que se resolvió solo: queda en el registro de Android, no en fallos.txt (ahí van solo las fallas). */
     static void note(String msg) { try { android.util.Log.w("StradaOS", msg); } catch (Throwable ignored) { } }
 
-    /** Agrega una línea al registro (archivo interno y, si se puede, StradaDiag/fallos.txt). */
+    private static String appVersion(Context c) {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            if (pi != null && pi.versionName != null) return pi.versionName;
+        } catch (Throwable ignored) { }
+        return "?";
+    }
+
+    /** Agrega una línea al registro (archivo interno y, si se puede, HanSpaceDiag/fallos.txt). */
     static synchronized void log(String msg) {
         if (app == null) return;
         String head = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())
-                + " · v" + Updates.currentVersion(app) + " · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
+                + " · v" + appVersion(app) + " · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
                 + " · " + Build.MANUFACTURER + " " + Build.MODEL + "\n";
         String entry = head + msg + "\n\n";
         append(new File(app.getFilesDir(), FILE), entry);
         try {
-            File d = new File(Canal.PLAY ? Store.root() : Environment.getExternalStorageDirectory(), "StradaDiag");
+            File d = new File(Environment.getExternalStorageDirectory(), "HanSpaceDiag");
             if (d.isDirectory() || d.mkdirs()) append(new File(d, FILE), entry);
         } catch (Throwable ignored) { }
     }

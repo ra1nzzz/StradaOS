@@ -354,7 +354,7 @@ public final class BydAutomationEngine {
                 try {
                     final boolean[] handled = {false};
                     final HanModalSheet sheet = HanModalSheet.showConfirm(
-                        ctx, Main.LIGHT,
+                        ctx, HanDesignTokens.isLight(),
                         "自动化确认：" + r.name,
                         "即将执行：" + actionLabel(r.actionType) + "\n（15 秒未确认将自动取消）",
                         "执行", "取消",

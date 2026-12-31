@@ -108,7 +108,7 @@ public class DshGoPanel extends FrameLayout {
         addView(blur, new LayoutParams(-1, -1));
 
         dim = new View(c);
-        dim.setBackgroundColor(Main.LIGHT ? 0x66FFFFFF : 0x77000000);
+        dim.setBackgroundColor(HanDesignTokens.isLight() ? 0x66FFFFFF : 0x77000000);
         addView(dim, new LayoutParams(-1, -1));
         dim.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { close(); }
@@ -120,9 +120,9 @@ public class DshGoPanel extends FrameLayout {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(px(18), px(14), px(18), px(14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor((Main.CARD & 0x00FFFFFF) | (Main.LIGHT ? 0xF2000000 : 0xED000000));
+        bg.setColor((HanDesignTokens.surfaceCard(HanDesignTokens.isLight()) & 0x00FFFFFF) | (HanDesignTokens.isLight() ? 0xF2000000 : 0xED000000));
         bg.setCornerRadius(px(24));
-        bg.setStroke(Math.max(1, px(1)), Main.LIGHT ? 0x16000000 : 0x22FFFFFF);
+        bg.setStroke(Math.max(1, px(1)), HanDesignTokens.isLight() ? 0x16000000 : 0x22FFFFFF);
         sheet.setBackground(bg);
         sheet.setClickable(true);
         LayoutParams slp = new LayoutParams(px(sheetW), -1);
@@ -153,14 +153,14 @@ public class DshGoPanel extends FrameLayout {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(c);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(tv(I18n.t("DSHGO 智能副驾"), 20, Main.TEXT, true));
-        badgeTv = tv("", 12, Main.MUTED, false);
+        titles.addView(tv(I18n.t("DSHGO 智能副驾"), 20, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true));
+        badgeTv = tv("", 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         badgeTv.setSingleLine(true);
         badgeTv.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(badgeTv);
         head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView micBtn = pill("语音", Main.BTN, Main.TEXT);
+        TextView micBtn = pill("语音", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         micBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 if (DshGoPanel.this.host != null) DshGoPanel.this.host.requestVoiceInput();
@@ -168,19 +168,19 @@ public class DshGoPanel extends FrameLayout {
         });
         head.addView(micBtn, lp(-2, px(36), px(6), 0));
 
-        ttsBtn = pill("播报", Main.BTN, Main.TEXT);
+        ttsBtn = pill("播报", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         ttsBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { toggleTtsMute(); }
         });
         head.addView(ttsBtn, lp(-2, px(36), px(6), 0));
 
-        TextView qrBtn = pill("配对", Main.BTN, Main.TEXT);
+        TextView qrBtn = pill("配对", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         qrBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { showPairingDialog(); }
         });
         head.addView(qrBtn, lp(-2, px(36), px(6), 0));
 
-        TextView setBtn = pill("设置", Main.BTN, Main.TEXT);
+        TextView setBtn = pill("设置", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         setBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 if (DshGoPanel.this.host != null) {
@@ -191,13 +191,13 @@ public class DshGoPanel extends FrameLayout {
         });
         head.addView(setBtn, lp(-2, px(36), px(6), 0));
 
-        TextView resetBtn = pill("清空", Main.BTN, Main.TEXT);
+        TextView resetBtn = pill("清空", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         resetBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { resetSession(); }
         });
         head.addView(resetBtn, lp(-2, px(36), px(6), 0));
 
-        TextView closeBtn = pill("✕", Main.BTN, Main.TEXT);
+        TextView closeBtn = pill("✕", HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
         closeBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { close(); }
         });
@@ -212,8 +212,8 @@ public class DshGoPanel extends FrameLayout {
         for (int i = 0; i < QUICK_SCENES.length; i++) {
             final String label = QUICK_SCENES[i][0];
             final String prompt = QUICK_SCENES[i][1];
-            TextView p = pill(label, Main.LIGHT ? 0x12000000 : 0x1AFFFFFF, Main.TEXT);
-            p.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13 * k * Main.FONT);
+            TextView p = pill(label, HanDesignTokens.isLight() ? 0x12000000 : 0x1AFFFFFF, HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+            p.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13 * k * HanDesignTokens.fontScale());
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) { submitPrompt(prompt); }
             });
@@ -241,13 +241,13 @@ public class DshGoPanel extends FrameLayout {
         LinearLayout composer = new LinearLayout(c);
         composer.setGravity(Gravity.CENTER_VERTICAL);
         composer.setPadding(px(10), px(8), px(8), px(8));
-        composer.setBackground(round(Main.LIGHT ? 0x10000000 : 0x16FFFFFF, 16));
+        composer.setBackground(round(HanDesignTokens.isLight() ? 0x10000000 : 0x16FFFFFF, 16));
 
         inputEt = new EditText(c);
         inputEt.setHint("说点什么，比如：空调22度 / 附近快充 / 胎压多少");
-        inputEt.setHintTextColor(Main.MUTED);
-        inputEt.setTextColor(Main.TEXT);
-        inputEt.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * k * Main.FONT);
+        inputEt.setHintTextColor(HanDesignTokens.textSecondary(HanDesignTokens.isLight()));
+        inputEt.setTextColor(HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
+        inputEt.setTextSize(TypedValue.COMPLEX_UNIT_PX, 15 * k * HanDesignTokens.fontScale());
         inputEt.setBackgroundColor(Color.TRANSPARENT);
         inputEt.setSingleLine(true);
         inputEt.setImeOptions(EditorInfo.IME_ACTION_SEND);
@@ -262,7 +262,7 @@ public class DshGoPanel extends FrameLayout {
         });
         composer.addView(inputEt, new LinearLayout.LayoutParams(0, -2, 1));
 
-        sendBtn = pill("发送", Main.RED, 0xFFFFFFFF);
+        sendBtn = pill("发送", HanDesignTokens.accentColor(), 0xFFFFFFFF);
         sendBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { onComposerAction(); }
         });
@@ -346,7 +346,7 @@ public class DshGoPanel extends FrameLayout {
         }
         badgeTv.setText(modeLabel);
         ttsBtn.setText(ttsMuted ? "静音" : "播报");
-        ttsBtn.setTextColor(ttsMuted ? Main.MUTED : Main.TEXT);
+        ttsBtn.setTextColor(ttsMuted ? HanDesignTokens.textSecondary(HanDesignTokens.isLight()) : HanDesignTokens.textPrimary(HanDesignTokens.isLight()));
     }
 
     public void submitPrompt(String rawPrompt) {
@@ -481,7 +481,7 @@ public class DshGoPanel extends FrameLayout {
     private void setBusy(boolean b) {
         busy = b;
         sendBtn.setText(b ? "停止" : "发送");
-        sendBtn.setBackground(round(b ? ObdDialogs.AMBER : Main.RED, 12));
+        sendBtn.setBackground(round(b ? HanDesignTokens.STATUS_WARN : HanDesignTokens.accentColor(), 12));
     }
 
     private void resetSession() {
@@ -516,26 +516,26 @@ public class DshGoPanel extends FrameLayout {
                         card.setOrientation(LinearLayout.VERTICAL);
                         card.setPadding(px(14), px(12), px(14), px(12));
                         GradientDrawable g = new GradientDrawable();
-                        g.setColor((ObdDialogs.AMBER & 0x00FFFFFF) | 0x26000000);
+                        g.setColor((HanDesignTokens.STATUS_WARN & 0x00FFFFFF) | 0x26000000);
                         g.setCornerRadius(px(14));
-                        g.setStroke(Math.max(1, px(1)), ObdDialogs.AMBER);
+                        g.setStroke(Math.max(1, px(1)), HanDesignTokens.STATUS_WARN);
                         card.setBackground(g);
 
-                        TextView title = tv("安全确认 · 高风险操作", 15, ObdDialogs.AMBER, true);
+                        TextView title = tv("安全确认 · 高风险操作", 15, HanDesignTokens.STATUS_WARN, true);
                         card.addView(title);
-                        TextView desc = tv(reason + "（工具：" + toolName + "）", 13, Main.TEXT, false);
+                        TextView desc = tv(reason + "（工具：" + toolName + "）", 13, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), false);
                         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
                         dlp.topMargin = px(4);
                         card.addView(desc, dlp);
 
-                        final TextView timerTv = tv("", 12, Main.MUTED, false);
+                        final TextView timerTv = tv("", 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
                         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
                         tlp.topMargin = px(4);
                         card.addView(timerTv, tlp);
 
                         final LinearLayout btns = new LinearLayout(getContext());
-                        final TextView allowBtn = pill("允许执行", ObdDialogs.GOOD, 0xFFFFFFFF);
-                        final TextView denyBtn = pill("拒绝", ObdDialogs.DANGER, 0xFFFFFFFF);
+                        final TextView allowBtn = pill("允许执行", HanDesignTokens.STATUS_OK, 0xFFFFFFFF);
+                        final TextView denyBtn = pill("拒绝", HanDesignTokens.STATUS_DANGER, 0xFFFFFFFF);
                         btns.addView(allowBtn, new LinearLayout.LayoutParams(0, px(38), 1));
                         LinearLayout.LayoutParams denyLp = new LinearLayout.LayoutParams(0, px(38), 1);
                         denyLp.leftMargin = px(10);
@@ -575,7 +575,7 @@ public class DshGoPanel extends FrameLayout {
                                     approved.set(true);
                                     btns.setVisibility(GONE);
                                     timerTv.setText("✓ 驾驶员已允许执行。");
-                                    timerTv.setTextColor(ObdDialogs.GOOD);
+                                    timerTv.setTextColor(HanDesignTokens.STATUS_OK);
                                     synchronized (pendingCancels) { pendingCancels.remove(finishAction); }
                                     latch.countDown();
                                 }
@@ -587,7 +587,7 @@ public class DshGoPanel extends FrameLayout {
                                     approved.set(false);
                                     btns.setVisibility(GONE);
                                     timerTv.setText("✕ 驾驶员已拒绝。");
-                                    timerTv.setTextColor(ObdDialogs.DANGER);
+                                    timerTv.setTextColor(HanDesignTokens.STATUS_DANGER);
                                     synchronized (pendingCancels) { pendingCancels.remove(finishAction); }
                                     latch.countDown();
                                 }
@@ -630,9 +630,9 @@ public class DshGoPanel extends FrameLayout {
         LinearLayout card = new LinearLayout(getContext());
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(px(14), px(12), px(14), px(12));
-        card.setBackground(round(Main.LIGHT ? 0x0C000000 : 0x12FFFFFF, 16));
-        card.addView(tv("你好，我是 DSHGO 智能副驾", 15, Main.TEXT, true));
-        TextView d = tv("可直接说「空调22度」「主驾座椅通风」「胎压多少」「附近快充」；涉及门锁与清除故障码等高风险操作会停稳并弹出确认卡片。", 13, Main.SOFT, false);
+        card.setBackground(round(HanDesignTokens.isLight() ? 0x0C000000 : 0x12FFFFFF, 16));
+        card.addView(tv("你好，我是 DSHGO 智能副驾", 15, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true));
+        TextView d = tv("可直接说「空调22度」「主驾座椅通风」「胎压多少」「附近快充」；涉及门锁与清除故障码等高风险操作会停稳并弹出确认卡片。", 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
         dlp.topMargin = px(4);
         card.addView(d, dlp);
@@ -646,7 +646,7 @@ public class DshGoPanel extends FrameLayout {
         row.setGravity(Gravity.RIGHT);
         TextView b = tv(text, 15, 0xFFFFFFFF, false);
         b.setPadding(px(14), px(10), px(14), px(10));
-        b.setBackground(round(Main.RED, 16));
+        b.setBackground(round(HanDesignTokens.accentColor(), 16));
         b.setMaxWidth(px(sheetW * 0.78f));
         row.addView(b, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -677,17 +677,17 @@ public class DshGoPanel extends FrameLayout {
             root = new LinearLayout(c);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setPadding(px(14), px(10), px(14), px(10));
-            root.setBackground(round(Main.LIGHT ? 0x0E000000 : 0x16FFFFFF, 16));
+            root.setBackground(round(HanDesignTokens.isLight() ? 0x0E000000 : 0x16FFFFFF, 16));
 
-            reasonToggle = tv("思考过程 ▸", 12, Main.MUTED, true);
+            reasonToggle = tv("思考过程 ▸", 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), true);
             reasonToggle.setVisibility(GONE);
             reasonToggle.setPadding(0, 0, 0, px(4));
             root.addView(reasonToggle);
 
-            reasonBody = tv("", 12, Main.MUTED, false);
+            reasonBody = tv("", 12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
             reasonBody.setVisibility(GONE);
             reasonBody.setPadding(px(10), px(6), px(10), px(6));
-            reasonBody.setBackground(round(Main.LIGHT ? 0x0A000000 : 0x12FFFFFF, 10));
+            reasonBody.setBackground(round(HanDesignTokens.isLight() ? 0x0A000000 : 0x12FFFFFF, 10));
             LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(-1, -2);
             rblp.bottomMargin = px(6);
             root.addView(reasonBody, rblp);
@@ -705,7 +705,7 @@ public class DshGoPanel extends FrameLayout {
             toolsRow.setVisibility(GONE);
             root.addView(toolsRow);
 
-            replyTv = tv("正在思考…", 15, Main.TEXT, false);
+            replyTv = tv("正在思考…", 15, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), false);
             replyTv.setLineSpacing(px(2), 1.15f);
             root.addView(replyTv);
         }
@@ -723,9 +723,9 @@ public class DshGoPanel extends FrameLayout {
 
         void addToolStart(String name) {
             toolsRow.setVisibility(VISIBLE);
-            TextView badge = tv("⟳ " + name, 12, ObdDialogs.AMBER, true);
+            TextView badge = tv("⟳ " + name, 12, HanDesignTokens.STATUS_WARN, true);
             badge.setPadding(px(10), px(4), px(10), px(4));
-            badge.setBackground(round((ObdDialogs.AMBER & 0x00FFFFFF) | 0x22000000, 10));
+            badge.setBackground(round((HanDesignTokens.STATUS_WARN & 0x00FFFFFF) | 0x22000000, 10));
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
             blp.bottomMargin = px(4);
             toolsRow.addView(badge, blp);
@@ -735,7 +735,7 @@ public class DshGoPanel extends FrameLayout {
         void finishTool(String name, boolean ok, String note) {
             TextView badge = toolBadges.get(name);
             String prefix = ok ? "✓ " : "✕ ";
-            int col = ok ? ObdDialogs.GOOD : ObdDialogs.DANGER;
+            int col = ok ? HanDesignTokens.STATUS_OK : HanDesignTokens.STATUS_DANGER;
             String label = prefix + name + (note != null && note.length() > 0 ? " · " + note : "");
             if (badge == null) {
                 toolsRow.setVisibility(VISIBLE);
@@ -761,7 +761,7 @@ public class DshGoPanel extends FrameLayout {
         void showError(String error) {
             String msg = bodyText.length() > 0 ? bodyText.toString() + "\n\n" : "";
             replyTv.setText(msg + "出错：" + error);
-            replyTv.setTextColor(ObdDialogs.DANGER);
+            replyTv.setTextColor(HanDesignTokens.STATUS_DANGER);
         }
     }
 
@@ -788,19 +788,19 @@ public class DshGoPanel extends FrameLayout {
             iv.setImageBitmap(qr);
             box.addView(iv, new LinearLayout.LayoutParams(px(220), px(220)));
         } catch (Throwable t) {
-            box.addView(tv("无法生成二维码：" + t.getMessage(), 13, ObdDialogs.DANGER, false));
+            box.addView(tv("无法生成二维码：" + t.getMessage(), 13, HanDesignTokens.STATUS_DANGER, false));
         }
 
         TextView info = tv("接口地址：" + endpoint
                 + (lanOn ? "" : "\n点击下方按钮可开启局域网配对"),
-                13, Main.TEXT, false);
+                13, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), false);
         info.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
         ilp.topMargin = px(12);
         box.addView(info, ilp);
 
         final HanModalSheet sheet = new HanModalSheet(getContext(), "DSH-Go 配对二维码",
-                lanOn ? "局域网配对已启用（强制 Bearer Token 鉴权）" : "仅本机回环 127.0.0.1", Main.LIGHT, 0.48f, 0.66f);
+                lanOn ? "局域网配对已启用（强制 Bearer Token 鉴权）" : "仅本机回环 127.0.0.1", HanDesignTokens.isLight(), 0.48f, 0.66f);
         sheet.addSection(box, 0);
 
         LinearLayout btnRow = new LinearLayout(getContext());
@@ -820,7 +820,7 @@ public class DshGoPanel extends FrameLayout {
         btnRow.addView(toggleBtn, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
 
         TextView copyBtn = HanModalSheet.pill(getContext(), "复制配对码",
-                HanDesignTokens.surfaceControl(Main.LIGHT), HanDesignTokens.textPrimary(Main.LIGHT), 13f);
+                HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()), 13f);
         copyBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 copyText("dshgo-pair", pairUrl);
@@ -910,7 +910,7 @@ public class DshGoPanel extends FrameLayout {
             int w = Math.max(1, b.getWidth() / f), h = Math.max(1, b.getHeight() / f);
             Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(bm);
-            cv.drawColor(Main.BG);
+            cv.drawColor(HanDesignTokens.bgCanvas(HanDesignTokens.isLight()));
             cv.scale(1f / f, 1f / f);
             int vis = getVisibility();
             if (b != this) setVisibility(INVISIBLE);
@@ -920,7 +920,7 @@ public class DshGoPanel extends FrameLayout {
             blur.setImageBitmap(bm);
         } catch (Throwable t) {
             blur.setImageDrawable(null);
-            blur.setBackgroundColor(Main.BG);
+            blur.setBackgroundColor(HanDesignTokens.bgCanvas(HanDesignTokens.isLight()));
         }
     }
 
@@ -951,7 +951,7 @@ public class DshGoPanel extends FrameLayout {
     private TextView tv(String s, float size, int color, boolean bold) {
         TextView t = new TextView(getContext());
         t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * Main.FONT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * HanDesignTokens.fontScale());
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);

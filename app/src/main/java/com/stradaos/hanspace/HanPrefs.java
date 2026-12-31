@@ -21,6 +21,7 @@ public final class HanPrefs {
     public static final String KEY_DRIVING_PRESET = "hanspace_driving_preset";
     public static final String KEY_MAP_BACKDROP = "hanspace_map_backdrop";
     public static final String KEY_HIDE_NAVBAR = "hide_navbar";
+    public static final String KEY_COMPAT_SNAPSHOT_BLUR = "hanspace_compat_snapshot_blur";
 
     // ── Canonical live/video wallpaper mode identifiers ──
     public static final String WALLPAPER_LIVE_OCEAN = "live_ocean";

@@ -762,8 +762,8 @@ public final class BydCarActions {
         sb.append("# [推荐] 比亚迪协同模式：开启汉Space无障碍主页键守护\n");
         sb.append("# adb shell settings put secure enabled_accessibility_services ").append(pkg).append("/com.stradaos.hanspace.NotifArt\n");
         sb.append("# adb shell settings put secure accessibility_enabled 1\n\n");
-        sb.append("# [仅 -Phome 通用版可用；比亚迪专享包已移除 CATEGORY_HOME 以通过车机安装校验]\n");
-        sb.append("# adb shell cmd package set-home-activity ").append(pkg).append("/com.stradaos.hanspace.Main\n\n");
+        sb.append("# [仅限非 DiLink 通用车机调试参考；比亚迪汉专版已移除 CATEGORY_HOME 以通过车机安装校验]\n");
+        sb.append("# adb shell am start -n ").append(pkg).append("/com.stradaos.hanspace.HanSpaceActivity\n\n");
         sb.append("# [可选] 临时停用原厂小迪语音（避免抢占麦克风，可随时恢复）\n");
         sb.append("# adb shell pm disable-user --user 0 com.byd.autovoice\n\n");
         sb.append("# [恢复] 重新启用原厂小迪语音\n");

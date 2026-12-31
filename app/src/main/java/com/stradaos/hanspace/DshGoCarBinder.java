@@ -15,9 +15,9 @@ import java.util.Locale;
 
 /**
  * Binds all 22 DshGoVehicleTools.DshGoVehicleAdapter methods to the real
- * StradaOS BYD Han DM-i (2022) HAL, China ecosystem helpers, trip ledger,
+ * HanSpace BYD Han DM-i (2022) HAL, China ecosystem helpers, trip ledger,
  * sentry/telemetry guardian, cabin automation, HanSpace dynamic layout & whale-girl UI,
- * OBD-II, and DtcInfo.
+ * and native BYD DiLink read-only diagnostics.
  */
 public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapter {
 
@@ -41,8 +41,8 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
     private volatile double lastLon = Double.NaN;
     private volatile double lastOutdoorTempC = Double.NaN;
 
-    private DshGoCarBinder(Context app) {
-        this.app = app.getApplicationContext();
+    DshGoCarBinder(Context app) {
+        this.app = app != null ? app.getApplicationContext() : null;
     }
 
     public static void setUiBridge(UiBridge bridge) {
@@ -435,50 +435,42 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
 
     @Override
     public JSONObject diagnoseObd(JSONObject args) {
-        String action = args.optString("action", "read").toLowerCase(Locale.US);
+        String action = args != null ? args.optString("action", "read").toLowerCase(Locale.US) : "read";
         JSONObject o = new JSONObject();
         if ("clear_dtc".equals(action) || "clear".equals(action)) {
-            if (!Obd.running()) {
-                put(o, "ok", false);
-                put(o, "message", "OBD 扫描仪未连接，无法清除故障码。");
-                return o;
-            }
-            int prev = Obd.dtcs != null ? Obd.dtcs.size() : 0;
-            Obd.requestClear();
-            put(o, "ok", true);
-            put(o, "requested", true);
-            put(o, "previous_dtc_count", prev);
-            put(o, "message", "已向 OBD 扫描仪发送清除故障码指令（当前记录 " + prev + " 条，请稍后复检）。");
+            put(o, "ok", false);
+            put(o, "supported", false);
+            put(o, "message", "汉Space 比亚迪专版采用 DiLink 原车只读安全诊断，不支持清除 ECU 故障码（请使用原厂诊断仪）。");
             return o;
         }
 
-        List<String> dtcs = Obd.dtcs != null ? new ArrayList<String>(Obd.dtcs) : new ArrayList<String>();
-        List<String> pending = Obd.pending != null ? new ArrayList<String>(Obd.pending) : new ArrayList<String>();
-        JSONArray arr = new JSONArray();
-        for (String code : dtcs) {
-            DtcInfo.Entry e = DtcInfo.get(app, code);
-            JSONObject item = new JSONObject();
-            put(item, "code", code);
-            put(item, "severity", e.severity);
-            put(item, "summary", e.es != null ? e.es : (e.en != null ? e.en : DtcInfo.system(code)));
-            if (e.advice != null) put(item, "advice", e.advice);
-            arr.put(item);
+        BydDiagnosticsManager.ScanReport rep = BydDiagnosticsManager.runManualScan(app);
+        JSONArray alertsArr = new JSONArray();
+        if (rep != null && rep.alerts != null) {
+            for (int i = 0; i < rep.alerts.size(); i++) {
+                alertsArr.put(rep.alerts.get(i));
+            }
         }
-        JSONArray pendArr = new JSONArray();
-        for (String code : pending) pendArr.put(code);
-
-        put(o, "ok", true);
-        put(o, "obd_running", Obd.running());
-        put(o, "obd_status", Obd.status);
-        put(o, "mil", Obd.mil);
-        put(o, "dtcs", arr);
-        put(o, "pending_dtcs", pendArr);
-        if (!Obd.running()) {
-            put(o, "message", "OBD 扫描仪当前未连接（可在设置 → 车辆 → OBD-II 扫描仪 中开启）。");
-        } else if (dtcs.isEmpty() && pending.isEmpty()) {
-            put(o, "message", "OBD 体检正常：未检测到当前或待确认故障码。");
+        put(o, "ok", rep != null && rep.ok);
+        put(o, "backend", "byd_dilink_native");
+        put(o, "dtcs", new JSONArray());
+        put(o, "pending_dtcs", new JSONArray());
+        put(o, "alerts", alertsArr);
+        if (rep != null) {
+            put(o, "responding_modules", rep.respondingCount);
+            put(o, "total_modules", rep.totalCount);
+            put(o, "maintenance_summary", rep.maintenanceSummary != null ? rep.maintenanceSummary : "");
+            if (!rep.ok) {
+                put(o, "message", rep.blockedReason != null && rep.blockedReason.length() > 0
+                    ? rep.blockedReason : "当前非 P 挡驻车状态，无法执行全车只读模块体检。");
+            } else if (alertsArr.length() == 0) {
+                put(o, "message", "比亚迪原车体检正常：" + rep.respondingCount + "/" + rep.totalCount + " 个模块响应正常，未发现异常告警。");
+            } else {
+                put(o, "message", "比亚迪原车体检发现 " + alertsArr.length() + " 项关注提醒（"
+                    + rep.respondingCount + "/" + rep.totalCount + " 模块在线）：" + rep.alerts.get(0));
+            }
         } else {
-            put(o, "message", "检测到 " + dtcs.size() + " 条故障码、" + pending.size() + " 条待确认故障码：" + join(dtcs, ", "));
+            put(o, "message", "车辆诊断模块未就绪。");
         }
         return o;
     }

@@ -38,19 +38,19 @@ final class MapStyle {
         return 0;
     }
 
-    /** Estilo que se ve ahora (lo fija Main.applyTheme según el modo del mapa). */
-    static int now() { return Main.MAP_STYLE & 3; }
+    /** Active map style (configured via HanDesignTokens L0 runtime visual state). */
+    static int now() { return HanDesignTokens.mapStyle(); }
 
     static boolean contrast() { return now() == CONTRAST; }
 
     /** Fondo del mapa mientras cargan las teselas (y el degradado del horizonte en 3D). */
     static int background(boolean light) {
-        if (!light && Prem.hanspace()) return 0xFF101D30;
+        if (!light) return 0xFF101D30;
         switch (now()) {
             case CLEAN: return 0xFFF4F4F2;
             case MIDNIGHT: return 0xFF111214;
-            case CONTRAST: return light ? 0xFFF0EEEA : 0xFF0C0E12;
-            default: return light ? 0xFFE8EBF0 : 0xFF15171C;
+            case CONTRAST: return 0xFFF0EEEA;
+            default: return 0xFFE8EBF0;
         }
     }
 
@@ -120,7 +120,7 @@ final class MapStyle {
             }
             return null;
         }
-        if (Prem.hanspace() && (st == CLASSIC || st == MIDNIGHT)) {
+        if (st == CLASSIC || st == MIDNIGHT) {
             return hanSpaceNightFilter(bright);
         }
         float lift = bright <= 0 ? 14 : bright == 1 ? 40 : 64;
@@ -166,11 +166,10 @@ final class MapStyle {
 
     /** Fondo de la píldora y los botones del mapa. */
     static int panel(boolean light) {
-        if (!light && Prem.hanspace()) return 0xCC162438;
+        if (!light) return 0xCC162438;
         switch (now()) {
-            case MIDNIGHT: return 0xEB18191C;
-            case CONTRAST: return light ? 0xFFFFFFFF : 0xF5000000;
-            default: return light ? 0xF2FFFFFF : 0xEB1C1E23;
+            case CONTRAST: return 0xFFFFFFFF;
+            default: return 0xF2FFFFFF;
         }
     }
 
@@ -179,10 +178,10 @@ final class MapStyle {
 
     /** Borde oscuro de la ruta. */
     static int routeEdge(boolean light) {
-        if (!light && Prem.hanspace()) return 0xCC0D3B7A;
-        if (contrast()) return light ? 0xAA000000 : 0xFF000000;
+        if (!light) return 0xCC0D3B7A;
+        if (contrast()) return 0xAA000000;
         if (now() == CLEAN) return 0x55000000;
-        return light ? 0x66000000 : 0xCC0D0E11;
+        return 0x66000000;
     }
 
     static String name(int st) {

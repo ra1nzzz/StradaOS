@@ -1,1 +1,0 @@
-Daha akıcı harita (kayan yakınlaştırma), uzun basıp «Buraya git», rota başlayınca harita araca döner ve «Altta» araç konumu. Teşekkürler, linorks-maker.

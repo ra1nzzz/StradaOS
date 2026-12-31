@@ -1262,7 +1262,8 @@ public class BydChinaDshGoTest {
 
         String xd = BydCarActions.buildLauncherAndXiaoDiAdbScript("com.stradaos.hanspace");
         assertTrue(xd.contains("com.byd.autovoice"));
-        assertTrue(xd.contains("set-home-activity"));
+        assertTrue(xd.contains("com.stradaos.hanspace.HanSpaceActivity"));
+        assertFalse(xd.contains("set-home-activity"));
     }
 
     @Test
@@ -1532,23 +1533,23 @@ public class BydChinaDshGoTest {
     public void testBydDiLinkNoHomeCategoryInstallCompatibility() throws Exception {
         File mainManifest = new File("src/main/AndroidManifest.xml");
         if (!mainManifest.exists()) mainManifest = new File("app/src/main/AndroidManifest.xml");
-        File homeManifest = new File("src/home/AndroidManifest.xml");
-        if (!homeManifest.exists()) homeManifest = new File("app/src/home/AndroidManifest.xml");
-        File playManifest = new File("src/play/AndroidManifest.xml");
-        if (!playManifest.exists()) playManifest = new File("app/src/play/AndroidManifest.xml");
+        File srcDir = mainManifest.getParentFile().getParentFile();
+        File homeDir = new File(srcDir, "home");
+        File playDir = new File(srcDir, "play");
 
         assertTrue("main manifest must exist", mainManifest.exists());
-        assertTrue("home overlay manifest must exist", homeManifest.exists());
-        assertTrue("play overlay manifest must exist", playManifest.exists());
+        assertFalse("DEC-02: src/home variant overlay must be removed", homeDir.exists());
+        assertFalse("DEC-02: src/play variant overlay must be removed", playDir.exists());
 
         String mainXml = readFileUtf8(mainManifest);
-        String homeXml = readFileUtf8(homeManifest);
-        String playXml = readFileUtf8(playManifest);
 
-        // Default BYD build must NOT contain CATEGORY_HOME, FakeHome, or PinActivity
+        // Pure BYD HanSpace build must NOT contain CATEGORY_HOME, FakeHome, PinActivity, Main, or ApkProvider
         assertFalse("main manifest must omit CATEGORY_HOME for BYD DiLink", mainXml.contains("android.intent.category.HOME"));
         assertFalse("main manifest must omit FakeHome for BYD DiLink", mainXml.contains("FakeHome"));
         assertFalse("main manifest must omit CONFIRM_PIN_SHORTCUT", mainXml.contains("CONFIRM_PIN_SHORTCUT"));
+        assertFalse("DEC-01: main manifest must replace legacy Main Activity", mainXml.contains("com.stradaos.hanspace.Main"));
+        assertFalse("DEC-02: main manifest must omit removed ApkProvider", mainXml.contains("ApkProvider"));
+        assertTrue("DEC-01: main manifest must declare HanSpaceActivity", mainXml.contains("com.stradaos.hanspace.HanSpaceActivity"));
         assertTrue("main Activity must be visible in recents", mainXml.contains("android:excludeFromRecents=\"false\""));
         assertTrue("main manifest must keep LAUNCHER", mainXml.contains("android.intent.category.LAUNCHER"));
         assertTrue("main manifest must keep BootReceiver", mainXml.contains("com.stradaos.hanspace.BootReceiver"));
@@ -1556,16 +1557,11 @@ public class BydChinaDshGoTest {
         assertEquals("main manifest must keep 26 BYDAUTO permissions",
             26, mainXml.split("android\\.permission\\.BYDAUTO_", -1).length - 1);
 
-        // Optional -Phome and -Pplay overlays keep HOME and FakeHome
-        assertTrue("home overlay must include CATEGORY_HOME", homeXml.contains("android.intent.category.HOME"));
-        assertTrue("home overlay must include FakeHome", homeXml.contains("com.stradaos.hanspace.FakeHome"));
-        assertTrue("play overlay must include CATEGORY_HOME", playXml.contains("android.intent.category.HOME"));
-        assertTrue("play overlay must include FakeHome", playXml.contains("com.stradaos.hanspace.FakeHome"));
-
-        // Coexistence ADB script keeps Accessibility guard + compatibility lines
+        // Coexistence ADB script keeps Accessibility guard + HanSpaceActivity reference
         String adbScript = BydCarActions.buildLauncherAndXiaoDiAdbScript("com.stradaos.hanspace");
         assertTrue(adbScript.contains("enabled_accessibility_services"));
         assertTrue(adbScript.contains("com.stradaos.hanspace.NotifArt"));
+        assertTrue(adbScript.contains("com.stradaos.hanspace.HanSpaceActivity"));
     }
 
     @Test
@@ -1651,14 +1647,69 @@ public class BydChinaDshGoTest {
         assertTrue((HanSpace.glassVeil(false) >>> 24) >= 0x90);
         assertTrue((HanSpace.dockVeil(false) >>> 24) >= 0xA0);
 
-        // 3. MapStyle dark background adopts Concept A midnight navy when HanSpace is active
-        String prevStyle = Prem.style;
+        // 3. MapStyle dark background adopts Concept A midnight navy unconditionally in pure HanSpace
+        assertEquals(0xFF101D30, MapStyle.background(false));
+        assertEquals(0xCC0D3B7A, MapStyle.routeEdge(false));
+    }
+
+    @Test
+    public void testDec01Dec02Dec03PureHanSpaceAndCompatBlur() throws Exception {
+        // DEC-01: Dedicated HanSpaceActivity pure bearing smoother & L0 HanDesignTokens runtime state
+        assertEquals(90f, HanSpaceActivity.smoothBearing(90f, 91f, 30f), 0.01f); // < 1.5 deg jitter suppressed
+        assertEquals(135f, HanSpaceActivity.smoothBearing(90f, 135f, 30f), 0.01f); // >= 12 deg turn snaps immediately
+        assertEquals(90f, HanSpaceActivity.smoothBearing(90f, 180f, 2f), 0.01f); // <= 4 km/h holds previous heading
+
+        boolean prevLight = HanDesignTokens.isLight();
+        boolean prevMapLight = HanDesignTokens.isMapLight();
+        int prevStyle = HanDesignTokens.mapStyle();
+        float prevFont = HanDesignTokens.fontScale();
+        int prevAccent = HanDesignTokens.accentColor();
         try {
-            Prem.style = HanSpace.ID;
-            assertEquals(0xFF101D30, MapStyle.background(false));
-            assertEquals(0xCC0D3B7A, MapStyle.routeEdge(false));
+            HanDesignTokens.setRuntimeState(true, true, MapStyle.CLEAN, 1.12f, 0xFF2B6DF6);
+            assertTrue(HanDesignTokens.isLight());
+            assertTrue(HanDesignTokens.isMapLight());
+            assertEquals(MapStyle.CLEAN, HanDesignTokens.mapStyle());
+            assertEquals(1.12f, HanDesignTokens.fontScale(), 0.001f);
+            assertEquals(0xFF2B6DF6, HanDesignTokens.accentColor());
+            // Out-of-bounds fontScale resets safely to 1.0f
+            HanDesignTokens.setRuntimeFontScale(5.0f);
+            assertEquals(1.0f, HanDesignTokens.fontScale(), 0.001f);
         } finally {
-            Prem.style = prevStyle;
+            HanDesignTokens.setRuntimeState(prevLight, prevMapLight, prevStyle, prevFont, prevAccent);
+        }
+
+        // DEC-03: Compatible snapshot blur decision matrix (API 29 DiLink vs API 31/33+ real/emulator)
+        assertFalse("API 29 must always use snapshot blur", Cristal.shouldUseLiveBlur(29, false));
+        assertFalse("API 29 must always use snapshot blur", Cristal.shouldUseLiveBlur(29, true));
+        assertTrue("API 31 with compat off uses RenderEffect live blur", Cristal.shouldUseLiveBlur(31, false));
+        assertFalse("API 31 with compat on bypasses RenderEffect", Cristal.shouldUseLiveBlur(31, true));
+        assertTrue("API 33 with compat off uses RenderEffect live blur", Cristal.shouldUseLiveBlur(33, false));
+        assertFalse("API 33 with compat on bypasses RenderEffect", Cristal.shouldUseLiveBlur(33, true));
+
+        assertTrue("Tencent Androws emulator must trigger auto compat fallback",
+            HanThemeWorkshop.isKnownCompatBlurDevice("tencent/androws/androws:13", "Androws", "ranchu", "androws"));
+        assertTrue("Android emulator ranchu/goldfish must trigger auto compat fallback",
+            HanThemeWorkshop.isKnownCompatBlurDevice("google/sdk_gphone64/emu64x:12", "sdk_gphone64", "ranchu", "sdk_gphone64"));
+        assertFalse("Real BYD Han DiLink hardware must not false-positive as emulator",
+            HanThemeWorkshop.isKnownCompatBlurDevice("BYD/DiLink4/han:10/QKQ1/release-keys", "DiLink4.0", "qcom", "byd_han"));
+
+        assertTrue(HanThemeWorkshop.blurEngineStatusLabel(29, false).contains("快照模糊"));
+        assertTrue(HanThemeWorkshop.blurEngineStatusLabel(33, true).contains("绕过 RenderEffect"));
+        assertTrue(HanThemeWorkshop.blurEngineStatusLabel(33, false).contains("RenderEffect"));
+
+        // DEC-02: DshGoCarBinder.diagnoseObd delegates safely to native BYD diagnostics (no legacy ELM327)
+        DshGoCarBinder binder = new DshGoCarBinder(null);
+        JSONObject clearRes = binder.diagnoseObd(new JSONObject().put("action", "clear_dtc"));
+        assertFalse("BYD native read-only diagnostics must not allow destructive clear_dtc", clearRes.optBoolean("ok", true));
+        assertFalse(clearRes.optBoolean("supported", true));
+        BydHal.setDemoMode(true);
+        try {
+            JSONObject scanRes = binder.diagnoseObd(new JSONObject().put("action", "read"));
+            assertTrue("Demo P-gear native BYD diagnostics scan must succeed", scanRes.optBoolean("ok"));
+            assertEquals("byd_dilink_native", scanRes.optString("backend"));
+            assertTrue("Native scan must report responding BYD modules", scanRes.optInt("total_modules") > 0);
+        } finally {
+            BydHal.setDemoMode(false);
         }
     }
 

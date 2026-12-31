@@ -927,7 +927,7 @@ public class Nav {
                     "https://router.project-osrm.org/route/v1/driving/",
                     "https://routing.openstreetmap.de/routed-car/route/v1/driving/"
                 }, tailStr, stops, errOut, sslOut, http400Out);
-                if ((res == null || res.isEmpty()) && sslOut[0] && !Canal.PLAY) {   // Play (Android 6+): nunca sin cifrar
+                if ((res == null || res.isEmpty()) && sslOut[0]) {
                     res = fetchOsrm(c, new String[]{
                         "http://router.project-osrm.org/route/v1/driving/",
                         "http://routing.openstreetmap.de/routed-car/route/v1/driving/"

@@ -64,7 +64,7 @@ final class HanSpace {
         drawOrb(c, p, w, h, w * 0.52f, h * 0.92f, big * 0.48f, INDIGO, light ? 0.10f : 0.26f);
         // Faint top rim light across status bar horizon
         p.setShader(new LinearGradient(0, 0, w, 0,
-            new int[]{0x00000000, Aurora.a(CYAN, light ? 0.18f : 0.16f), Aurora.a(effAccent, light ? 0.15f : 0.18f), 0x00000000},
+            new int[]{0x00000000, HanDesignTokens.withAlpha(CYAN, light ? 0.18f : 0.16f), HanDesignTokens.withAlpha(effAccent, light ? 0.15f : 0.18f), 0x00000000},
             new float[]{0f, 0.32f, 0.68f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, Math.max(2f, h * 0.012f), p);
         p.setShader(null);
@@ -72,7 +72,7 @@ final class HanSpace {
 
     private static void drawOrb(Canvas c, Paint p, int w, int h, float cx, float cy, float r, int color, float alpha) {
         p.setShader(new RadialGradient(cx, cy, r,
-            new int[]{Aurora.a(color, alpha), Aurora.a(color, alpha * 0.35f), 0},
+            new int[]{HanDesignTokens.withAlpha(color, alpha), HanDesignTokens.withAlpha(color, alpha * 0.35f), 0},
             new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, p);
     }

@@ -28,6 +28,7 @@ public final class HanThemeWorkshop {
     public static final String PREF_BOOT_DELAY_SEC = "byd_boot_delay_sec";
     public static final String PREF_FAV_APPS = "hanspace_fav_apps";
     public static final String PREF_CAR_SFX = "hanspace_car_sfx";
+    public static final String PREF_COMPAT_SNAPSHOT_BLUR = HanPrefs.KEY_COMPAT_SNAPSHOT_BLUR;
 
     // Performance governor modes (eliminates lag on Snapdragon 665/690 DiLink units)
     public static final String PERF_SMOOTH_60 = "smooth_60";
@@ -191,6 +192,81 @@ public final class HanThemeWorkshop {
             c.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
                 .edit().putString(PREF_PERF_MODE, normalizePerfMode(mode)).apply();
         } catch (Throwable ignored) { }
+    }
+
+    // ───────────────────────── DEC-03: Compat Snapshot Blur (Bypass RenderEffect on API 31+) ─────────────────────────
+
+    /**
+     * Pure detector for commercial emulators / non-standard virtual GPUs (e.g. Tencent Androws,
+     * Android Studio ranchu/goldfish, VirtualBox, Nox, BlueStacks) where RenderEffect / RuntimeShader
+     * on API 31+ can exhibit rendering distortion or flicker.
+     */
+    public static boolean isKnownCompatBlurDevice(String fingerprint, String model, String hardware, String product) {
+        String combined = ((fingerprint != null ? fingerprint : "") + " "
+            + (model != null ? model : "") + " "
+            + (hardware != null ? hardware : "") + " "
+            + (product != null ? product : "")).toLowerCase(Locale.US);
+        return combined.contains("androws")
+            || combined.contains("tencent")
+            || combined.contains("ttvm")
+            || combined.contains("ranchu")
+            || combined.contains("goldfish")
+            || combined.contains("vbox")
+            || combined.contains("bluestacks")
+            || combined.contains("nox")
+            || combined.contains("genymotion")
+            || combined.contains("emulator");
+    }
+
+    public static boolean isKnownCompatBlurDevice() {
+        return isKnownCompatBlurDevice(Build.FINGERPRINT, Build.MODEL, Build.HARDWARE, Build.PRODUCT);
+    }
+
+    /**
+     * Returns true when compatible 1/8 boxBlur snapshot mode is enabled (bypassing API 31+ RenderEffect).
+     * Respects explicit user preference first; otherwise auto-enables on known commercial emulators.
+     */
+    public static boolean isCompatSnapshotBlurEnabled(Context c) {
+        if (c != null) {
+            try {
+                SharedPreferences sp = HanPrefs.open(c);
+                if (sp != null) {
+                    if (sp.contains(PREF_COMPAT_SNAPSHOT_BLUR)) {
+                        return sp.getBoolean(PREF_COMPAT_SNAPSHOT_BLUR, false);
+                    }
+                    if (sp.contains("cr_live") && !sp.getBoolean("cr_live", true)) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        return isKnownCompatBlurDevice();
+    }
+
+    public static void setCompatSnapshotBlurEnabled(Context c, boolean enabled) {
+        if (c == null) return;
+        try {
+            SharedPreferences.Editor ed = HanPrefs.edit(c);
+            if (ed != null) {
+                ed.putBoolean(PREF_COMPAT_SNAPSHOT_BLUR, enabled);
+                ed.putBoolean("cr_live", !enabled);
+                ed.apply();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    public static String blurEngineStatusLabel(int sdkInt, boolean compatEnabled) {
+        if (sdkInt < 31) {
+            return "API " + sdkInt + " · 1/8 硬件无关快照模糊（DiLink 原生路径）";
+        }
+        if (compatEnabled) {
+            return "API " + sdkInt + " · 兼容快照模糊（已绕过 RenderEffect）";
+        }
+        return "API " + sdkInt + " · GPU RenderEffect 实时毛玻璃";
+    }
+
+    public static String blurEngineStatusLabel(Context c) {
+        return blurEngineStatusLabel(Build.VERSION.SDK_INT, isCompatSnapshotBlurEnabled(c));
     }
 
     // ───────────────────────── DiLink Trip-Safe Boot Delay ─────────────────────────

@@ -495,7 +495,12 @@ public class HanFloatingCapsuleService extends Service
 
     private void returnToMain() {
         try {
-            Intent i = new Intent(HanFloatingCapsuleService.this, Main.class);
+            Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (i == null) {
+                i = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(getPackageName());
+            }
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             startActivity(i);
         } catch (Throwable ignored) { }

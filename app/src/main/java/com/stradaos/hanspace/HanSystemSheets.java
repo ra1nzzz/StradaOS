@@ -54,6 +54,7 @@ public final class HanSystemSheets {
         void onRunInternalSearch(String query);
         void onOpenCardStudio();
         void onOpenToolbox();
+        void onToggleCompatSnapshotBlur(boolean compatOn);
     }
 
     private HanSystemSheets() { }
@@ -1345,6 +1346,28 @@ public final class HanSystemSheets {
         lrlp.topMargin = sheet.px(10);
         lCard.addView(lr, lrlp);
         sheet.addSection(lCard, 12);
+
+        // DEC-03: Visual Performance & Compatible Snapshot Blur Toggle (Bypass RenderEffect on API 31+ emulators/GPUs)
+        final boolean compatBlur = HanThemeWorkshop.isCompatSnapshotBlurEnabled(c);
+        LinearLayout blurCard = sheet.sectionCard("视觉性能与毛玻璃渲染引擎");
+        addInfoText(c, blurCard, "当前路径：" + HanThemeWorkshop.blurEngineStatusLabel(c)
+            + "\n开启「兼容快照模糊」后将在 Android 12/13+ 上绕过硬件 RenderEffect，改用 1/8 盒式快照模糊，避免部分模拟器或非标准 GPU 渲染偏差。",
+            light, sheet.px(8));
+        LinearLayout br = new LinearLayout(c);
+        addToggleBtn(c, br, compatBlur ? "兼容快照模糊（绕过 RenderEffect）：开" : "兼容快照模糊（绕过 RenderEffect）：关",
+            compatBlur, light, sheet.px(48), 0, new View.OnClickListener() {
+                public void onClick(View v) {
+                    boolean next = !compatBlur;
+                    if (act != null) act.onToggleCompatSnapshotBlur(next);
+                    else HanThemeWorkshop.setCompatSnapshotBlurEnabled(c, next);
+                    toast(c, next ? "已切换至兼容快照模糊（绕过 RenderEffect）" : "已切回默认毛玻璃渲染策略");
+                    if (refresh != null) refresh.run();
+                }
+            });
+        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(-1, -2);
+        brlp.topMargin = sheet.px(10);
+        blurCard.addView(br, brlp);
+        sheet.addSection(blurCard, 12);
     }
 
     private static void buildLedgerDiagTab(final Context c, HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {

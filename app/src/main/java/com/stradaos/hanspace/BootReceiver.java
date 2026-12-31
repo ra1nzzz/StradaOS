@@ -47,7 +47,7 @@ public class BootReceiver extends BroadcastReceiver {
 
     private static void launchMain(Context c) {
         try {
-            c.startActivity(new Intent(c, Main.class)
+            c.startActivity(new Intent(c, HanSpaceActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         } catch (Throwable ignored) { }
     }

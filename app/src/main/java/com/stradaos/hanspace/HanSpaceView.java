@@ -194,7 +194,8 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         store.loadFromPersist();
 
         // ── Layer 0: Full-bleed Live Blurred Glass Stage (Wallpaper + Map) ──
-        boolean liveBlur = Build.VERSION.SDK_INT >= 31 && sp.getBoolean("cr_live", true);
+        boolean liveBlur = Cristal.shouldUseLiveBlur(
+            Build.VERSION.SDK_INT, HanThemeWorkshop.isCompatSnapshotBlurEnabled(c));
         glassStage = new Cristal.Stage(c, k, liveBlur, HanSpace.base(light));
         addView(glassStage, new LayoutParams(-1, -1));
 
@@ -644,6 +645,18 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         if (!released) aiCard.reloadAvatarStyle();
     }
 
+    /** DEC-03: Hot-switches Cristal.Stage between RenderEffect live blur and 1/8 boxBlur snapshots. */
+    public void reloadBlurMode() {
+        if (released) return;
+        boolean wantLive = Cristal.shouldUseLiveBlur(
+            Build.VERSION.SDK_INT, HanThemeWorkshop.isCompatSnapshotBlurEnabled(getContext()));
+        glassStage.setLiveBlur(wantLive);
+    }
+
+    public String blurStageInfo() {
+        return glassStage != null ? glassStage.info() : "";
+    }
+
     public void openWakeTestFromWizard() {
         if (!released) aiCard.openWakeTestDialog();
     }
@@ -875,6 +888,10 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onRunInternalSearch(String query) { if (host != null) host.onRunInternalSearch(query); }
             public void onOpenCardStudio() { openCardStudio(); }
             public void onOpenToolbox() { openToolbox(); }
+            public void onToggleCompatSnapshotBlur(boolean compatOn) {
+                HanThemeWorkshop.setCompatSnapshotBlurEnabled(getContext(), compatOn);
+                reloadBlurMode();
+            }
         };
     }
 
@@ -891,6 +908,10 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onPickCustomWallpaperVideo() { if (host != null) host.onPickCustomWallpaperVideo(); }
             public void onApplyThemePack(HanThemeWorkshop.ThemePack pack) { applyThemePack(pack); }
             public void onPerfModeChanged(String perfMode) { reloadPerfMode(); }
+            public void onCompatBlurChanged(boolean compatOn) {
+                HanThemeWorkshop.setCompatSnapshotBlurEnabled(getContext(), compatOn);
+                reloadBlurMode();
+            }
             public void onRefreshAll() { refreshAll(); }
         };
     }
@@ -1055,7 +1076,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     private TextView tv(String text, float sp, int color, boolean bold) {
         TextView t = new TextView(getContext());
         t.setText(text != null ? text : "");
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * Main.FONT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * k * HanDesignTokens.fontScale());
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);

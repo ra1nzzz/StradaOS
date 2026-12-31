@@ -45,7 +45,7 @@ import static org.junit.Assert.fail;
 public class ArchitectureGovernanceTest {
 
     private static final String[] SUBSYSTEM_PREFIXES = {
-        "Han", "Byd", "DshGo", "Cockpit", "Whale", "China"
+        "Han", "Byd", "DshGo", "CockpitLayout", "Whale", "China"
     };
 
     private static final Pattern PREF_FILE_LITERAL =
@@ -336,20 +336,59 @@ public class ArchitectureGovernanceTest {
             Collections.singletonList("Mirage"), definers);
     }
 
-    // ───────────────────────── 5. Zero Legacy AlertDialogs in HanSpace ─────────────────────────
+    // ───────────────────────── 5. Zero Legacy AlertDialogs Across Entire App ─────────────────────────
 
     @Test
     public void testZeroLegacyAlertDialogsInHanSpaceSubsystem() throws Exception {
-        Map<String, File> sub = listJavaClasses(true);
+        Map<String, File> all = listJavaClasses(false);
         List<String> offenders = new ArrayList<String>();
-        for (Map.Entry<String, File> e : sub.entrySet()) {
+        for (Map.Entry<String, File> e : all.entrySet()) {
             String stripped = stripCommentsAndStrings(readUtf8(e.getValue()));
             if (extractIdentifiers(stripped).contains("AlertDialog")) {
                 offenders.add(e.getKey());
             }
         }
-        assertTrue("Legacy AlertDialog usage found in HanSpace subsystem (use HanModalSheet): " + offenders,
+        assertTrue("Legacy AlertDialog usage found in codebase (use HanModalSheet): " + offenders,
             offenders.isEmpty());
+    }
+
+    // ───────────────────────── 5b. DEC-01/DEC-02 Pure HanSpace Specialization Guard ─────────────────────────
+
+    @Test
+    public void testPureHanSpaceSpecializationNoUpstreamLegacy() throws Exception {
+        File repo = resolveRepoRoot();
+        File javaDir = resolveJavaSrcDir();
+
+        assertTrue("DEC-01: HanSpaceActivity.java must exist", new File(javaDir, "HanSpaceActivity.java").isFile());
+
+        String[] bannedClasses = {
+            "Main.java", "Prem.java", "Trial.java", "Lic.java",
+            "Obd.java", "ObdDialogs.java", "Elm.java", "DtcInfo.java", "UsbSerial.java",
+            "Fyt.java", "FytBt.java", "FytMusicService.java",
+            "PinActivity.java", "FakeHome.java", "Aurora.java", "Cockpit.java",
+            "Cobalto.java", "Faro.java", "Carbono.java", "Cards.java", "Arco.java",
+            "ApkProvider.java", "LinkServer.java", "VehiclePanel.java", "PhonePanel.java"
+        };
+        for (int i = 0; i < bannedClasses.length; i++) {
+            assertFalse("DEC-01/DEC-02: Removed legacy class reappeared: " + bannedClasses[i],
+                new File(javaDir, bannedClasses[i]).exists());
+        }
+
+        String[] bannedDirs = {
+            "app/src/play", "app/src/home", "app/src/github",
+            "app/src/hiddenapi", "app/src/legacy",
+            "app/src/main/assets/ic", "app/src/main/assets/obd", "app/src/main/assets/guide",
+            "fastlane", "worker", "link"
+        };
+        for (int i = 0; i < bannedDirs.length; i++) {
+            assertFalse("DEC-02: Stripped upstream directory reappeared: " + bannedDirs[i],
+                new File(repo, bannedDirs[i]).exists());
+        }
+
+        String gradle = readUtf8(new File(repo, "app/build.gradle"));
+        assertFalse("DEC-02: app/build.gradle must not retain -Pplay variant", gradle.contains("hasProperty('play')"));
+        assertFalse("DEC-02: app/build.gradle must not retain -Phome variant", gradle.contains("hasProperty('home')"));
+        assertFalse("DEC-02: app/build.gradle must not retain Play billing dependency", gradle.contains("billingclient"));
     }
 
     // ───────────────────────── 6. BydHal Observer Decoupling (Static + Runtime) ─────────────────────────

@@ -600,8 +600,8 @@ public class HanWallpaperView extends FrameLayout {
             int key = ((color & 0x00FFFFFF) << 8) | (aKey & 0xFF);
             RadialGradient rg = orbShaders[slot];
             if (rg == null || orbColorKeys[slot] != key) {
-                orbTmpColors[0] = Aurora.a(color, alpha);
-                orbTmpColors[1] = Aurora.a(color, alpha * 0.32f);
+                orbTmpColors[0] = HanDesignTokens.withAlpha(color, alpha);
+                orbTmpColors[1] = HanDesignTokens.withAlpha(color, alpha * 0.32f);
                 orbTmpColors[2] = 0;
                 rg = new RadialGradient(0f, 0f, 1f, orbTmpColors, orbStops, Shader.TileMode.CLAMP);
                 orbShaders[slot] = rg;

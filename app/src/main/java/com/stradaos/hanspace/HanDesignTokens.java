@@ -19,6 +19,39 @@ public final class HanDesignTokens {
 
     private HanDesignTokens() { }
 
+    // ── L0 Single Source of Truth for Active Runtime Visual State ──
+    private static volatile boolean runtimeLight = false;
+    private static volatile boolean runtimeMapLight = false;
+    private static volatile int runtimeMapStyle = 0;
+    private static volatile float runtimeFontScale = 1.0f;
+    private static volatile int runtimeAccent = 0xFF38BDF8;
+
+    public static void setRuntimeState(boolean light, boolean mapLight, int mapStyle, float fontScale, int accent) {
+        runtimeLight = light;
+        runtimeMapLight = mapLight;
+        runtimeMapStyle = mapStyle & 3;
+        runtimeFontScale = (fontScale >= 0.75f && fontScale <= 1.6f) ? fontScale : 1.0f;
+        runtimeAccent = (accent & 0x00FFFFFF) != 0 ? (accent | 0xFF000000) : ACCENT_EV;
+    }
+
+    public static void setRuntimeLight(boolean light) { runtimeLight = light; }
+    public static void setRuntimeMapState(boolean mapLight, int mapStyle) {
+        runtimeMapLight = mapLight;
+        runtimeMapStyle = mapStyle & 3;
+    }
+    public static void setRuntimeFontScale(float scale) {
+        runtimeFontScale = (scale >= 0.75f && scale <= 1.6f) ? scale : 1.0f;
+    }
+    public static void setRuntimeAccent(int accent) {
+        if ((accent & 0x00FFFFFF) != 0) runtimeAccent = accent | 0xFF000000;
+    }
+
+    public static boolean isLight() { return runtimeLight; }
+    public static boolean isMapLight() { return runtimeMapLight; }
+    public static int mapStyle() { return runtimeMapStyle; }
+    public static float fontScale() { return runtimeFontScale; }
+    public static int accentColor() { return runtimeAccent; }
+
     // ── Semantic Accent Palette (Concept A Sapphire-Cobalt harmony) ──
     public static final int ACCENT_PRIMARY = 0xFF2B6DF6;   // Flagship cobalt-sapphire (>= 4.5:1 with white text)
     public static final int ACCENT_EV      = 0xFF38BDF8;   // Concept A sapphire-cyan highlight

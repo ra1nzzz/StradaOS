@@ -83,7 +83,7 @@ public class NotifArt extends AccessibilityService {
     }
 
     static boolean guardOn(android.content.Context c) {
-        return !Canal.PLAY && c.getSharedPreferences("launcher", 0).getBoolean("home_guard", false);
+        return HanPrefs.open(c).getBoolean("home_guard", false);
     }
 
     /** Vuelve a leer el ajuste: con la vuelta activa escucha también las ventanas que se abren (de todas las apps). */
@@ -134,9 +134,12 @@ public class NotifArt extends AccessibilityService {
         guardAt = now;
         guardCount++;
         try {
-            startActivity(new android.content.Intent(this, Main.class)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-            BtBridge.log("Inicio: apareció " + pkg + " y se volvió a StradaOS");
+            android.content.Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (i == null) {
+                i = new android.content.Intent(this, HanSpaceActivity.class);
+            }
+            startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            Guard.note("Home guard returned to HanSpace from " + pkg);
         } catch (Throwable ignored) { }
     }
 
