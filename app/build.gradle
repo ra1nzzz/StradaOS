@@ -17,8 +17,8 @@ android {
         applicationId = 'com.stradaos.hanspace'
         minSdk 16
         targetSdk 28
-        versionCode 103
-        versionName '4.0.0'
+        versionCode 104
+        versionName '4.1.0'
         manifestPlaceholders = [appLabel: '汉Space']
     }
 
