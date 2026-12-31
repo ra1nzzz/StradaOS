@@ -2,10 +2,12 @@ package com.stradaos.hanspace;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -37,6 +39,7 @@ public final class HanModalSheet {
     private final float d;
     private final boolean light;
     private final boolean landscape;
+    private final FrameLayout cardOverlay;
     private final LinearLayout card;
     private final LinearLayout headerRow;
     private final TextView titleTv;
@@ -49,7 +52,9 @@ public final class HanModalSheet {
     private final ScrollView scrollView;
     private final LinearLayout body;
     private boolean dismissing = false;
+    private boolean finalized = false;
     private Runnable pendingFeedbackHide;
+    private DialogInterface.OnDismissListener externalDismissListener;
 
     public HanModalSheet(Context context, String title, String subtitle, boolean light,
                          float widthFraction, float heightFraction) {
@@ -62,8 +67,25 @@ public final class HanModalSheet {
         int screenH = dm != null ? dm.heightPixels : 720;
         this.landscape = screenW >= screenH;
 
-        dialog = new Dialog(context);
+        dialog = new Dialog(context) {
+            @Override
+            public void cancel() {
+                HanModalSheet.this.dismiss();
+            }
+
+            @Override
+            public void onBackPressed() {
+                HanModalSheet.this.dismiss();
+            }
+        };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                finalizeDismissLifecycle();
+                if (externalDismissListener != null) externalDismissListener.onDismiss(d);
+            }
+        });
         Window win = dialog.getWindow();
         if (win != null) {
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -72,6 +94,7 @@ public final class HanModalSheet {
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
 
+        cardOverlay = new FrameLayout(context);
         card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(px(22), px(18), px(22), px(18));
@@ -80,6 +103,7 @@ public final class HanModalSheet {
             px(HanDesignTokens.RADIUS_SHEET),
             HanDesignTokens.hairlineStrong(light),
             Math.max(1, px(1))));
+        cardOverlay.addView(card, new FrameLayout.LayoutParams(-1, -1));
 
         // Header
         headerRow = new LinearLayout(context);
@@ -118,13 +142,22 @@ public final class HanModalSheet {
         headerRow.addView(closeBtn, clp);
         card.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
 
+        // Zero-reflow floating inline feedback pill overlay (anchored bottom-center; never shifts buttons!)
         feedbackTv = tv(context, "", 12.5f, HanDesignTokens.textPrimary(light), true);
         feedbackTv.setSingleLine(false);
-        feedbackTv.setPadding(px(14), px(9), px(14), px(9));
+        feedbackTv.setGravity(Gravity.CENTER);
+        feedbackTv.setPadding(px(18), px(10), px(18), px(10));
+        feedbackTv.setClickable(false);
+        feedbackTv.setFocusable(false);
         feedbackTv.setVisibility(View.GONE);
-        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(-1, -2);
-        fblp.topMargin = px(8);
-        card.addView(feedbackTv, fblp);
+        if (Build.VERSION.SDK_INT >= 21) {
+            feedbackTv.setElevation(px(8));
+        }
+        FrameLayout.LayoutParams fblp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        fblp.leftMargin = px(28);
+        fblp.rightMargin = px(28);
+        fblp.bottomMargin = px(18);
+        cardOverlay.addView(feedbackTv, fblp);
 
         topArea = new LinearLayout(context);
         topArea.setOrientation(LinearLayout.VERTICAL);
@@ -166,12 +199,12 @@ public final class HanModalSheet {
 
         int w = Math.min(screenW - px(28), Math.max(px(360), Math.round(screenW * widthFraction)));
         int h = Math.min(screenH - px(28), Math.max(px(320), Math.round(screenH * heightFraction)));
-        dialog.setContentView(card, new ViewGroup.LayoutParams(w, h));
+        dialog.setContentView(cardOverlay, new ViewGroup.LayoutParams(w, h));
         if (win != null) {
             win.setLayout(w, h);
             win.setGravity(Gravity.CENTER);
         }
-        card.setAlpha(0f);
+        cardOverlay.setAlpha(0f);
     }
 
     public boolean isLandscape() { return landscape; }
@@ -199,31 +232,50 @@ public final class HanModalSheet {
         try { return dialog.isShowing(); } catch (Throwable ignored) { return false; }
     }
 
+    public boolean isDismissing() {
+        return dismissing;
+    }
+
     public void setCancelable(boolean cancelable) {
         try { dialog.setCancelable(cancelable); } catch (Throwable ignored) { }
     }
 
-    public void setOnDismissListener(android.content.DialogInterface.OnDismissListener listener) {
-        try { dialog.setOnDismissListener(listener); } catch (Throwable ignored) { }
+    public void setOnDismissListener(DialogInterface.OnDismissListener listener) {
+        this.externalDismissListener = listener;
     }
 
-    /** Non-blocking inline feedback bar inside the sheet (replaces routine floating Toasts). */
-    public void showInlineFeedback(String text, boolean ok) {
-        if (text == null || text.trim().length() == 0) return;
+    private void finalizeDismissLifecycle() {
+        if (finalized) return;
+        finalized = true;
+        dismissing = false;
+        cardOverlay.animate().cancel();
         if (pendingFeedbackHide != null) {
             feedbackTv.removeCallbacks(pendingFeedbackHide);
             pendingFeedbackHide = null;
         }
-        int accent = ok ? HanDesignTokens.STATUS_OK : HanDesignTokens.STATUS_WARN;
-        int bgTint = (accent & 0x00FFFFFF) | (light ? 0x1E000000 : 0x28000000);
-        int stroke = (accent & 0x00FFFFFF) | (light ? 0x55000000 : 0x66000000);
+        feedbackTv.animate().cancel();
+        feedbackTv.setVisibility(View.GONE);
+    }
+
+    /** Zero-reflow floating inline feedback pill inside the sheet (never shifts controls below). */
+    public void showInlineFeedback(String text, boolean ok) {
+        if (text == null || text.trim().length() == 0 || dismissing) return;
+        if (pendingFeedbackHide != null) {
+            feedbackTv.removeCallbacks(pendingFeedbackHide);
+            pendingFeedbackHide = null;
+        }
+        int bgCol = ok
+            ? (light ? 0xF014532D : 0xF2123B2A)
+            : (light ? 0xF078350F : 0xF24A2C0F);
+        int fgCol = ok ? 0xFFECFDF5 : 0xFFFEF3C7;
+        int stroke = ok ? HanDesignTokens.STATUS_OK : HanDesignTokens.STATUS_WARN;
         feedbackTv.setText(text);
-        feedbackTv.setTextColor(ok ? (light ? 0xFF14532D : 0xFFD1FAE5) : (light ? 0xFF78350F : 0xFFFEF3C7));
-        feedbackTv.setBackground(roundBg(ctx, bgTint, 12, stroke));
-        HanMotion.fadeSlideIn(feedbackTv, -5f);
+        feedbackTv.setTextColor(fgCol);
+        feedbackTv.setBackground(roundBg(ctx, bgCol, 16, (stroke & 0x00FFFFFF) | 0x88000000));
+        HanMotion.fadeSlideIn(feedbackTv, 8f);
         pendingFeedbackHide = new Runnable() {
             public void run() {
-                HanMotion.fadeSlideOut(feedbackTv, -4f, null);
+                HanMotion.fadeSlideOut(feedbackTv, 6f, null);
             }
         };
         feedbackTv.postDelayed(pendingFeedbackHide, 2800L);
@@ -232,9 +284,10 @@ public final class HanModalSheet {
     public boolean show() {
         try {
             dismissing = false;
+            finalized = false;
             dialog.show();
             if (dialog.isShowing()) {
-                HanMotion.animateSheetEnter(card);
+                HanMotion.animateSheetEnter(cardOverlay);
                 return true;
             }
             return false;
@@ -244,28 +297,36 @@ public final class HanModalSheet {
     }
 
     public void dismiss() {
+        dismissThen(null);
+    }
+
+    /** Dismisses with unified exit motion and runs {@code onAfterDismiss} once after dialog removal. */
+    public void dismissThen(final Runnable onAfterDismiss) {
         if (dismissing) return;
         try {
             if (!dialog.isShowing()) {
+                finalizeDismissLifecycle();
                 dialog.dismiss();
+                if (onAfterDismiss != null) onAfterDismiss.run();
                 return;
             }
             dismissing = true;
-            HanMotion.animateSheetExit(card, new Runnable() {
+            HanMotion.animateSheetExit(cardOverlay, new Runnable() {
                 public void run() {
                     try { dialog.dismiss(); } catch (Throwable ignored) { }
-                    dismissing = false;
+                    finalizeDismissLifecycle();
+                    if (onAfterDismiss != null) onAfterDismiss.run();
                 }
             });
         } catch (Throwable ignored) {
-            dismissing = false;
+            finalizeDismissLifecycle();
             try { dialog.dismiss(); } catch (Throwable ignored2) { }
+            if (onAfterDismiss != null) onAfterDismiss.run();
         }
     }
 
     public void dismissImmediate() {
-        dismissing = false;
-        card.animate().cancel();
+        finalizeDismissLifecycle();
         try { dialog.dismiss(); } catch (Throwable ignored) { }
     }
 
@@ -297,24 +358,28 @@ public final class HanModalSheet {
 
         LinearLayout btnRow = new LinearLayout(c);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView neg = pill(c, cancelLabel != null ? cancelLabel : "取消",
+        final TextView neg = pill(c, cancelLabel != null ? cancelLabel : "取消",
             HanDesignTokens.surfaceControl(light), HanDesignTokens.textPrimary(light), 13.5f);
+        final TextView pos = pill(c, confirmLabel != null ? confirmLabel : "确认",
+            destructive ? HanDesignTokens.STATUS_DANGER : HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
         neg.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                if (decided[0] || sheet.isDismissing()) return;
                 decided[0] = true;
-                sheet.dismiss();
-                if (onCancel != null) onCancel.run();
+                neg.setEnabled(false);
+                pos.setEnabled(false);
+                sheet.dismissThen(onCancel);
             }
         });
         btnRow.addView(neg, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
 
-        TextView pos = pill(c, confirmLabel != null ? confirmLabel : "确认",
-            destructive ? HanDesignTokens.STATUS_DANGER : HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
         pos.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                if (decided[0] || sheet.isDismissing()) return;
                 decided[0] = true;
-                sheet.dismiss();
-                if (onConfirm != null) onConfirm.run();
+                neg.setEnabled(false);
+                pos.setEnabled(false);
+                sheet.dismissThen(onConfirm);
             }
         });
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
@@ -322,9 +387,12 @@ public final class HanModalSheet {
         btnRow.addView(pos, plp);
         sheet.addSection(btnRow, 18);
 
-        sheet.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
-            public void onDismiss(android.content.DialogInterface d) {
-                if (!decided[0] && onCancel != null) onCancel.run();
+        sheet.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface d) {
+                if (!decided[0]) {
+                    decided[0] = true;
+                    if (onCancel != null) onCancel.run();
+                }
             }
         });
         sheet.show();

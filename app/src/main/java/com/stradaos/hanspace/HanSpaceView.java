@@ -44,6 +44,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         void onOpenSettings();
         void onOpenApps();
         void onOpenBydCockpit();
+        void onToggleBydCockpit();
         void onOpenDshGoPanel();
         void onOpenNavSearch();
         void onOpenAmapApp();
@@ -114,8 +115,8 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     private Weather.Now lastWx;
     private final CockpitLayoutSpec.LayoutStore store;
     private boolean released = false;
-    private int lastAcLeftTemp = 22;
-    private int lastAcRightTemp = 23;
+    private Integer lastAcLeftTemp = null;
+    private Integer lastAcRightTemp = null;
     private boolean lastFeatVisible = false;
 
     /** Non-interactive top horizon & bottom dock midnight-navy atmospheric scrim (Concept A). */
@@ -260,6 +261,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
 
         // Single sleek Concept A vehicle status pill: [dot] P · 88% [EV]
         bydCapWrap = new LinearLayout(c);
+        bydCapWrap.setContentDescription("车辆状态与车控舱");
         bydCapWrap.setOrientation(LinearLayout.HORIZONTAL);
         bydCapWrap.setGravity(Gravity.CENTER_VERTICAL);
         bydCapWrap.setPadding(px(10), 0, px(8), 0);
@@ -291,6 +293,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         topBar.addView(bydCapWrap, new LinearLayout.LayoutParams(-2, px(26)));
 
         moreBtn = new FrameLayout(c);
+        moreBtn.setContentDescription("控制中心");
         moreIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.MORE, HanSpace.textPrimary(light));
         moreIc.setStrokeDp(2.0f);
         moreBtn.addView(moreIc, new LayoutParams(px(18), px(18), Gravity.CENTER));
@@ -298,8 +301,8 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onClick(View v) { openControlCenter(); }
         });
         HanMotion.attachPressFeedback(moreBtn);
-        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(px(30), px(28));
-        mLp.leftMargin = px(8);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(px(44), px(40));
+        mLp.leftMargin = px(4);
         topBar.addView(moreBtn, mLp);
 
         LayoutParams tbLp = new LayoutParams(-1, px(40), Gravity.TOP);
@@ -390,13 +393,14 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         acChevrons[0] = addAcArrow(dockRow, HanDockIcons.IconKind.CHEVRON_L, HanSpace.AC_COOL, new OnClickListener() {
             public void onClick(View v) { stepAcTemp(1, -1); }
         });
-        acLeftValTv = tv("22°", 16.5f, HanSpace.textPrimary(light), true);
+        acLeftValTv = tv("—°", 16.5f, HanSpace.textPrimary(light), true);
+        acLeftValTv.setContentDescription("主驾空调");
         acLeftValTv.setGravity(Gravity.CENTER);
         acLeftValTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { openClimateSheet(); }
         });
         HanMotion.attachPressFeedback(acLeftValTv);
-        dockRow.addView(acLeftValTv, new LinearLayout.LayoutParams(px(40), px(46)));
+        dockRow.addView(acLeftValTv, new LinearLayout.LayoutParams(px(44), px(48)));
         acChevrons[1] = addAcArrow(dockRow, HanDockIcons.IconKind.CHEVRON_R, HanSpace.AC_WARM, new OnClickListener() {
             public void onClick(View v) { stepAcTemp(1, 1); }
         });
@@ -413,7 +417,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public boolean onLongClick(View v) { onMapExploreChanged(!exploringMap); return true; }
         });
         addDockIconItem(dockRow, 2, HanDockIcons.IconKind.CAR, "车控", 6, new OnClickListener() {
-            public void onClick(View v) { if (host != null) host.onOpenBydCockpit(); }
+            public void onClick(View v) { if (host != null) host.onToggleBydCockpit(); }
         }, new OnLongClickListener() {
             public boolean onLongClick(View v) { BydCarActions.open360Panorama(getContext()); return true; }
         });
@@ -452,13 +456,14 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         acChevrons[2] = addAcArrow(dockRow, HanDockIcons.IconKind.CHEVRON_L, HanSpace.AC_COOL, new OnClickListener() {
             public void onClick(View v) { stepAcTemp(2, -1); }
         });
-        acRightValTv = tv("23°", 16.5f, HanSpace.textPrimary(light), true);
+        acRightValTv = tv("—°", 16.5f, HanSpace.textPrimary(light), true);
+        acRightValTv.setContentDescription("副驾空调");
         acRightValTv.setGravity(Gravity.CENTER);
         acRightValTv.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { openClimateSheet(); }
         });
         HanMotion.attachPressFeedback(acRightValTv);
-        dockRow.addView(acRightValTv, new LinearLayout.LayoutParams(px(40), px(46)));
+        dockRow.addView(acRightValTv, new LinearLayout.LayoutParams(px(44), px(48)));
         acChevrons[3] = addAcArrow(dockRow, HanDockIcons.IconKind.CHEVRON_R, HanSpace.AC_WARM, new OnClickListener() {
             public void onClick(View v) { stepAcTemp(2, 1); }
         });
@@ -775,29 +780,44 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         if (s != null) {
             boolean hasLive = s.hardwareDetected || s.demoMode || s.socPct != null;
             if (hasLive) {
-                String gear = s.gear != null ? s.gear : "P";
+                String gear = (s.gear != null && s.gear.trim().length() > 0) ? s.gear.trim() : "—";
                 String soc = s.socPct != null ? s.socPct + "%" : "—%";
-                String mode = s.driveMode != null && s.driveMode.length() > 0 ? s.driveMode : "EV";
-                bydCapTv.setText(gear + " · " + soc);
-                evBadgeTv.setText(mode);
-                evBadgeTv.setVisibility(VISIBLE);
+                String mode = (s.driveMode != null && s.driveMode.trim().length() > 0) ? s.driveMode.trim() : "";
+                bydCapTv.setText((s.demoMode ? "演示 · " : "") + gear + " · " + soc);
+                if (mode.length() > 0) {
+                    evBadgeTv.setText(mode);
+                    evBadgeTv.setVisibility(VISIBLE);
+                } else {
+                    evBadgeTv.setVisibility(GONE);
+                }
             } else {
                 bydCapTv.setText("汉 DM-i");
                 evBadgeTv.setVisibility(GONE);
             }
-            int lTemp = s.acTempLeftC != null ? s.acTempLeftC.intValue() : 22;
-            int rTemp = s.acTempRightC != null ? s.acTempRightC.intValue() : lTemp;
-            if (lTemp != lastAcLeftTemp) {
-                HanMotion.animateNumberStep(acLeftValTv, lTemp + "°", lTemp - lastAcLeftTemp);
-                lastAcLeftTemp = lTemp;
+            if (s.acTempLeftC != null) {
+                int lTemp = s.acTempLeftC.intValue();
+                if (lastAcLeftTemp != null && lastAcLeftTemp.intValue() != lTemp) {
+                    HanMotion.animateNumberStep(acLeftValTv, lTemp + "°", lTemp - lastAcLeftTemp.intValue());
+                } else {
+                    acLeftValTv.setText(lTemp + "°");
+                }
+                lastAcLeftTemp = Integer.valueOf(lTemp);
             } else {
-                acLeftValTv.setText(lTemp + "°");
+                lastAcLeftTemp = null;
+                acLeftValTv.setText("—°");
             }
-            if (rTemp != lastAcRightTemp) {
-                HanMotion.animateNumberStep(acRightValTv, rTemp + "°", rTemp - lastAcRightTemp);
-                lastAcRightTemp = rTemp;
+            Integer rightTempObj = s.acTempRightC != null ? s.acTempRightC : s.acTempLeftC;
+            if (rightTempObj != null) {
+                int rTemp = rightTempObj.intValue();
+                if (lastAcRightTemp != null && lastAcRightTemp.intValue() != rTemp) {
+                    HanMotion.animateNumberStep(acRightValTv, rTemp + "°", rTemp - lastAcRightTemp.intValue());
+                } else {
+                    acRightValTv.setText(rTemp + "°");
+                }
+                lastAcRightTemp = Integer.valueOf(rTemp);
             } else {
-                acRightValTv.setText(rTemp + "°");
+                lastAcRightTemp = null;
+                acRightValTv.setText("—°");
             }
             aiCard.setVehicleSpeedKmh(s.speedKmh != null ? s.speedKmh.floatValue() : 0f);
             updateAdaptiveLayout(s);
@@ -1115,7 +1135,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         box.addView(iv, new LayoutParams(px(15), px(15), Gravity.CENTER));
         box.setOnClickListener(click);
         HanMotion.attachPressFeedback(box);
-        parent.addView(box, new LinearLayout.LayoutParams(px(26), px(46)));
+        parent.addView(box, new LinearLayout.LayoutParams(px(34), px(48)));
         return iv;
     }
 

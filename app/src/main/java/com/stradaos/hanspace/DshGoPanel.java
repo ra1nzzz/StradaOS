@@ -85,6 +85,10 @@ public class DshGoPanel extends FrameLayout {
     private final TextView resetBtn;
     private final FrameLayout closeBtn;
     private final HanDockIcons.IconView closeIc;
+    private final List<TextView> quickSceneBtns = new ArrayList<TextView>();
+    private LinearLayout welcomeCardView;
+    private TextView welcomeTitleTv;
+    private TextView welcomeDescTv;
     private final LinearLayout composer;
     private final ScrollView scroll;
     private final LinearLayout messagesBox;
@@ -216,6 +220,7 @@ public class DshGoPanel extends FrameLayout {
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, px(40));
             if (i > 0) plp.leftMargin = px(8);
             pillsRow.addView(p, plp);
+            quickSceneBtns.add(p);
         }
         hsv.addView(pillsRow);
         LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(-1, -2);
@@ -287,6 +292,16 @@ public class DshGoPanel extends FrameLayout {
         }
         closeBtn.setBackground(round(ctrlBg, 22));
         closeIc.setColor(ctrlFg);
+        for (int i = 0; i < quickSceneBtns.size(); i++) {
+            quickSceneBtns.get(i).setBackground(round(ctrlBg, 12));
+            quickSceneBtns.get(i).setTextColor(ctrlFg);
+        }
+        if (welcomeCardView != null) {
+            welcomeCardView.setBackground(round(HanDesignTokens.surfaceCard(light), 16));
+            if (welcomeTitleTv != null) welcomeTitleTv.setTextColor(HanDesignTokens.textPrimary(light));
+            if (welcomeDescTv != null) welcomeDescTv.setTextColor(HanDesignTokens.textSecondary(light));
+        }
+        sendBtn.setBackground(round(busy ? HanDesignTokens.STATUS_WARN : HanDesignTokens.accentColor(), 12));
         composer.setBackground(HanDesignTokens.roundRectPx(
             HanDesignTokens.surfaceCard(light), px(16),
             HanDesignTokens.hairline(light), Math.max(1, px(1))));
@@ -336,6 +351,7 @@ public class DshGoPanel extends FrameLayout {
     public void close() {
         if (!open) return;
         open = false;
+        if (dragHelper != null) dragHelper.reset();
         hideKeyboard();
         cancelPendingApprovals();
         float travel = px(sheetW) + px(30);
@@ -347,9 +363,16 @@ public class DshGoPanel extends FrameLayout {
     public void closeNow() {
         if (!open) return;
         open = false;
+        if (dragHelper != null) dragHelper.reset();
         hideKeyboard();
         cancelPendingApprovals();
         finishClose();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (dragHelper != null) dragHelper.reset();
+        super.onDetachedFromWindow();
     }
 
     public void onVoiceResult(String text) {
@@ -506,6 +529,7 @@ public class DshGoPanel extends FrameLayout {
         String text = inputEt.getText() != null ? inputEt.getText().toString().trim() : "";
         if (text.isEmpty()) {
             HanMotion.shakeError(composer);
+            inputEt.setHint("请先输入或点上方快捷场景…");
             return;
         }
         submitPrompt(text);
@@ -645,7 +669,7 @@ public class DshGoPanel extends FrameLayout {
                         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
                         clp.bottomMargin = px(8);
                         messagesBox.addView(card, clp);
-                        HanMotion.fadeSlideIn(card, 10f);
+                        HanMotion.animateInsert(card, 10f);
                         main.post(tick);
                         scrollToBottom();
                     }
@@ -676,18 +700,19 @@ public class DshGoPanel extends FrameLayout {
     }
 
     private void addWelcomeCard() {
-        LinearLayout card = new LinearLayout(getContext());
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(px(14), px(12), px(14), px(12));
-        card.setBackground(round(HanDesignTokens.isLight() ? 0x0C000000 : 0x12FFFFFF, 16));
-        card.addView(tv("你好，我是 DSHGO 智能副驾", 15, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true));
-        TextView d = tv("可直接说「空调22度」「主驾座椅通风」「胎压多少」「附近快充」；涉及门锁与清除故障码等高风险操作会停稳并弹出确认卡片。", 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
+        welcomeCardView = new LinearLayout(getContext());
+        welcomeCardView.setOrientation(LinearLayout.VERTICAL);
+        welcomeCardView.setPadding(px(14), px(12), px(14), px(12));
+        welcomeCardView.setBackground(round(HanDesignTokens.surfaceCard(HanDesignTokens.isLight()), 16));
+        welcomeTitleTv = tv("你好，我是大肥鱼智能副驾", 15, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true);
+        welcomeCardView.addView(welcomeTitleTv);
+        welcomeDescTv = tv("可直接说「空调22度」「主驾座椅通风」「胎压多少」「附近快充」；涉及门锁等高风险操作会停稳并弹出确认卡片。", 13, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
         dlp.topMargin = px(4);
-        card.addView(d, dlp);
+        welcomeCardView.addView(welcomeDescTv, dlp);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = px(8);
-        messagesBox.addView(card, lp);
+        messagesBox.addView(welcomeCardView, lp);
     }
 
     private void addUserBubble(String text) {
@@ -701,7 +726,7 @@ public class DshGoPanel extends FrameLayout {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = px(8);
         messagesBox.addView(row, lp);
-        HanMotion.fadeSlideIn(row, 8f);
+        HanMotion.animateInsert(row, 8f);
     }
 
     private AssistantCard addAssistantCard() {
@@ -709,7 +734,7 @@ public class DshGoPanel extends FrameLayout {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = px(8);
         messagesBox.addView(card.root, lp);
-        HanMotion.fadeSlideIn(card.root, 8f);
+        HanMotion.animateInsert(card.root, 8f);
         return card;
     }
 
@@ -878,8 +903,8 @@ public class DshGoPanel extends FrameLayout {
                 HanDesignTokens.surfaceControl(HanDesignTokens.isLight()), HanDesignTokens.textPrimary(HanDesignTokens.isLight()), 13f);
         copyBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
-                copyText("dshgo-pair", pairUrl);
-                sheet.showInlineFeedback("已复制配对链接到剪贴板", true);
+                boolean ok = copyText("dshgo-pair", pairUrl);
+                sheet.showInlineFeedback(ok ? "已复制配对链接到剪贴板" : "复制失败，请重试", ok);
             }
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
@@ -950,11 +975,15 @@ public class DshGoPanel extends FrameLayout {
         } catch (Throwable ignored) { }
     }
 
-    private void copyText(String label, String text) {
+    private boolean copyText(String label, String text) {
         try {
             ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, text));
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(label, text));
+                return true;
+            }
         } catch (Throwable ignored) { }
+        return false;
     }
 
     private void takeShot() {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="han_motion_press_anim" type="id" />
+    <item name="han_motion_step_anim" type="id" />
+    <item name="han_motion_shake_anim" type="id" />
+    <item name="han_motion_pulse_anim" type="id" />
+</resources>

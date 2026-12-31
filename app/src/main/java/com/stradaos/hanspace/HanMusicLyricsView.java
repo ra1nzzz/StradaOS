@@ -1214,18 +1214,12 @@ public class HanMusicLyricsView extends LinearLayout {
             paint.setStrokeJoin(Paint.Join.ROUND);
         }
 
-        void setPlaying(final boolean p) {
+        void setPlaying(boolean p) {
             if (playing == p) return;
+            playing = p;
+            invalidate();
             if (kind == KIND_PLAY_PAUSE && getWidth() > 0) {
-                HanMotion.animateIconSwap(this, new Runnable() {
-                    @Override public void run() {
-                        playing = p;
-                        invalidate();
-                    }
-                });
-            } else {
-                playing = p;
-                invalidate();
+                HanMotion.pulseConfirm(this);
             }
         }
 
@@ -1474,15 +1468,20 @@ public class HanMusicLyricsView extends LinearLayout {
                 coverView.tickSpin(dt);
             }
 
-            boolean needsAnim = isCurrentlyPlaying();
+            boolean reduced = HanMotion.isReducedMotion(getContext());
+            boolean needsAnim = isCurrentlyPlaying() && !reduced;
             if (lines.isEmpty()) {
                 drawSpectrum(canvas, w, h);
             } else {
                 if (drawSyncedLyrics(canvas, w, h, pos, dt)) needsAnim = true;
             }
 
-            if (attached && getVisibility() == VISIBLE && needsAnim) {
-                scheduleFrame();
+            if (attached && getVisibility() == VISIBLE) {
+                if (needsAnim) {
+                    scheduleFrame();
+                } else if (reduced && isCurrentlyPlaying() && !lines.isEmpty()) {
+                    postInvalidateDelayed(500L);
+                }
             }
         }
 

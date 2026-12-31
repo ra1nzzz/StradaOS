@@ -82,11 +82,11 @@ public final class HanSystemSheets {
         addTilePair(c, sheet, light, gVisual,
             HanDockIcons.IconKind.LAYERS, "卡片自由工坊", "DIY 左/中/右栏组件与通透度", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenCardStudio(); }
+                public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenCardStudio(); }
             },
-            HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 性能", "5 套免费主题与帧率护航", false,
+            HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 显示", "5 套免费主题与流畅度调节", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenWallpaperPicker(); }
+                public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenWallpaperPicker(); }
             });
         sheet.addSection(gVisual, 0);
 
@@ -95,11 +95,11 @@ public final class HanSystemSheets {
         addTilePair(c, sheet, light, gVehicle,
             HanDockIcons.IconKind.CAR, "汉 DM-i 车控舱", "三电、胎压、门窗与哨兵总览", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenBydCockpit(); }
+                public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenBydCockpit(); }
             },
             HanDockIcons.IconKind.APPS, "布局预设 (7 套)", "含龙颜车模与驻车休憩", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); openPresetSheet(c, light, act); }
+                public void onClick(View v) { sheet.dismissImmediate(); openPresetSheet(c, light, act); }
             });
         addTilePair(c, sheet, light, gVehicle,
             HanDockIcons.IconKind.BOLT, autoDrive ? "驾驶智适应 · 开" : "驾驶智适应 · 关",
@@ -109,7 +109,7 @@ public final class HanSystemSheets {
             },
             HanDockIcons.IconKind.MIC, "大肥鱼智能副驾", "形象切换与完整语音面板", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenAvatarMenu(); }
+                public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenAvatarMenu(); }
             });
         sheet.addSection(gVehicle, 12);
 
@@ -118,17 +118,17 @@ public final class HanSystemSheets {
         addTilePair(c, sheet, light, gSystem,
             HanDockIcons.IconKind.SETTINGS, "设置中心", "车控授权 / HUD / 盲区 / 自动化", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); openSettingsSheet(c, light, 0, act); }
+                public void onClick(View v) { sheet.dismissImmediate(); openSettingsSheet(c, light, 0, act); }
             },
             HanDockIcons.IconKind.TOOLBOX, "车主工具箱", "内存清理、开机延时与汉原厂漆", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenToolbox(); }
+                public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenToolbox(); }
             });
         boolean demoActive = BydHal.isDemoMode(c);
         addTilePair(c, sheet, light, gSystem,
             HanDockIcons.IconKind.SHIELD, "授权与权限向导", "一键权限体检与保活引导", false,
             new View.OnClickListener() {
-                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenSetupWizard(); }
+                public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenSetupWizard(); }
             },
             demoActive ? HanDockIcons.IconKind.SLIDERS : HanDockIcons.IconKind.AC_FAN,
             demoActive ? (demoLabel != null ? demoLabel : "退出演示模式") : "双区空调与座椅",
@@ -136,10 +136,11 @@ public final class HanSystemSheets {
             demoActive,
             new View.OnClickListener() {
                 public void onClick(View v) {
-                    sheet.dismiss();
                     if (demoActive) {
+                        sheet.dismiss();
                         if (act != null) act.onCycleDemoMode();
                     } else {
+                        sheet.dismissImmediate();
                         openClimateSheet(c, light, act);
                     }
                 }
@@ -149,7 +150,7 @@ public final class HanSystemSheets {
         // Utility Footer Strip (daily driver focused; developer debug lives in Settings)
         LinearLayout footRow = new LinearLayout(c);
         addIconBtn(c, footRow, HanDockIcons.IconKind.MIC, "大肥鱼对话面板", false, light, sheet.px(46), 0, new View.OnClickListener() {
-            public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenDshGoPanel(); }
+            public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenDshGoPanel(); }
         });
         addIconBtn(c, footRow, HanDockIcons.IconKind.EXIT_HOME, "返回原车界面", false, light, sheet.px(46), sheet.px(10), new View.OnClickListener() {
             public void onClick(View v) { sheet.dismiss(); if (act != null) act.onReturnFactoryHome(); }
@@ -285,9 +286,11 @@ public final class HanSystemSheets {
         final HanModalSheet sheet = new HanModalSheet(c, "双区空调与座椅舒适",
             channelStatusText(c), light, 0.78f, 0.82f);
 
+        final int[] scrollGen = {0};
         final Runnable[] rebuildHolder = new Runnable[1];
         final Runnable rebuild = new Runnable() {
             public void run() {
+                final int gen = ++scrollGen[0];
                 final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
                 BydHal.Snapshot s = BydHal.readSnapshot(c);
@@ -404,14 +407,18 @@ public final class HanSystemSheets {
                     cta.setMinimumHeight(sheet.px(48));
                     cta.setOnClickListener(new View.OnClickListener() {
                         public void onClick(View v) {
-                            sheet.dismiss();
+                            sheet.dismissImmediate();
                             if (act != null) act.onOpenSetupWizard();
                         }
                     });
                     sheet.addSection(cta, 12);
                 }
                 sheet.getScrollView().post(new Runnable() {
-                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                    public void run() {
+                        if (sheet.isShowing() && !sheet.isDismissing() && gen == scrollGen[0]) {
+                            sheet.getScrollView().scrollTo(0, savedY);
+                        }
+                    }
                 });
             }
         };
@@ -431,15 +438,27 @@ public final class HanSystemSheets {
         box.addView(HanModalSheet.tv(c, title, 11.5f, HanDesignTokens.textSecondary(light), false));
         LinearLayout row = new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        final boolean atMin = temp <= BydHanDmiProfile.AC_MIN_TEMP_C;
+        final boolean atMax = temp >= BydHanDmiProfile.AC_MAX_TEMP_C;
         TextView minus = HanModalSheet.pill(c, "−", HanDesignTokens.surfaceCard(light), HanDesignTokens.textPrimary(light), 18);
+        minus.setEnabled(!atMin);
+        minus.setAlpha(atMin ? 0.42f : 1f);
         minus.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showOp(sheet, BydHal.setAcTemp(c, zone, temp - 1), act, rebuildHolder[0]); }
+            public void onClick(View v) {
+                int target = Math.max(BydHanDmiProfile.AC_MIN_TEMP_C, temp - 1);
+                showOp(sheet, BydHal.setAcTemp(c, zone, target), act, rebuildHolder[0]);
+            }
         });
         TextView val = HanModalSheet.tv(c, temp + "°", 26, HanDesignTokens.textPrimary(light), true);
         val.setGravity(Gravity.CENTER);
         TextView plus = HanModalSheet.pill(c, "+", HanDesignTokens.surfaceCard(light), HanDesignTokens.textPrimary(light), 18);
+        plus.setEnabled(!atMax);
+        plus.setAlpha(atMax ? 0.42f : 1f);
         plus.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showOp(sheet, BydHal.setAcTemp(c, zone, temp + 1), act, rebuildHolder[0]); }
+            public void onClick(View v) {
+                int target = Math.min(BydHanDmiProfile.AC_MAX_TEMP_C, temp + 1);
+                showOp(sheet, BydHal.setAcTemp(c, zone, target), act, rebuildHolder[0]);
+            }
         });
         row.addView(minus, new LinearLayout.LayoutParams(sheet.px(48), sheet.px(46)));
         row.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -450,9 +469,20 @@ public final class HanSystemSheets {
         return box;
     }
 
+    /** Pure JVM-testable helper: replaces raw BYD reflection class errors with plain driver Chinese. */
+    public static String sanitizeVehicleOpMessage(String raw) {
+        if (raw == null || raw.trim().length() == 0) return "未连接到实车车控服务，请先完成授权或开启演示模式";
+        String s = raw.trim();
+        if (s.contains("BYDAuto") || s.contains("未找到类") || s.contains("ClassNotFound") || s.contains("NoSuchMethod")) {
+            return "未连接到实车车控服务，请先在设置中完成授权或开启演示模式";
+        }
+        return s;
+    }
+
     private static void showOp(HanModalSheet sheet, BydHal.OpResult r, Actions act, Runnable rebuild) {
         if (r != null && sheet != null) {
-            sheet.showInlineFeedback((r.ok ? "已执行 · " : "提示 · ") + r.message, r.ok);
+            String msg = r.ok ? r.message : sanitizeVehicleOpMessage(r.message);
+            sheet.showInlineFeedback((r.ok ? "已执行 · " : "提示 · ") + msg, r.ok);
         }
         if (act != null) act.onRefreshTelemetry();
         if (rebuild != null) rebuild.run();
@@ -545,7 +575,10 @@ public final class HanSystemSheets {
             public void onClick(View v) {
                 hudOnRef[0] = !hudOnRef[0];
                 BydClusterHudBridge.setHudSyncEnabled(c, hudOnRef[0]);
-                sheet.showInlineFeedback(hudOnRef[0] ? "已开启 W-HUD 抬头导航同步" : "已关闭 W-HUD 抬头导航同步", true);
+                BydHal.OpResult r = BydClusterHudBridge.setHudMasterSwitch(c, hudOnRef[0]);
+                sheet.showInlineFeedback(r != null && r.ok
+                    ? (hudOnRef[0] ? "已开启 W-HUD 抬头导航同步" : "已关闭 W-HUD 抬头导航同步")
+                    : sanitizeVehicleOpMessage(r != null ? r.message : ""), r != null && r.ok);
                 if (v instanceof TextView) {
                     TextView b = (TextView) v;
                     b.setText(hudOnRef[0] ? "W-HUD 同步：开" : "W-HUD 同步：关");
@@ -707,6 +740,7 @@ public final class HanSystemSheets {
                         addToggleBtn(c, er, "查看全部应用", true, light, sheet.px(44), kw.length() > 0 ? sheet.px(8) : 0, new View.OnClickListener() {
                             public void onClick(View v) {
                                 activeCat[0] = 0;
+                                if (searchEt.getText().length() > 0) searchEt.setText("");
                                 renderRef[0].run();
                                 HanMotion.animateContentSwitch(sheet.getBody());
                             }
@@ -891,6 +925,7 @@ public final class HanSystemSheets {
             HanDockIcons.IconKind.SHIELD
         };
         final int[] curTab = {Math.max(0, Math.min(tabNames.length - 1, initialTab))};
+        final int[] scrollGen = {0};
         final boolean useRail = sheet.isLandscape();
         final LinearLayout[] navCells = new LinearLayout[tabNames.length];
         final HanDockIcons.IconView[] navIcons = new HanDockIcons.IconView[tabNames.length];
@@ -981,7 +1016,7 @@ public final class HanSystemSheets {
                 }
                 sheet.getBody().removeAllViews();
                 int t = curTab[0];
-                if (t == 0) buildShizukuTab(c, sheet, light, act, refreshSameTabRef[0]);
+                if (t == 0) buildShizukuTab(c, sheet, light, act, curTab, refreshSameTabRef[0]);
                 else if (t == 1) buildVoiceTab(c, sheet, light, act, refreshSameTabRef[0]);
                 else if (t == 2) buildHudBlindSpotTab(c, sheet, light, act, refreshSameTabRef[0]);
                 else if (t == 3) buildAutomationTab(c, sheet, light, act, refreshSameTabRef[0]);
@@ -991,15 +1026,22 @@ public final class HanSystemSheets {
         };
         refreshSameTabRef[0] = new Runnable() {
             public void run() {
+                final int gen = ++scrollGen[0];
+                final int tabAtRefresh = curTab[0];
                 final int savedY = sheet.getScrollView().getScrollY();
                 buildBody.run();
                 sheet.getScrollView().post(new Runnable() {
-                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                    public void run() {
+                        if (sheet.isShowing() && !sheet.isDismissing() && gen == scrollGen[0] && tabAtRefresh == curTab[0]) {
+                            sheet.getScrollView().scrollTo(0, savedY);
+                        }
+                    }
                 });
             }
         };
         switchTabRef[0] = new Runnable() {
             public void run() {
+                scrollGen[0]++;
                 buildBody.run();
                 sheet.getScrollView().scrollTo(0, 0);
                 HanMotion.animateContentSwitch(sheet.getBody());
@@ -1009,16 +1051,16 @@ public final class HanSystemSheets {
         sheet.show();
     }
 
-    private static void buildShizukuTab(final Context c, final HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
+    private static void buildShizukuTab(final Context c, final HanModalSheet sheet, final boolean light, final Actions act, final int[] curTab, final Runnable refresh) {
         LinearLayout stCard = sheet.sectionCard("实车控车与 Shizuku 状态");
-        final boolean installed = BydShizukuBridge.isInstalled(c);
-        final boolean binderAlive = installed && BydShizukuBridge.isBinderAlive();
-        final boolean ready = BydShizukuBridge.isReady(c);
-        final boolean autoOk = BydAutoServiceClient.isConnected();
-        final boolean wss = BydAdbKeeper.hasWriteSecureSettings(c);
+        boolean installed = BydShizukuBridge.isInstalled(c);
+        boolean binderAlive = installed && BydShizukuBridge.isBinderAlive();
+        boolean ready = BydShizukuBridge.isReady(c);
+        boolean autoOk = BydAutoServiceClient.isConnected();
+        boolean wss = BydAdbKeeper.hasWriteSecureSettings(c);
         String msg = "Shizuku 服务：" + BydShizukuBridge.describeStatus(c)
             + "\n实车控车通道：" + (autoOk ? "已直连（空调 / 座椅 / 车窗 / HUD / 诊断可用）" : "待连接（完成授权后自动连接）")
-            + "\n断电保活状态：" + (wss ? "已永久固化（车辆下电不掉授权）" : "尚未固化（建议一键固化防掉）");
+            + "\n系统设置权限：" + (wss ? "已获得（启动时尝试自动恢复连接）" : "尚未授予（建议授权以减少重复设置）");
         addInfoText(c, stCard, msg, light, sheet.px(8));
 
         String smartCtaLabel = autoOk ? "已连接 · 刷新状态"
@@ -1030,26 +1072,38 @@ public final class HanSystemSheets {
         LinearLayout btnRow = new LinearLayout(c);
         addToggleBtn(c, btnRow, smartCtaLabel, true, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) {
-                if (!installed) {
-                    sheet.dismiss();
+                // Re-read live connection state at click time (never rely on stale render-time flags)
+                boolean nowInstalled = BydShizukuBridge.isInstalled(c);
+                boolean nowAlive = nowInstalled && BydShizukuBridge.isBinderAlive();
+                boolean nowReady = BydShizukuBridge.isReady(c);
+                boolean nowAutoOk = BydAutoServiceClient.isConnected();
+                if (nowAutoOk) {
+                    sheet.showInlineFeedback("实车控车已连接，正在刷新状态…", true);
+                    if (act != null) act.onRefreshTelemetry();
+                    if (refresh != null && sheet.isShowing() && curTab[0] == 0) refresh.run();
+                    return;
+                }
+                if (!nowInstalled) {
+                    sheet.dismissImmediate();
                     if (act != null) act.onOpenSetupWizard();
                     return;
                 }
-                if (!binderAlive) {
+                if (!nowAlive) {
                     sheet.showInlineFeedback("请在 Shizuku 中点击启动后返回本页", false);
                     BydCarActions.openShizukuApp(c);
                     return;
                 }
-                if (ready) {
+                if (nowReady) {
                     sheet.showInlineFeedback("正在连接实车控车通道…", true);
                     new Thread(new Runnable() {
                         public void run() {
                             final boolean ok = BydAutoServiceClient.ensureConnected(c);
                             sheet.getBody().post(new Runnable() {
                                 public void run() {
+                                    if (!sheet.isShowing() || sheet.isDismissing()) return;
                                     sheet.showInlineFeedback(ok ? "实车控车通道已连接" : "未检测到比亚迪车机服务，可开启演示模式预览", ok);
                                     if (act != null) act.onRefreshTelemetry();
-                                    if (refresh != null) refresh.run();
+                                    if (refresh != null && curTab[0] == 0) refresh.run();
                                 }
                             });
                         }
@@ -1058,16 +1112,21 @@ public final class HanSystemSheets {
                 }
                 BydShizukuBridge.requestPermission(new BydShizukuBridge.PermissionCallback() {
                     public void onResult(boolean granted) {
+                        if (!sheet.isShowing() || sheet.isDismissing()) return;
                         if (!granted) { sheet.showInlineFeedback("Shizuku 授权未通过", false); return; }
-                        sheet.showInlineFeedback("正在固化权限并连接实车控车…", true);
+                        sheet.showInlineFeedback("正在批量授权并连接实车控车…", true);
                         BydShizukuBridge.grantAllAndPersistViaShizuku(c, new BydShizukuBridge.GrantCallback() {
                             public void onFinished(int ok, int total, String summary) {
-                                sheet.showInlineFeedback(summary, ok > 0);
+                                if (!sheet.isShowing() || sheet.isDismissing()) return;
+                                boolean fullOk = total > 0 && ok >= total;
+                                String fb = fullOk ? summary
+                                    : (ok > 0 ? ("已完成 " + ok + " 项授权，另有 " + (total - ok) + " 项待处理") : summary);
+                                sheet.showInlineFeedback(fb, fullOk);
                                 new Thread(new Runnable() {
                                     public void run() { BydAutoServiceClient.ensureConnected(c); }
                                 }).start();
                                 if (act != null) act.onRefreshTelemetry();
-                                if (refresh != null) refresh.run();
+                                if (refresh != null && curTab[0] == 0) refresh.run();
                             }
                         });
                     }
@@ -1095,7 +1154,7 @@ public final class HanSystemSheets {
         });
         addNavChip(c, dRow, "权限体检与向导", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
-                sheet.dismiss();
+                sheet.dismissImmediate();
                 if (act != null) act.onOpenSetupWizard();
             }
         });
@@ -1110,17 +1169,17 @@ public final class HanSystemSheets {
         LinearLayout vCard = sheet.sectionCard("语音引擎与大模型配置");
         String curModeLabel = DshGoVoiceEngine.MODE_REALTIME_WS.equals(cfg.voiceMode) ? "实时全双工 (StepAudio 3)"
             : DshGoVoiceEngine.MODE_HYBRID.equals(cfg.voiceMode) ? "纯本地语音识别"
-            : "自动降级 (优先实时)";
+            : "自动选择（优先实时）";
         String backendLabel = DshGoProviders.MODE_REMOTE.equals(cfg.mode) ? "远程主机"
             : DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) ? (cfg.displayName() + " 云端大模型")
             : "离线快捷模式（无需密钥）";
-        addInfoText(c, vCard, "当前语音模式：" + curModeLabel
-            + "\n当前对话后端：" + backendLabel
+        addInfoText(c, vCard, "语音模式：" + curModeLabel
+            + "\n对话服务：" + backendLabel
             + "\n唤醒词：" + c.getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE)
                 .getString(DshGoProviders.PREF_WAKE_WORD, DshGoWakeWordMatcher.DEFAULT_WAKE_WORD), light, sheet.px(8));
         LinearLayout r1 = new LinearLayout(c);
         final String[] modes = {DshGoVoiceEngine.MODE_AUTO, DshGoVoiceEngine.MODE_REALTIME_WS, DshGoVoiceEngine.MODE_HYBRID};
-        final String[] labels = {"自动降级", "实时全双工", "本地识别"};
+        final String[] labels = {"自动选择", "实时全双工", "本地识别"};
         for (int i = 0; i < modes.length; i++) {
             final String m = modes[i];
             final String lbl = labels[i];
@@ -1162,7 +1221,7 @@ public final class HanSystemSheets {
         LinearLayout r3 = new LinearLayout(c);
         addNavChip(c, r3, "打开大肥鱼完整对话面板", 0, sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
-                sheet.dismiss();
+                sheet.dismissImmediate();
                 if (act != null) act.onOpenDshGoPanel();
             }
         });
@@ -1187,13 +1246,16 @@ public final class HanSystemSheets {
         final EditText keyEt = styledInput(c, sheet, light, "大模型 API Key（sk-...）", cfg.apiKey, true);
         final EditText rtKeyEt = styledInput(c, sheet, light, "StepAudio 3 实时语音密钥（可选）", cfg.realtimeApiKey, true);
 
+        final int[] scrollGen = {0};
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
             public void run() {
+                final int gen = ++scrollGen[0];
                 final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
+                int secNum = 1;
 
-                LinearLayout mCard = sheet.sectionCard("1. 对话后端模式");
+                LinearLayout mCard = sheet.sectionCard((secNum++) + ". 对话服务模式");
                 LinearLayout mRow = new LinearLayout(c);
                 final String[] mIds = {DshGoProviders.MODE_OFFLINE, DshGoProviders.MODE_EMBEDDED, DshGoProviders.MODE_REMOTE};
                 final String[] mLbls = {"离线快捷（免密钥）", "直连云端大模型", "远程主控主机"};
@@ -1203,7 +1265,9 @@ public final class HanSystemSheets {
                         public void onClick(View v) {
                             if (mid.equals(selMode[0])) return;
                             selMode[0] = mid;
+                            scrollGen[0]++;
                             renderRef[0].run();
+                            sheet.getScrollView().scrollTo(0, 0);
                             HanMotion.animateContentSwitch(sheet.getBody());
                         }
                     });
@@ -1213,13 +1277,13 @@ public final class HanSystemSheets {
                 mCard.addView(mRow, mlp);
                 boolean isOffline = DshGoProviders.MODE_OFFLINE.equals(selMode[0]);
                 if (isOffline) {
-                    addInfoText(c, mCard, "离线快捷模式无需配置任何 API Key，空调、座椅、导航与音乐等常用口令均可毫秒级响应。如需自由闲聊可切换至「直连云端大模型」。", light, sheet.px(8));
+                    addInfoText(c, mCard, "离线快捷模式无需配置任何 API Key，空调、座椅、导航与音乐等常用口令均可本地响应。如需自由闲聊可切换至「直连云端大模型」。", light, sheet.px(8));
                 }
                 sheet.addSection(mCard, 0);
 
                 if (!isOffline) {
                     if (DshGoProviders.MODE_EMBEDDED.equals(selMode[0])) {
-                        LinearLayout pCard = sheet.sectionCard("2. 大模型渠道预设");
+                        LinearLayout pCard = sheet.sectionCard((secNum++) + ". 大模型渠道预设");
                         int cols = 3;
                         for (int i = 0; i < DshGoProviders.PRESETS.length; i += cols) {
                             LinearLayout row = new LinearLayout(c);
@@ -1246,8 +1310,8 @@ public final class HanSystemSheets {
                         sheet.addSection(pCard, 12);
                     }
 
-                    LinearLayout kCard = sheet.sectionCard(DshGoProviders.MODE_EMBEDDED.equals(selMode[0])
-                        ? "3. 接口地址、模型与密钥" : "2. 远程主机地址与密钥");
+                    LinearLayout kCard = sheet.sectionCard((secNum++) + (DshGoProviders.MODE_EMBEDDED.equals(selMode[0])
+                        ? ". 接口地址、模型与密钥" : ". 远程主机地址与密钥"));
                     attachSingleParent(kCard, baseEt, sheet.px(44), sheet.px(8));
                     if (DshGoProviders.MODE_EMBEDDED.equals(selMode[0])) {
                         attachSingleParent(kCard, modelEt, sheet.px(44), sheet.px(8));
@@ -1255,22 +1319,22 @@ public final class HanSystemSheets {
                     attachSingleParent(kCard, keyEt, sheet.px(44), sheet.px(8));
                     attachSingleParent(kCard, rtKeyEt, sheet.px(44), sheet.px(8));
                     sheet.addSection(kCard, 12);
-                }
 
-                LinearLayout vCard2 = sheet.sectionCard(isOffline ? "2. 实时语音音色" : "4. StepAudio 3 实时语音音色");
-                for (int i = 0; i < DshGoProviders.STEPFUN_VOICES.length; i += 2) {
-                    LinearLayout row = new LinearLayout(c);
-                    for (int j = 0; j < 2 && (i + j) < DshGoProviders.STEPFUN_VOICES.length; j++) {
-                        final String[] vr = DshGoProviders.STEPFUN_VOICES[i + j];
-                        addToggleBtn(c, row, vr[1], vr[0].equals(selVoice[0]), light, sheet.px(44), j == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
-                            public void onClick(View v) { selVoice[0] = vr[0]; renderRef[0].run(); }
-                        });
+                    LinearLayout vCard2 = sheet.sectionCard((secNum++) + ". StepAudio 3 实时语音音色");
+                    for (int i = 0; i < DshGoProviders.STEPFUN_VOICES.length; i += 2) {
+                        LinearLayout row = new LinearLayout(c);
+                        for (int j = 0; j < 2 && (i + j) < DshGoProviders.STEPFUN_VOICES.length; j++) {
+                            final String[] vr = DshGoProviders.STEPFUN_VOICES[i + j];
+                            addToggleBtn(c, row, vr[1], vr[0].equals(selVoice[0]), light, sheet.px(44), j == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
+                                public void onClick(View v) { selVoice[0] = vr[0]; renderRef[0].run(); }
+                            });
+                        }
+                        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+                        vlp.topMargin = sheet.px(6);
+                        vCard2.addView(row, vlp);
                     }
-                    LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
-                    vlp.topMargin = sheet.px(6);
-                    vCard2.addView(row, vlp);
+                    sheet.addSection(vCard2, 12);
                 }
-                sheet.addSection(vCard2, 12);
 
                 TextView save = HanModalSheet.pill(c, "保存模型与语音配置", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
                 save.setMinimumHeight(sheet.px(48));
@@ -1294,7 +1358,11 @@ public final class HanSystemSheets {
                 });
                 sheet.addSection(save, 14);
                 sheet.getScrollView().post(new Runnable() {
-                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                    public void run() {
+                        if (sheet.isShowing() && !sheet.isDismissing() && gen == scrollGen[0]) {
+                            sheet.getScrollView().scrollTo(0, savedY);
+                        }
+                    }
                 });
             }
         };
@@ -1362,7 +1430,7 @@ public final class HanSystemSheets {
 
         final boolean bsOn = BydBlindSpotController.isEnabled(c);
         final boolean bsAvm = BydBlindSpotController.isAutoAvmEnabled(c);
-        LinearLayout bCard = sheet.sectionCard("打转向灯盲区辅助（闪烁防抖）");
+        LinearLayout bCard = sheet.sectionCard("打转向灯盲区辅助");
         LinearLayout br = new LinearLayout(c);
         addToggleBtn(c, br, bsOn ? "盲区提示卡：开" : "盲区提示卡：关", bsOn, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) {
@@ -1398,7 +1466,7 @@ public final class HanSystemSheets {
         final BydAutomationEngine eng = BydAutomationEngine.getInstance(c);
         final boolean volPause = BydAutomationEngine.isVolumeKnobPauseEnabled(c);
 
-        LinearLayout topCard = sheet.sectionCard("智能场景自动化（行车自动限速保护）");
+        LinearLayout topCard = sheet.sectionCard("智能场景自动化（行驶时限制部分操作）");
         LinearLayout tr = new LinearLayout(c);
         addIconBtn(c, tr, HanDockIcons.IconKind.PLUS, "新建规则", true, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) { openNewRuleSheet(c, light, eng, refresh); }
@@ -1423,8 +1491,9 @@ public final class HanSystemSheets {
             LinearLayout actions = new LinearLayout(c);
             addToggleBtn(c, actions, r.enabled ? "已启用" : "已停用", r.enabled, light, sheet.px(44), 0, new View.OnClickListener() {
                 public void onClick(View v) {
-                    eng.toggleRule(c, r.id, !r.enabled);
-                    sheet.showInlineFeedback(!r.enabled ? ("已启用规则：" + r.name) : ("已停用规则：" + r.name), true);
+                    final boolean nextEnabled = !r.enabled;
+                    eng.toggleRule(c, r.id, nextEnabled);
+                    sheet.showInlineFeedback(nextEnabled ? ("已启用规则：" + r.name) : ("已停用规则：" + r.name), true);
                     if (refresh != null) refresh.run();
                 }
             });
@@ -1588,20 +1657,22 @@ public final class HanSystemSheets {
     private static void buildUiCapsuleTab(final Context c, final HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
         final boolean capOn = HanFloatingCapsuleService.isEnabled(c);
         final String curFloatMode = HanFloatingCapsuleService.getDisplayMode(c);
-        LinearLayout cCard = sheet.sectionCard("全局灵动悬浮引擎（R 挡倒车自动隐藏 · 绝不遮挡 360° 影像）");
+        LinearLayout cCard = sheet.sectionCard("全局悬浮窗（倒车时自动隐藏）");
         addInfoText(c, cCard, "切到原生高德、视频或其他应用时自动浮现；支持三形态一键切换，长按悬浮窗亦可随时切换形态。", light, sheet.px(8));
         LinearLayout cr = new LinearLayout(c);
-        addToggleBtn(c, cr, capOn ? "悬浮引擎：已启用" : "悬浮引擎：已关闭", capOn, light, sheet.px(46), 0, new View.OnClickListener() {
+        addToggleBtn(c, cr, capOn ? "悬浮窗：已启用" : "悬浮窗：已关闭", capOn, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) {
                 if (!capOn && !HanFloatingCapsuleService.canDrawOverlay(c)) {
                     sheet.showInlineFeedback("请先在系统设置中开启悬浮窗权限", false);
-                    try {
-                        c.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                    } catch (Throwable ignored) { }
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        try {
+                            c.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        } catch (Throwable ignored) { }
+                    }
                     return;
                 }
                 HanFloatingCapsuleService.setEnabled(c, !capOn);
-                sheet.showInlineFeedback(!capOn ? "已启用全局灵动悬浮引擎" : "已关闭全局灵动悬浮引擎", true);
+                sheet.showInlineFeedback(!capOn ? "已启用全局悬浮窗" : "已关闭全局悬浮窗", true);
                 if (act != null) act.onRefreshTelemetry();
                 if (refresh != null) refresh.run();
             }
@@ -1663,11 +1734,11 @@ public final class HanSystemSheets {
         sheet.addSection(lCard, 12);
 
         // DEC-03: Only expose interactive RenderEffect bypass toggle on Android 12+ (API 31+) where RenderEffect exists
-        LinearLayout blurCard = sheet.sectionCard("视觉性能与毛玻璃渲染引擎");
+        LinearLayout blurCard = sheet.sectionCard("显示效果与背景模糊");
         if (Build.VERSION.SDK_INT >= 31) {
             final boolean compatBlur = HanThemeWorkshop.isCompatSnapshotBlurEnabled(c);
-            addInfoText(c, blurCard, "当前路径：" + HanThemeWorkshop.blurEngineStatusLabel(c)
-                + "\n如遇模拟器或部分显卡毛玻璃显示异常，可开启兼容快照模式。", light, sheet.px(8));
+            addInfoText(c, blurCard, "当前背景模糊：" + HanThemeWorkshop.blurEngineStatusLabel(c)
+                + "\n如遇模拟器或部分显卡背景模糊异常，可开启兼容快照模式。", light, sheet.px(8));
             LinearLayout br = new LinearLayout(c);
             addToggleBtn(c, br, compatBlur ? "兼容快照模糊：已开启" : "兼容快照模糊：已关闭",
                 compatBlur, light, sheet.px(48), 0, new View.OnClickListener() {
@@ -1683,7 +1754,7 @@ public final class HanSystemSheets {
             brlp.topMargin = sheet.px(10);
             blurCard.addView(br, brlp);
         } else {
-            addInfoText(c, blurCard, "当前系统已自动采用高效快照毛玻璃引擎（" + HanThemeWorkshop.blurEngineStatusLabel(c) + "），无需手动调节。",
+            addInfoText(c, blurCard, "当前系统已自动采用高效背景模糊（" + HanThemeWorkshop.blurEngineStatusLabel(c) + "），无需手动调节。",
                 light, sheet.px(8));
         }
         sheet.addSection(blurCard, 12);

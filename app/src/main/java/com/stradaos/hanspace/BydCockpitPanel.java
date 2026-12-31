@@ -25,7 +25,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -81,12 +80,14 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     private final HanMotion.DrawerDragHelper dragHelper;
 
     private int activeTab = 0;
+    private int scrollRestoreGen = 0;
     private boolean open = false;
     private boolean adviceHighway = false;
     private boolean trackingSeek = false;
     private Bitmap shot;
     private BydHal.Snapshot cur;
     private Runnable pendingFeedbackHide;
+    private Runnable pendingBlurTask;
 
     public BydCockpitPanel(Context c, float scale, float boardW, float boardH, boolean left, Host host) {
         super(c);
@@ -174,22 +175,33 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         tabLp.topMargin = px(12);
         sheet.addView(tabRow, tabLp);
 
+        // Zero-reflow floating inline feedback pill anchored over bottom-center of sheet
         feedbackTv = tv("", 12.5f, HanDesignTokens.textPrimary(HanDesignTokens.isLight()), true);
         feedbackTv.setSingleLine(false);
-        feedbackTv.setPadding(px(14), px(8), px(14), px(8));
+        feedbackTv.setGravity(Gravity.CENTER);
+        feedbackTv.setPadding(px(16), px(9), px(16), px(9));
+        feedbackTv.setClickable(false);
+        feedbackTv.setFocusable(false);
         feedbackTv.setVisibility(GONE);
-        sheet.addView(feedbackTv, topLp(8));
+        if (Build.VERSION.SDK_INT >= 21) feedbackTv.setElevation(px(8));
 
         // ── 可滚动内容区 ──
+        FrameLayout bodyOverlay = new FrameLayout(c);
         scroll = new ScrollView(c);
         scroll.setVerticalScrollBarEnabled(false);
         content = new LinearLayout(c);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0, px(12), 0, px(16));
         scroll.addView(content, new ViewGroup.LayoutParams(-1, -2));
+        bodyOverlay.addView(scroll, new LayoutParams(-1, -1));
+        LayoutParams fbLp = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        fbLp.leftMargin = px(18);
+        fbLp.rightMargin = px(18);
+        fbLp.bottomMargin = px(12);
+        bodyOverlay.addView(feedbackTv, fbLp);
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(-1, 0, 1);
         scLp.topMargin = px(4);
-        sheet.addView(scroll, scLp);
+        sheet.addView(bodyOverlay, scLp);
 
         applyThemeColors();
         updateTabStyles();
@@ -252,6 +264,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     public void selectTab(int index) {
         if (index < 0 || index >= TABS.length || index == activeTab) return;
         activeTab = index;
+        scrollRestoreGen++;
         updateTabStyles();
         renderContent();
         scroll.scrollTo(0, 0);
@@ -262,10 +275,16 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         cur = BydHal.readSnapshot(getContext());
         renderHeader();
         if (!trackingSeek) {
+            final int gen = ++scrollRestoreGen;
+            final int tabAtRefresh = activeTab;
             final int savedY = scroll.getScrollY();
             renderContent();
             scroll.post(new Runnable() {
-                public void run() { scroll.scrollTo(0, savedY); }
+                public void run() {
+                    if (open && gen == scrollRestoreGen && tabAtRefresh == activeTab) {
+                        scroll.scrollTo(0, savedY);
+                    }
+                }
             });
         }
     }
@@ -287,23 +306,28 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
         renderContent();
 
         float travel = sheetW + px(30);
-        Runnable deferredBlur = deferred ? new Runnable() {
-            public void run() {
-                post(new Runnable() {
-                    public void run() {
-                        if (!open) return;
-                        timedShot();
+        HanMotion.animateDrawerEnter(sheet, dim, blur, left, travel, !deferred, null);
+        if (deferred) {
+            if (pendingBlurTask != null) removeCallbacks(pendingBlurTask);
+            pendingBlurTask = new Runnable() {
+                public void run() {
+                    if (!open) return;
+                    timedShot();
+                    if (HanMotion.isSystemAnimationsDisabled(getContext())) {
+                        blur.setAlpha(1f);
+                    } else {
                         blur.animate().alpha(1f).setDuration(HanMotion.effectiveDuration(190L, HanMotion.isReducedMotion(getContext()))).start();
                     }
-                });
-            }
-        } : null;
-        HanMotion.animateDrawerEnter(sheet, dim, blur, left, travel, !deferred, deferredBlur);
+                }
+            };
+            postDelayed(pendingBlurTask, HanMotion.effectiveDuration(HanMotion.DUR_DRAWER_ENTER, HanMotion.isReducedMotion(getContext())));
+        }
     }
 
     public void close() {
         if (!open) return;
         open = false;
+        cleanupPendingTasks();
         BydHal.removeListener(this);
         float travel = sheetW + px(30);
         HanMotion.animateDrawerExit(sheet, dim, blur, left, travel, new Runnable() {
@@ -314,8 +338,24 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     public void closeNow() {
         if (!open) return;
         open = false;
+        cleanupPendingTasks();
         BydHal.removeListener(this);
         finishClose();
+    }
+
+    private void cleanupPendingTasks() {
+        scrollRestoreGen++;
+        if (dragHelper != null) dragHelper.reset();
+        if (pendingBlurTask != null) {
+            removeCallbacks(pendingBlurTask);
+            pendingBlurTask = null;
+        }
+        if (pendingFeedbackHide != null) {
+            feedbackTv.removeCallbacks(pendingFeedbackHide);
+            pendingFeedbackHide = null;
+        }
+        feedbackTv.animate().cancel();
+        feedbackTv.setVisibility(GONE);
     }
 
     private void finishClose() {
@@ -339,6 +379,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
 
     @Override
     protected void onDetachedFromWindow() {
+        cleanupPendingTasks();
         BydHal.removeListener(this);
         super.onDetachedFromWindow();
     }
@@ -837,12 +878,12 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             + (s.vin != null && s.vin.length() > 0 ? "\n车架号：" + s.vin : ""),
             12, HanDesignTokens.textSecondary(HanDesignTokens.isLight()), false), topLp(6));
 
-        TextView demoBtn = toggleBtn(s.demoMode ? "演示沙盒：已开启（点击切回真机）" : "演示沙盒：已关闭（点击开启体验）",
+        TextView demoBtn = toggleBtn(s.demoMode ? "演示模式已开启 · 返回实车模式" : "开启演示模式（无车预览）",
             s.demoMode, new OnClickListener() {
                 public void onClick(View v) {
                     BydHal.setDemoMode(getContext(), !s.demoMode);
                     refresh();
-                    toast(!s.demoMode ? "已开启演示沙盒模式" : "已切换为真机检测模式");
+                    toast(!s.demoMode ? "已开启演示模式" : "已返回实车连接模式");
                 }
             });
         envCard.addView(demoBtn, topLp(10, px(42)));
@@ -1230,22 +1271,24 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
     }
 
     private void showInlineFeedback(String msg, boolean ok) {
-        if (msg == null || msg.trim().length() == 0) return;
+        if (msg == null || msg.trim().length() == 0 || !open) return;
         if (pendingFeedbackHide != null) {
             feedbackTv.removeCallbacks(pendingFeedbackHide);
             pendingFeedbackHide = null;
         }
         boolean light = HanDesignTokens.isLight();
-        int accent = ok ? HanDesignTokens.STATUS_OK : HanDesignTokens.STATUS_WARN;
-        int bgTint = (accent & 0x00FFFFFF) | (light ? 0x1E000000 : 0x28000000);
-        int stroke = (accent & 0x00FFFFFF) | (light ? 0x55000000 : 0x66000000);
+        int bgCol = ok
+            ? (light ? 0xF014532D : 0xF2123B2A)
+            : (light ? 0xF078350F : 0xF24A2C0F);
+        int fgCol = ok ? 0xFFECFDF5 : 0xFFFEF3C7;
+        int stroke = ok ? HanDesignTokens.STATUS_OK : HanDesignTokens.STATUS_WARN;
         feedbackTv.setText(msg);
-        feedbackTv.setTextColor(ok ? (light ? 0xFF14532D : 0xFFD1FAE5) : (light ? 0xFF78350F : 0xFFFEF3C7));
-        feedbackTv.setBackground(HanDesignTokens.roundRectPx(bgTint, px(12), stroke, Math.max(1, px(1))));
-        HanMotion.fadeSlideIn(feedbackTv, -4f);
+        feedbackTv.setTextColor(fgCol);
+        feedbackTv.setBackground(HanDesignTokens.roundRectPx(bgCol, px(16), (stroke & 0x00FFFFFF) | 0x88000000, Math.max(1, px(1))));
+        HanMotion.fadeSlideIn(feedbackTv, 8f);
         pendingFeedbackHide = new Runnable() {
             public void run() {
-                HanMotion.fadeSlideOut(feedbackTv, -4f, null);
+                HanMotion.fadeSlideOut(feedbackTv, 6f, null);
             }
         };
         feedbackTv.postDelayed(pendingFeedbackHide, 2600L);

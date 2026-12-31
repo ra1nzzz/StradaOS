@@ -2035,7 +2035,10 @@ public class BydChinaDshGoTest {
         assertTrue("Drawer exit must be faster than enter", HanMotion.DUR_DRAWER_EXIT < HanMotion.DUR_DRAWER_ENTER);
         assertTrue("Press-down must feel immediate (<= 110ms)", HanMotion.DUR_PRESS_DOWN <= 110L);
 
-        // System Reduce Motion & lite_static governance
+        // System Reduce Motion vs lite_static separation
+        assertTrue(HanMotion.isSystemAnimationsDisabled(0f));
+        assertTrue(HanMotion.isSystemAnimationsDisabled(0.005f));
+        assertFalse(HanMotion.isSystemAnimationsDisabled(1f));
         assertTrue(HanMotion.isReducedMotion(0f, "smooth_60"));
         assertTrue(HanMotion.isReducedMotion(0.005f, "balanced_30"));
         assertTrue(HanMotion.isReducedMotion(1f, "lite_static"));
@@ -2049,6 +2052,18 @@ public class BydChinaDshGoTest {
         assertEquals(60L, HanMotion.effectiveDuration(60L, true));
         assertEquals(240L, HanMotion.effectiveDuration(240L, false));
         assertEquals(0L, HanMotion.effectiveDuration(0L, true));
+
+        // Floating overlay must never attach while HanSpace itself is foregrounded
+        assertFalse(HanFloatingCapsuleService.shouldAllowOverlayAttach(true, true, true));
+        assertTrue(HanFloatingCapsuleService.shouldAllowOverlayAttach(true, true, false));
+        assertFalse(HanFloatingCapsuleService.shouldAllowOverlayAttach(false, true, false));
+        assertFalse(HanFloatingCapsuleService.shouldAllowOverlayAttach(true, false, false));
+
+        // Plain driver Chinese error sanitization (never leak raw BYD reflection class names)
+        String cleanErr = HanSystemSheets.sanitizeVehicleOpMessage("空调设备不可用：未找到类：ac.BYDAutoAcDevice");
+        assertFalse(cleanErr.contains("BYDAuto"));
+        assertFalse(cleanErr.contains("未找到类"));
+        assertEquals("温度已设为 23°C", HanSystemSheets.sanitizeVehicleOpMessage("温度已设为 23°C"));
     }
 
     private static void assertPngMagic(java.io.File f) throws Exception {

@@ -245,7 +245,7 @@ public class HanAiPilotCard extends LinearLayout {
             chLabel = "Shizuku 已授权 · 发送指令自动连接实车";
             chDotCol = HanDesignTokens.STATUS_INFO;
         } else {
-            chLabel = "当前只读预览 · 点此一键授权控车";
+            chLabel = "当前只读预览 · 设置车控权限";
             chDotCol = HanDesignTokens.STATUS_WARN;
         }
         LinearLayout chRow = new LinearLayout(c);
@@ -260,7 +260,7 @@ public class HanAiPilotCard extends LinearLayout {
         chRow.addView(chTv, chtLp);
         chRow.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
-                sheet.dismiss();
+                sheet.dismissImmediate();
                 if (host != null) host.onOpenChannelSettings();
             }
         });
@@ -323,6 +323,7 @@ public class HanAiPilotCard extends LinearLayout {
                         submitPrompt(q);
                     } else {
                         HanMotion.shakeError(bar);
+                        sheet.showInlineFeedback("请先输入指令或点上方快捷按钮", false);
                     }
                     return true;
                 }
@@ -343,6 +344,7 @@ public class HanAiPilotCard extends LinearLayout {
                     submitPrompt(q);
                 } else {
                     HanMotion.shakeError(bar);
+                    sheet.showInlineFeedback("请先输入指令或点上方快捷按钮", false);
                 }
             }
         });

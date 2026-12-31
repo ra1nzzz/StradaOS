@@ -57,9 +57,11 @@ public final class HanCardStudioSheet {
             "编排左 / 中 / 右栏组件、列宽比例与玻璃质感 · 无限撤销", light, 0.86f, 0.86f);
         final CockpitLayoutSpec.LayoutStore store = CockpitLayoutSpec.LayoutStore.getInstance();
 
+        final int[] scrollGen = {0};
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
             public void run() {
+                final int gen = ++scrollGen[0];
                 final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
                 CockpitLayoutSpec cur = store.getCurrent();
@@ -171,7 +173,11 @@ public final class HanCardStudioSheet {
                 });
                 sheet.addSection(footRow, 14);
                 sheet.getScrollView().post(new Runnable() {
-                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                    public void run() {
+                        if (sheet.isShowing() && !sheet.isDismissing() && gen == scrollGen[0]) {
+                            sheet.getScrollView().scrollTo(0, savedY);
+                        }
+                    }
                 });
             }
         };
@@ -232,9 +238,11 @@ public final class HanCardStudioSheet {
         final HanModalSheet sheet = new HanModalSheet(c, "主题工坊 · 壁纸与性能",
             "5 套汉 DM-i 主题、动态着色、9 款高清壁纸与帧率护航 · 永久免费", light, 0.86f, 0.86f);
 
+        final int[] scrollGen = {0};
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
             public void run() {
+                final int gen = ++scrollGen[0];
                 final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
                 String curPack = HanThemeWorkshop.getSavedPackId(c);
@@ -294,17 +302,17 @@ public final class HanCardStudioSheet {
 
                 // Section B: Performance Governor & DEC-03 Compatible Snapshot Blur
                 final boolean compatBlur = HanThemeWorkshop.isCompatSnapshotBlurEnabled(c);
-                LinearLayout perfCard = sheet.sectionCard("视觉性能与渲染帧率护航（DiLink 温控 · 模拟器兼容）");
+                LinearLayout perfCard = sheet.sectionCard("显示效果与流畅度调节");
                 LinearLayout pRow = new LinearLayout(c);
                 final String[] perfIds = {HanThemeWorkshop.PERF_SMOOTH_60, HanThemeWorkshop.PERF_BALANCED_30, HanThemeWorkshop.PERF_LITE_STATIC};
-                final String[] perfLbls = {"丝滑 60fps", "均衡 30fps（推荐）", "极速静态（零功耗）"};
+                final String[] perfLbls = {"丝滑 60fps", "均衡 30fps（推荐）", "极速静态（省电）"};
                 for (int i = 0; i < perfIds.length; i++) {
                     final String pid = perfIds[i];
                     addChip(c, pRow, perfLbls[i], pid.equals(curPerf), light, sheet.px(46), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
                         public void onClick(View v) {
                             HanThemeWorkshop.setPerfMode(c, pid);
                             if (host != null) host.onPerfModeChanged(pid);
-                            sheet.showInlineFeedback("渲染档位已切至：" + HanThemeWorkshop.perfModeLabel(pid), true);
+                            sheet.showInlineFeedback("显示效果已切至：" + HanThemeWorkshop.perfModeLabel(pid), true);
                             renderRef[0].run();
                         }
                     });
@@ -330,7 +338,7 @@ public final class HanCardStudioSheet {
                     perfCard.addView(bRow, blp);
                 }
 
-                TextView blurHint = HanModalSheet.tv(c, "当前毛玻璃引擎：" + HanThemeWorkshop.blurEngineStatusLabel(c),
+                TextView blurHint = HanModalSheet.tv(c, "当前背景模糊：" + HanThemeWorkshop.blurEngineStatusLabel(c),
                     11.5f, HanDesignTokens.textSecondary(light), false);
                 LinearLayout.LayoutParams bhlp = new LinearLayout.LayoutParams(-1, -2);
                 bhlp.topMargin = sheet.px(6);
@@ -418,7 +426,11 @@ public final class HanCardStudioSheet {
                 }
                 sheet.addSection(hdCard, 12);
                 sheet.getScrollView().post(new Runnable() {
-                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                    public void run() {
+                        if (sheet.isShowing() && !sheet.isDismissing() && gen == scrollGen[0]) {
+                            sheet.getScrollView().scrollTo(0, savedY);
+                        }
+                    }
                 });
             }
         };
@@ -433,9 +445,11 @@ public final class HanCardStudioSheet {
         final HanModalSheet sheet = new HanModalSheet(c, "车主工具箱",
             "车机内存与存储体检 · 开机行程防丢延时 · 汉原厂车漆与音效", light, 0.84f, 0.84f);
 
+        final int[] scrollGen = {0};
         final Runnable[] renderRef = new Runnable[1];
         final Runnable render = new Runnable() {
             public void run() {
+                final int gen = ++scrollGen[0];
                 final int savedY = sheet.getScrollView().getScrollY();
                 sheet.getBody().removeAllViews();
                 HanThemeWorkshop.ToolboxStats st = HanThemeWorkshop.collectToolboxStats(c);
@@ -581,7 +595,11 @@ public final class HanCardStudioSheet {
                 linkCard.addView(lr, lrlp);
                 sheet.addSection(linkCard, 12);
                 sheet.getScrollView().post(new Runnable() {
-                    public void run() { sheet.getScrollView().scrollTo(0, savedY); }
+                    public void run() {
+                        if (sheet.isShowing() && !sheet.isDismissing() && gen == scrollGen[0]) {
+                            sheet.getScrollView().scrollTo(0, savedY);
+                        }
+                    }
                 });
             }
         };

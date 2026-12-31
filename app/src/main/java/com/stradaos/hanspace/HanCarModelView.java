@@ -109,6 +109,7 @@ public class HanCarModelView extends View {
     private final long startMs = SystemClock.uptimeMillis();
     private long lastDrawMs = 0L;
     private boolean attached = false;
+    private boolean cachedReducedMotion = false;
     private String lastGear = "P";
     private String transientBanner = "";
     private long bannerUntilMs = 0L;
@@ -124,10 +125,12 @@ public class HanCarModelView extends View {
         public void run() {
             if (!attached || getVisibility() != VISIBLE) return;
             invalidate();
-            boolean reduced = HanMotion.isReducedMotion(getContext());
-            long interval = reduced
-                ? (SystemClock.uptimeMillis() < bannerUntilMs ? 250L : 0L)
-                : HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.getPerfMode(getContext()));
+            if (cachedReducedMotion) {
+                long rem = bannerUntilMs - SystemClock.uptimeMillis();
+                if (rem > 0L) postDelayed(this, rem + 32L);
+                return;
+            }
+            long interval = HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.getPerfMode(getContext()));
             if (interval > 0L) {
                 postDelayed(this, Math.max(28L, interval));
             }
@@ -236,6 +239,7 @@ public class HanCarModelView extends View {
     }
 
     public void setSnapshot(BydHal.Snapshot s) {
+        cachedReducedMotion = HanMotion.isReducedMotion(getContext());
         if (s != null && s.gear != null && !s.gear.equals(lastGear)) {
             lastGear = s.gear;
             playSoftChime(ToneGenerator.TONE_PROP_BEEP);
@@ -269,6 +273,7 @@ public class HanCarModelView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         attached = true;
+        cachedReducedMotion = HanMotion.isReducedMotion(getContext());
         removeCallbacks(animTick);
         post(animTick);
     }
@@ -292,25 +297,30 @@ public class HanCarModelView extends View {
         if (e.getActionMasked() == MotionEvent.ACTION_UP) {
             int w = getWidth(), h = getHeight();
             if (w > 0 && h > 0) {
-                try { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Throwable ignored) { }
                 float x = e.getX(), y = e.getY();
                 if (paintChipRect.contains(x, y)) {
+                    try { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Throwable ignored) { }
                     setPaintId(nextPaintId(paintId));
                     playSoftChime(ToneGenerator.TONE_PROP_ACK);
                     return true;
                 }
                 if (!compactMode) {
-                    if (actionChipRects[0].contains(x, y)) { handleZoneTap(ZONE_HEADLIGHT); return true; }
-                    if (actionChipRects[1].contains(x, y)) { handleZoneTap(ZONE_SUNROOF); return true; }
-                    if (actionChipRects[2].contains(x, y)) { handleZoneTap(ZONE_WINDOWS); return true; }
-                    if (actionChipRects[3].contains(x, y)) { handleZoneTap(ZONE_CABIN); return true; }
+                    if (actionChipRects[0].contains(x, y)) { fireZoneHaptic(); handleZoneTap(ZONE_HEADLIGHT); return true; }
+                    if (actionChipRects[1].contains(x, y)) { fireZoneHaptic(); handleZoneTap(ZONE_SUNROOF); return true; }
+                    if (actionChipRects[2].contains(x, y)) { fireZoneHaptic(); handleZoneTap(ZONE_WINDOWS); return true; }
+                    if (actionChipRects[3].contains(x, y)) { fireZoneHaptic(); handleZoneTap(ZONE_CABIN); return true; }
                 }
                 String zone = hitTestZone(x / (float) w, y / (float) h);
+                if (!ZONE_NONE.equals(zone)) fireZoneHaptic();
                 handleZoneTap(zone);
                 return true;
             }
         }
         return super.onTouchEvent(e);
+    }
+
+    private void fireZoneHaptic() {
+        try { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Throwable ignored) { }
     }
 
     private void handleZoneTap(String zone) {
@@ -356,7 +366,7 @@ public class HanCarModelView extends View {
         if (w <= 0 || h <= 0) return;
 
         long now = SystemClock.uptimeMillis();
-        boolean reduced = HanMotion.isReducedMotion(getContext());
+        boolean reduced = cachedReducedMotion;
         float t = reduced ? 0f : (now - startMs) * 0.001f;
         float dt = lastDrawMs > 0L ? Math.min(0.1f, (now - lastDrawMs) * 0.001f) : 0.033f;
         lastDrawMs = now;
@@ -394,7 +404,7 @@ public class HanCarModelView extends View {
         boolean locked = snap == null || !Boolean.FALSE.equals(snap.allLocked);
         int turnSig = snap != null && snap.turnSignal != null ? snap.turnSignal.intValue() : 1;
         int sunroofPct = snap != null && snap.sunroofPct != null ? snap.sunroofPct.intValue() : 0;
-        String gear = snap != null && snap.gear != null ? snap.gear : "P";
+        String gear = snap != null && snap.gear != null && snap.gear.trim().length() > 0 ? snap.gear.trim() : "—";
         Integer socObj = snap != null ? snap.socPct : null;
         boolean hasLiveTelemetry = snap != null && (snap.hardwareDetected || snap.demoMode || snap.socPct != null || snap.tyreFlKpa != null);
 
@@ -569,7 +579,7 @@ public class HanCarModelView extends View {
         textP.setColor(HanDesignTokens.textSecondary(lightMode));
         String meta = hasLiveTelemetry
             ? ("  " + gear + " · " + (socObj != null ? socObj + "%" : "—%") + " · " + (locked ? "已落锁" : "未落锁"))
-            : ("  " + gear + " · —% · 待接入");
+            : "  待接入车辆";
         c.drawText(meta, dotX + 8f * d + titleW, hdrY, textP);
 
         // Paint switcher chip with clean circular color swatch

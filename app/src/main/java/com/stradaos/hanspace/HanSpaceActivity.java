@@ -214,7 +214,7 @@ public class HanSpaceActivity extends Activity {
     protected void onResume() {
         super.onResume();
         immersive();
-        try { HanFloatingCapsuleService.hide(this); } catch (Throwable ignored) { }
+        try { HanFloatingCapsuleService.setHanSpaceForeground(this, true); } catch (Throwable ignored) { }
         startGps();
         if (hanSpaceView != null) {
             hanSpaceView.updateClock(new Date());
@@ -232,7 +232,9 @@ public class HanSpaceActivity extends Activity {
         ui.removeCallbacks(gpsStopDelayed);
         ui.postDelayed(gpsStopDelayed, 4000L);
         if (!isFinishing()) {
-            try { HanFloatingCapsuleService.showIfAllowed(this); } catch (Throwable ignored) { }
+            try { HanFloatingCapsuleService.setHanSpaceForeground(this, false); } catch (Throwable ignored) { }
+        } else {
+            try { HanFloatingCapsuleService.hide(this); } catch (Throwable ignored) { }
         }
     }
 
@@ -513,6 +515,7 @@ public class HanSpaceActivity extends Activity {
                 if (hanSpaceView != null) hanSpaceView.openAppCenterSheet();
             }
             public void onOpenBydCockpit() { openBydCockpit(); }
+            public void onToggleBydCockpit() { toggleBydCockpit(); }
             public void onOpenDshGoPanel() { openDshGoPanel(); }
             public void onOpenNavSearch() {
                 if (hanSpaceView != null) hanSpaceView.openNavSheet();
@@ -593,9 +596,17 @@ public class HanSpaceActivity extends Activity {
         try { ChinaCarNav.unregisterHudReceiver(this); } catch (Throwable ignored) { }
     }
 
-    private void openBydCockpit() {
+    private void toggleBydCockpit() {
         if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) {
             bydCockpitPanel.close();
+            return;
+        }
+        openBydCockpit();
+    }
+
+    private void openBydCockpit() {
+        if (bydCockpitPanel != null && bydCockpitPanel.isOpen()) {
+            bydCockpitPanel.refresh();
             return;
         }
         if (dshGoPanel != null && dshGoPanel.isOpen()) dshGoPanel.closeNow();
@@ -620,7 +631,7 @@ public class HanSpaceActivity extends Activity {
 
     private void openDshGoPanel() {
         if (dshGoPanel != null && dshGoPanel.isOpen()) {
-            dshGoPanel.close();
+            dshGoPanel.refreshHeader();
             return;
         }
         DshGoCarBinder.bind(this);

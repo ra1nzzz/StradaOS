@@ -5,11 +5,13 @@ import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -55,6 +57,7 @@ public final class BydSetupWizardDialog {
     private final boolean light;
     private final Host host;
     private final Dialog dialog;
+    private final FrameLayout rootOverlay;
     private final LinearLayout root;
 
     private final int bgCard;
@@ -74,7 +77,9 @@ public final class BydSetupWizardDialog {
 
     private int activeTab = 0;
     private int adbPreset = 0;
+    private int scrollRestoreGen = 0;
     private boolean dismissing = false;
+    private boolean finalized = false;
     private Runnable pendingFeedbackHide;
 
     private BydSetupWizardDialog(Activity act, float scale, boolean light, Host host) {
@@ -90,8 +95,14 @@ public final class BydSetupWizardDialog {
         fgSoft = HanDesignTokens.textSecondary(light);
         fgMuted = HanDesignTokens.textMuted(light);
 
-        dialog = new Dialog(act);
+        dialog = new Dialog(act) {
+            @Override public void cancel() { dismissAnimated(null); }
+            @Override public void onBackPressed() { dismissAnimated(null); }
+        };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface d) { finalizeWizardLifecycle(); }
+        });
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -104,12 +115,14 @@ public final class BydSetupWizardDialog {
         int dlgW = Math.round(screenW * (screenW < screenH ? 0.95f : 0.86f));
         int dlgH = Math.round(screenH * 0.86f);
 
+        rootOverlay = new FrameLayout(act);
         root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(px(20), px(16), px(20), px(16));
         root.setBackground(HanDesignTokens.roundRectPx(
             bgCard, px(HanDesignTokens.RADIUS_SHEET),
             HanDesignTokens.hairlineStrong(light), Math.max(1, px(1))));
+        rootOverlay.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
         // 顶部标题栏
         LinearLayout head = new LinearLayout(act);
@@ -137,18 +150,26 @@ public final class BydSetupWizardDialog {
         closeIc.setStrokeDp(1.9f);
         closeBtn.addView(closeIc, new FrameLayout.LayoutParams(px(18), px(18), Gravity.CENTER));
         closeBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { dismissAnimated(); }
+            public void onClick(View v) { dismissAnimated(null); }
         });
         HanMotion.attachPressFeedback(closeBtn);
         head.addView(closeBtn, lp(px(44), px(44), px(8), 0));
         root.addView(head);
 
-        // 非阻塞内联反馈条
+        // Zero-reflow floating inline feedback pill anchored bottom-center
         feedbackTv = tv("", 12.5f, fgText, true);
         feedbackTv.setSingleLine(false);
-        feedbackTv.setPadding(px(14), px(8), px(14), px(8));
+        feedbackTv.setGravity(Gravity.CENTER);
+        feedbackTv.setPadding(px(18), px(10), px(18), px(10));
+        feedbackTv.setClickable(false);
+        feedbackTv.setFocusable(false);
         feedbackTv.setVisibility(View.GONE);
-        root.addView(feedbackTv, topLp(8));
+        if (Build.VERSION.SDK_INT >= 21) feedbackTv.setElevation(px(8));
+        FrameLayout.LayoutParams fbLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        fbLp.leftMargin = px(28);
+        fbLp.rightMargin = px(28);
+        fbLp.bottomMargin = px(18);
+        rootOverlay.addView(feedbackTv, fbLp);
 
         // 4 个分段标签
         LinearLayout tabBar = new LinearLayout(act);
@@ -187,14 +208,14 @@ public final class BydSetupWizardDialog {
         scLp.topMargin = px(4);
         root.addView(scroll, scLp);
 
-        dialog.setContentView(root, new ViewGroup.LayoutParams(dlgW, dlgH));
+        dialog.setContentView(rootOverlay, new ViewGroup.LayoutParams(dlgW, dlgH));
         if (dialog.getWindow() != null) {
             WindowManager.LayoutParams wp = dialog.getWindow().getAttributes();
             wp.width = dlgW;
             wp.height = dlgH;
             dialog.getWindow().setAttributes(wp);
         }
-        root.setAlpha(0f);
+        rootOverlay.setAlpha(0f);
 
         updateTabStyles();
         renderTab();
@@ -205,37 +226,59 @@ public final class BydSetupWizardDialog {
         try {
             BydSetupWizardDialog w = new BydSetupWizardDialog(act, scale, light, host);
             w.dialog.show();
-            HanMotion.animateSheetEnter(w.root);
+            HanMotion.animateSheetEnter(w.rootOverlay);
         } catch (Throwable ignored) { }
     }
 
-    private void dismissAnimated() {
+    private void finalizeWizardLifecycle() {
+        if (finalized) return;
+        finalized = true;
+        dismissing = false;
+        scrollRestoreGen++;
+        rootOverlay.animate().cancel();
+        if (pendingFeedbackHide != null) {
+            feedbackTv.removeCallbacks(pendingFeedbackHide);
+            pendingFeedbackHide = null;
+        }
+        feedbackTv.animate().cancel();
+        feedbackTv.setVisibility(View.GONE);
+    }
+
+    private void dismissAnimated(final Runnable onAfterDismiss) {
         if (dismissing) return;
+        if (!dialog.isShowing()) {
+            finalizeWizardLifecycle();
+            if (onAfterDismiss != null) onAfterDismiss.run();
+            return;
+        }
         dismissing = true;
-        HanMotion.animateSheetExit(root, new Runnable() {
+        HanMotion.animateSheetExit(rootOverlay, new Runnable() {
             public void run() {
                 try { dialog.dismiss(); } catch (Throwable ignored) { }
-                dismissing = false;
+                finalizeWizardLifecycle();
+                if (onAfterDismiss != null) onAfterDismiss.run();
             }
         });
     }
 
     private void showInlineFeedback(String msg, boolean ok) {
-        if (msg == null || msg.trim().length() == 0) return;
+        if (msg == null || msg.trim().length() == 0 || dismissing) return;
         if (pendingFeedbackHide != null) {
             feedbackTv.removeCallbacks(pendingFeedbackHide);
             pendingFeedbackHide = null;
         }
-        int col = ok ? good : warn;
-        int bgTint = (col & 0x00FFFFFF) | (light ? 0x1E000000 : 0x28000000);
-        int stroke = (col & 0x00FFFFFF) | (light ? 0x55000000 : 0x66000000);
+        int bgCol = ok
+            ? (light ? 0xF014532D : 0xF2123B2A)
+            : (light ? 0xF078350F : 0xF24A2C0F);
+        int fgCol = ok ? 0xFFECFDF5 : 0xFFFEF3C7;
+        int stroke = ok ? good : warn;
         feedbackTv.setText(msg);
-        feedbackTv.setTextColor(ok ? (light ? 0xFF14532D : 0xFFD1FAE5) : (light ? 0xFF78350F : 0xFFFEF3C7));
-        feedbackTv.setBackground(HanDesignTokens.roundRectPx(bgTint, px(12), stroke, Math.max(1, px(1))));
-        HanMotion.fadeSlideIn(feedbackTv, -4f);
+        feedbackTv.setTextColor(fgCol);
+        feedbackTv.setBackground(HanDesignTokens.roundRectPx(bgCol, px(16), (stroke & 0x00FFFFFF) | 0x88000000, Math.max(1, px(1))));
+        HanMotion.fadeSlideIn(feedbackTv, 8f);
         pendingFeedbackHide = new Runnable() {
             public void run() {
-                HanMotion.fadeSlideOut(feedbackTv, -4f, null);
+                HanMotion.fadeSlideOut(feedbackTv, 6f, null);
             }
         };
         feedbackTv.postDelayed(pendingFeedbackHide, 2800L);
@@ -244,6 +287,7 @@ public final class BydSetupWizardDialog {
     private void selectTab(int idx) {
         if (idx == activeTab) return;
         activeTab = idx;
+        scrollRestoreGen++;
         updateTabStyles();
         renderTab();
         scroll.scrollTo(0, 0);
@@ -251,10 +295,16 @@ public final class BydSetupWizardDialog {
     }
 
     private void renderTabPreserveScroll() {
+        final int gen = ++scrollRestoreGen;
+        final int tabAtRefresh = activeTab;
         final int sy = scroll.getScrollY();
         renderTab();
         scroll.post(new Runnable() {
-            public void run() { scroll.scrollTo(0, sy); }
+            public void run() {
+                if (!dismissing && !finalized && gen == scrollRestoreGen && tabAtRefresh == activeTab) {
+                    scroll.scrollTo(0, sy);
+                }
+            }
         });
     }
 
@@ -414,9 +464,9 @@ public final class BydSetupWizardDialog {
         final boolean keepOn = sp.getBoolean(BydAdbKeeper.PREF_ADB_KEEPALIVE, true);
         final boolean adbOn = BydAdbKeeper.isAdbSettingEnabled(act);
 
-        LinearLayout box = card("Shizuku 一键全授权与断电自愈（免连电脑）");
+        LinearLayout box = card("车控授权与自动恢复（免连电脑）");
         String statusText = "Shizuku 服务：" + BydShizukuBridge.describeStatus(act)
-            + "\n权限永久固化：" + (hasWss ? "✓ 已就绪（车辆下电不掉授权）" : "○ 待授权（通过 Shizuku 或电脑授权一次即可）")
+            + "\n系统设置权限：" + (hasWss ? "✓ 已获得（开机将尝试自动恢复连接）" : "○ 待授权（通过 Shizuku 或电脑授权一次即可）")
             + "\n车机调试开关：" + (adbOn ? "✓ 已开启" : "○ 未开启（可点下方直达车机调试页面）");
         TextView stTv = tv(statusText, 12, fgSoft, false);
         stTv.setSingleLine(false);
@@ -650,18 +700,20 @@ public final class BydSetupWizardDialog {
         body.addView(cost, topLp(10));
 
         LinearLayout btnRow = new LinearLayout(act);
-        TextView cfgBtn = pill("去配置语音与 API Key", accent, 0xFFFFFFFF, 13);
+        TextView cfgBtn = pill("设置语音与服务密钥", accent, 0xFFFFFFFF, 13);
         cfgBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                dismissAnimated();
-                if (host != null) host.onOpenVoiceSettings();
+                dismissAnimated(new Runnable() {
+                    public void run() { if (host != null) host.onOpenVoiceSettings(); }
+                });
             }
         });
         TextView testBtn = pill("模拟测试「你好大肥鱼」", bgBtn, fgText, 13);
         testBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                dismissAnimated();
-                if (host != null) host.onTestWakeWord();
+                dismissAnimated(new Runnable() {
+                    public void run() { if (host != null) host.onTestWakeWord(); }
+                });
             }
         });
         btnRow.addView(cfgBtn, new LinearLayout.LayoutParams(0, px(46), 1));

@@ -2,6 +2,8 @@ package com.stradaos.hanspace;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -12,7 +14,11 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.animation.Interpolator;
+import android.widget.HorizontalScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
@@ -21,10 +27,14 @@ import android.widget.TextView;
  * Design principles:
  * 1. One shared motion language across every screen, sheet, drawer, card, number, and button.
  * 2. GPU-composited properties only (translationX/Y, scaleX/Y, alpha) — zero layout thrashing.
- * 3. Always interruptible: every transition cancels prior animators cleanly so rapid taps never jump or stick.
- * 4. Exits are ~30% faster than entrances; high-frequency driving controls respond in <= 180ms.
- * 5. Strictly respects system "Reduce Motion" (ANIMATOR_DURATION_SCALE == 0) and HanSpace "lite_static" mode
- *    by replacing spatial movement with fast, legible opacity/state transitions.
+ * 3. Property-scoped animator ownership: press feedback, number rolling, confirmation pulses,
+ *    and error nudges run on dedicated ObjectAnimator slots so they never cancel visibility or
+ *    semantic transitions on the same view.
+ * 4. Separate Reduce Motion policies:
+ *    - System ANIMATOR_DURATION_SCALE == 0: synchronous terminal state + immediate completion callback.
+ *    - HanSpace "lite_static": restrained opacity-only crossfade (zero spatial displacement).
+ * 5. 1:1 interruptible DrawerDragHelper with DOWN-origin arbitration, active pointer tracking,
+ *    axis locking, mid-flight takeover rebasing, and reverse-fling cancellation.
  *
  * Layer contract: L1 — depends ONLY on L0 {@link HanPrefs}. Pure Java 8 / minSdk 16 compatible.
  */
@@ -115,6 +125,15 @@ public final class HanMotion {
         return 1f;
     }
 
+    private static void cancelTaggedAnimator(View v, int tagId) {
+        if (v == null) return;
+        Object obj = v.getTag(tagId);
+        if (obj instanceof Animator) {
+            ((Animator) obj).cancel();
+            v.setTag(tagId, null);
+        }
+    }
+
     // ───────────────────────── Reduce Motion & Performance Governance ─────────────────────────
 
     /** Pure JVM-testable Reduce Motion check: system animator scale <= 0 OR lite_static perf mode. */
@@ -123,10 +142,20 @@ public final class HanMotion {
         return perfMode != null && "lite_static".equalsIgnoreCase(perfMode.trim());
     }
 
+    /** Pure JVM-testable check for Android system "Remove animations" (duration scale == 0). */
+    public static boolean isSystemAnimationsDisabled(float systemAnimatorScale) {
+        return systemAnimatorScale <= 0.01f;
+    }
+
+    public static boolean isSystemAnimationsDisabled(Context c) {
+        return isSystemAnimationsDisabled(readSystemAnimatorScale(c));
+    }
+
     /** Reads Android system "Remove animations" setting + HanSpace perf mode safely (API 16+). */
     public static boolean isReducedMotion(Context c) {
         if (c == null) return false;
         float sysScale = readSystemAnimatorScale(c);
+        if (sysScale <= 0.01f) return true;
         String perf = null;
         try {
             SharedPreferences sp = HanPrefs.open(c);
@@ -158,70 +187,130 @@ public final class HanMotion {
         return reduced ? Math.min(DUR_REDUCED, baseMs) : baseMs;
     }
 
-    // ───────────────────────── 1. Tactile Press Feedback (Interruptible) ─────────────────────────
+    // ───────────────────────── 1. Tactile Press Feedback (Property-Scoped, Zero Collision) ─────────────────────────
 
     public static void attachPressFeedback(View view) {
         attachPressFeedback(view, PRESS_SCALE_CONTROL);
     }
 
     /**
-     * Attaches subtle Apple-style tactile press compression & spring release without consuming clicks.
-     * Respects Reduce Motion (opacity-only when reduced). Safe alongside OnClickListener / OnLongClickListener.
+     * Attaches subtle Apple-style tactile press compression & spring release using a dedicated
+     * AnimatorSet (never cancels the view's ViewPropertyAnimator or translation/visibility animations).
+     * Always cleans up on UP/CANCEL/detach even if clickability changes mid-press; fires haptics on
+     * confirmed tap release rather than on scroll-starting DOWN.
      */
     public static void attachPressFeedback(final View view, final float pressedScale) {
         if (view == null) return;
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { }
+            @Override public void onViewDetachedFromWindow(View v) {
+                cancelTaggedAnimator(v, R.id.han_motion_press_anim);
+                v.setScaleX(1f);
+                v.setScaleY(1f);
+                if (v.getVisibility() == View.VISIBLE && v.getAlpha() < 1f) {
+                    v.setAlpha(1f);
+                }
+            }
+        });
         view.setOnTouchListener(new View.OnTouchListener() {
             private boolean pressed = false;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                if (!v.isClickable() && !v.isLongClickable()) return false;
                 int action = e.getActionMasked();
-                if (action == MotionEvent.ACTION_DOWN) {
-                    pressed = true;
-                    boolean reduced = isReducedMotion(v.getContext());
-                    v.animate().cancel();
-                    if (reduced) {
-                        v.animate().alpha(0.80f).setDuration(60L).setInterpolator(EASE_IN_OUT).start();
-                    } else {
-                        v.animate()
-                            .scaleX(pressedScale)
-                            .scaleY(pressedScale)
-                            .alpha(PRESS_ALPHA)
-                            .setDuration(DUR_PRESS_DOWN)
-                            .setInterpolator(EASE_OUT_FAST)
-                            .start();
-                    }
-                    try { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Throwable ignored) { }
-                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     if (pressed) {
                         pressed = false;
-                        boolean reduced = isReducedMotion(v.getContext());
-                        v.animate().cancel();
-                        if (reduced) {
-                            v.animate().alpha(1f).setDuration(DUR_REDUCED).setInterpolator(EASE_IN_OUT).start();
-                        } else {
-                            v.animate()
-                                .scaleX(1f)
-                                .scaleY(1f)
-                                .alpha(1f)
-                                .setDuration(DUR_PRESS_UP)
-                                .setInterpolator(SPRING_SNAPPY)
-                                .start();
+                        if (action == MotionEvent.ACTION_UP && isPointInside(v, e.getX(), e.getY())) {
+                            try { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } catch (Throwable ignored) { }
                         }
+                        animatePressRelease(v);
                     }
+                    return false;
+                }
+                if (action == MotionEvent.ACTION_DOWN) {
+                    if (!v.isEnabled() || (!v.isClickable() && !v.isLongClickable())) return false;
+                    pressed = true;
+                    animatePressDown(v, pressedScale);
                 }
                 return false;
             }
         });
     }
 
+    private static boolean isPointInside(View v, float x, float y) {
+        return x >= 0f && y >= 0f && x <= v.getWidth() && y <= v.getHeight();
+    }
+
+    private static void animatePressDown(View v, float pressedScale) {
+        cancelTaggedAnimator(v, R.id.han_motion_press_anim);
+        if (isSystemAnimationsDisabled(v.getContext())) {
+            v.setAlpha(0.84f);
+            return;
+        }
+        boolean reduced = isReducedMotion(v.getContext());
+        AnimatorSet set = new AnimatorSet();
+        if (reduced) {
+            set.play(ObjectAnimator.ofFloat(v, "alpha", v.getAlpha(), 0.80f));
+            set.setDuration(60L);
+            set.setInterpolator(EASE_IN_OUT);
+        } else {
+            set.playTogether(
+                ObjectAnimator.ofFloat(v, "scaleX", v.getScaleX(), pressedScale),
+                ObjectAnimator.ofFloat(v, "scaleY", v.getScaleY(), pressedScale),
+                ObjectAnimator.ofFloat(v, "alpha", v.getAlpha(), PRESS_ALPHA)
+            );
+            set.setDuration(DUR_PRESS_DOWN);
+            set.setInterpolator(EASE_OUT_FAST);
+        }
+        v.setTag(R.id.han_motion_press_anim, set);
+        set.start();
+    }
+
+    private static void animatePressRelease(View v) {
+        cancelTaggedAnimator(v, R.id.han_motion_press_anim);
+        if (isSystemAnimationsDisabled(v.getContext())) {
+            v.setScaleX(1f);
+            v.setScaleY(1f);
+            v.setAlpha(1f);
+            return;
+        }
+        boolean reduced = isReducedMotion(v.getContext());
+        AnimatorSet set = new AnimatorSet();
+        if (reduced) {
+            set.playTogether(
+                ObjectAnimator.ofFloat(v, "scaleX", v.getScaleX(), 1f),
+                ObjectAnimator.ofFloat(v, "scaleY", v.getScaleY(), 1f),
+                ObjectAnimator.ofFloat(v, "alpha", v.getAlpha(), 1f)
+            );
+            set.setDuration(DUR_REDUCED);
+            set.setInterpolator(EASE_IN_OUT);
+        } else {
+            set.playTogether(
+                ObjectAnimator.ofFloat(v, "scaleX", v.getScaleX(), 1f),
+                ObjectAnimator.ofFloat(v, "scaleY", v.getScaleY(), 1f),
+                ObjectAnimator.ofFloat(v, "alpha", v.getAlpha(), 1f)
+            );
+            set.setDuration(DUR_PRESS_UP);
+            set.setInterpolator(SPRING_SNAPPY);
+        }
+        v.setTag(R.id.han_motion_press_anim, set);
+        set.start();
+    }
+
     // ───────────────────────── 2. Modal Sheet Enter / Exit ─────────────────────────
 
     public static void animateSheetEnter(View card) {
         if (card == null) return;
-        boolean reduced = isReducedMotion(card.getContext());
         card.animate().cancel();
+        if (isSystemAnimationsDisabled(card.getContext())) {
+            card.setScaleX(1f);
+            card.setScaleY(1f);
+            card.setTranslationY(0f);
+            card.setAlpha(1f);
+            return;
+        }
+        boolean reduced = isReducedMotion(card.getContext());
         if (reduced) {
             card.setScaleX(1f);
             card.setScaleY(1f);
@@ -241,26 +330,29 @@ public final class HanMotion {
                 .alpha(1f)
                 .setDuration(DUR_ENTER)
                 .setInterpolator(EASE_OUT_EXPO)
-                .withLayer()
                 .start();
         }
     }
 
     public static void animateSheetExit(final View card, final Runnable onDone) {
-        if (card == null) {
+        if (card == null || isSystemAnimationsDisabled(card.getContext())) {
+            if (card != null) {
+                card.animate().cancel();
+                card.setAlpha(0f);
+            }
             if (onDone != null) onDone.run();
             return;
         }
         boolean reduced = isReducedMotion(card.getContext());
         card.animate().cancel();
+        final Runnable endTask = onDone != null ? onDone : NO_OP;
         if (reduced) {
             card.animate()
                 .alpha(0f)
                 .setDuration(DUR_REDUCED)
                 .setInterpolator(EASE_IN_OUT)
-                .withEndAction(new Runnable() {
-                    public void run() { if (onDone != null) onDone.run(); }
-                }).start();
+                .withEndAction(endTask)
+                .start();
         } else {
             float dy = 8f * density(card);
             card.animate()
@@ -270,10 +362,8 @@ public final class HanMotion {
                 .alpha(0f)
                 .setDuration(DUR_EXIT)
                 .setInterpolator(EASE_OUT_FAST)
-                .withLayer()
-                .withEndAction(new Runnable() {
-                    public void run() { if (onDone != null) onDone.run(); }
-                }).start();
+                .withEndAction(endTask)
+                .start();
         }
     }
 
@@ -282,11 +372,20 @@ public final class HanMotion {
     public static void animateDrawerEnter(View sheet, View dim, View blur, boolean fromLeft,
                                           float travelPx, boolean animateBlurNow, Runnable onSheetEnd) {
         if (sheet == null) return;
-        boolean reduced = isReducedMotion(sheet.getContext());
         sheet.animate().cancel();
         if (dim != null) dim.animate().cancel();
         if (blur != null) blur.animate().cancel();
 
+        if (isSystemAnimationsDisabled(sheet.getContext())) {
+            sheet.setTranslationX(0f);
+            sheet.setAlpha(1f);
+            if (dim != null) dim.setAlpha(1f);
+            if (blur != null && animateBlurNow) blur.setAlpha(1f);
+            if (onSheetEnd != null) onSheetEnd.run();
+            return;
+        }
+
+        boolean reduced = isReducedMotion(sheet.getContext());
         if (reduced) {
             sheet.setTranslationX(0f);
             sheet.setAlpha(0f);
@@ -298,7 +397,6 @@ public final class HanMotion {
         }
 
         float startX = (fromLeft ? -1f : 1f) * travelPx;
-        // Interruptible: only reset offscreen if sheet isn't already mid-flight
         if (sheet.getAlpha() < 0.05f || Math.abs(sheet.getTranslationX()) < 1f) {
             sheet.setTranslationX(startX);
         }
@@ -307,7 +405,6 @@ public final class HanMotion {
             .translationX(0f)
             .setDuration(DUR_DRAWER_ENTER)
             .setInterpolator(EASE_OUT_EXPO)
-            .withLayer()
             .withEndAction(onSheetEnd != null ? onSheetEnd : NO_OP)
             .start();
         if (dim != null) {
@@ -320,7 +417,13 @@ public final class HanMotion {
 
     public static void animateDrawerExit(View sheet, View dim, View blur, boolean fromLeft,
                                          float travelPx, Runnable onDone) {
-        if (sheet == null) {
+        if (sheet == null || isSystemAnimationsDisabled(sheet.getContext())) {
+            if (sheet != null) {
+                sheet.animate().cancel();
+                sheet.setAlpha(0f);
+            }
+            if (dim != null) { dim.animate().cancel(); dim.setAlpha(0f); }
+            if (blur != null) { blur.animate().cancel(); blur.setAlpha(0f); }
             if (onDone != null) onDone.run();
             return;
         }
@@ -343,7 +446,6 @@ public final class HanMotion {
             .translationX(endX)
             .setDuration(DUR_DRAWER_EXIT)
             .setInterpolator(EASE_OUT_FAST)
-            .withLayer()
             .withEndAction(endTask)
             .start();
         if (dim != null) {
@@ -355,9 +457,12 @@ public final class HanMotion {
     }
 
     /**
-     * Enables 1:1 finger-tracking horizontal swipe-to-dismiss on a side drawer container.
-     * Tracks pointer translation + dim/blur alpha continuously, commits close on >28% travel or fast fling,
-     * and smoothly rebounds back to rest if released early.
+     * Enables Apple-grade 1:1 finger-tracking horizontal swipe-to-dismiss on a side drawer container:
+     * - Arbitrates DOWN origin strictly inside sheet (backdrop touches never drag the drawer)
+     * - Yields permanently for the entire gesture when DOWN lands on a SeekBar or scrollable HorizontalScrollView
+     * - Locks vertical axis once vertical scroll exceeds touch slop
+     * - Tracks active pointer ID (multi-touch safe) and rebases translation on mid-flight takeover (zero jump)
+     * - Supports decisive reverse-fling cancellation back to open and full reduced-motion rebound
      */
     public static final class DrawerDragHelper {
         private final View sheet;
@@ -366,7 +471,15 @@ public final class HanMotion {
         private final boolean fromLeft;
         private final Runnable onCommitClose;
         private final float touchSlop;
+        private final int[] tmpLoc = new int[2];
+
+        private int activePointerId = MotionEvent.INVALID_POINTER_ID;
         private float downX, downY;
+        private float takeoverX;
+        private float startTranslationX;
+        private boolean startedInSheet;
+        private boolean blockedByChild;
+        private boolean axisLockedVertical;
         private boolean dragging;
         private VelocityTracker velocityTracker;
 
@@ -379,33 +492,68 @@ public final class HanMotion {
             this.touchSlop = ViewConfiguration.get(sheet.getContext()).getScaledTouchSlop();
         }
 
+        public void reset() {
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
+            startedInSheet = false;
+            blockedByChild = false;
+            axisLockedVertical = false;
+            dragging = false;
+            recycleTracker();
+        }
+
         public boolean onInterceptTouchEvent(MotionEvent e) {
             int action = e.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                downX = e.getRawX();
-                downY = e.getRawY();
-                dragging = false;
-                recycleTracker();
+                reset();
+                activePointerId = e.getPointerId(0);
+                downX = e.getX();
+                downY = e.getY();
+                float rawX = e.getRawX();
+                float rawY = e.getRawY();
+                startedInSheet = isInsideView(sheet, rawX, rawY, tmpLoc);
+                if (!startedInSheet) return false;
+                blockedByChild = isProtectedHorizontalControlAt(sheet, rawX, rawY, tmpLoc);
+                if (blockedByChild) return false;
                 velocityTracker = VelocityTracker.obtain();
                 velocityTracker.addMovement(e);
-            } else if (action == MotionEvent.ACTION_MOVE) {
+                return false;
+            }
+
+            if (!startedInSheet || blockedByChild || axisLockedVertical) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) reset();
+                return false;
+            }
+
+            if (action == MotionEvent.ACTION_MOVE) {
+                int idx = e.findPointerIndex(activePointerId);
+                if (idx < 0) return false;
                 if (velocityTracker != null) velocityTracker.addMovement(e);
-                float dx = e.getRawX() - downX;
-                float dy = e.getRawY() - downY;
+                float x = e.getX(idx);
+                float y = e.getY(idx);
+                float dx = x - downX;
+                float dy = y - downY;
+                if (Math.abs(dy) > touchSlop * 1.15f && Math.abs(dy) > Math.abs(dx) * 1.1f) {
+                    axisLockedVertical = true;
+                    recycleTracker();
+                    return false;
+                }
                 boolean dismissDir = fromLeft ? (dx < -touchSlop * 1.4f) : (dx > touchSlop * 1.4f);
-                if (dismissDir && Math.abs(dx) > Math.abs(dy) * 1.6f) {
-                    if (isHorizontalControlAt(sheet, e.getRawX(), e.getRawY(), dx)) {
-                        return false;
-                    }
+                if (dismissDir && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                     dragging = true;
                     sheet.animate().cancel();
                     if (dim != null) dim.animate().cancel();
                     if (blur != null) blur.animate().cancel();
+                    sheet.setAlpha(1f);
+                    startTranslationX = sheet.getTranslationX();
+                    takeoverX = x;
+                    ViewParent parent = sheet.getParent();
+                    if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
+            } else if (action == MotionEvent.ACTION_POINTER_UP) {
+                onSecondaryPointerUp(e);
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                dragging = false;
-                recycleTracker();
+                reset();
             }
             return false;
         }
@@ -414,39 +562,76 @@ public final class HanMotion {
             if (!dragging) return false;
             if (velocityTracker != null) velocityTracker.addMovement(e);
             int action = e.getActionMasked();
-            float w = Math.max(200f, sheet.getWidth());
-            float rawDx = e.getRawX() - downX;
-            float clampedDx = fromLeft ? Math.min(0f, rawDx) : Math.max(0f, rawDx);
+            float travel = Math.max(200f, sheet.getWidth());
 
             if (action == MotionEvent.ACTION_MOVE) {
-                sheet.setTranslationX(clampedDx);
-                float progress = 1f - Math.min(1f, Math.abs(clampedDx) / w);
+                int idx = e.findPointerIndex(activePointerId);
+                if (idx < 0) return true;
+                float tx = startTranslationX + (e.getX(idx) - takeoverX);
+                tx = fromLeft ? Math.max(-travel, Math.min(0f, tx)) : Math.min(travel, Math.max(0f, tx));
+                sheet.setTranslationX(tx);
+                float progress = 1f - Math.min(1f, Math.abs(tx) / travel);
                 if (dim != null) dim.setAlpha(progress);
                 if (blur != null) blur.setAlpha(progress);
                 return true;
             }
+            if (action == MotionEvent.ACTION_POINTER_UP) {
+                onSecondaryPointerUp(e);
+                return true;
+            }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 float vx = 0f;
-                if (velocityTracker != null) {
+                if (velocityTracker != null && activePointerId != MotionEvent.INVALID_POINTER_ID) {
                     velocityTracker.computeCurrentVelocity(1000);
-                    vx = velocityTracker.getXVelocity();
+                    vx = velocityTracker.getXVelocity(activePointerId);
                 }
-                recycleTracker();
-                dragging = false;
+                float currentTx = sheet.getTranslationX();
+                reset();
                 float flingThreshold = 750f * density(sheet);
                 boolean fastDismiss = fromLeft ? (vx < -flingThreshold) : (vx > flingThreshold);
-                boolean farEnough = Math.abs(clampedDx) > w * 0.28f;
-                if (action == MotionEvent.ACTION_UP && (fastDismiss || farEnough)) {
+                boolean fastRebound = fromLeft ? (vx > flingThreshold) : (vx < -flingThreshold);
+                boolean farEnough = Math.abs(currentTx) > travel * 0.28f;
+                if (action == MotionEvent.ACTION_UP && !fastRebound && (fastDismiss || farEnough)) {
                     if (onCommitClose != null) onCommitClose.run();
                 } else {
-                    long dur = isReducedMotion(sheet.getContext()) ? DUR_REDUCED : DUR_ENTER;
-                    sheet.animate().translationX(0f).setDuration(dur).setInterpolator(EASE_OUT_EXPO).start();
-                    if (dim != null) dim.animate().alpha(1f).setDuration(dur).setInterpolator(EASE_OUT_EXPO).start();
-                    if (blur != null) blur.animate().alpha(1f).setDuration(dur).setInterpolator(EASE_OUT_EXPO).start();
+                    reboundToRest();
                 }
                 return true;
             }
             return false;
+        }
+
+        private void onSecondaryPointerUp(MotionEvent e) {
+            int pointerIndex = e.getActionIndex();
+            int pointerId = e.getPointerId(pointerIndex);
+            if (pointerId == activePointerId) {
+                int newIdx = pointerIndex == 0 ? 1 : 0;
+                if (newIdx < e.getPointerCount()) {
+                    activePointerId = e.getPointerId(newIdx);
+                    startTranslationX = sheet.getTranslationX();
+                    takeoverX = e.getX(newIdx);
+                    downX = e.getX(newIdx);
+                    downY = e.getY(newIdx);
+                } else {
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                }
+            }
+        }
+
+        private void reboundToRest() {
+            sheet.animate().cancel();
+            if (dim != null) dim.animate().cancel();
+            if (blur != null) blur.animate().cancel();
+            if (isReducedMotion(sheet.getContext())) {
+                sheet.setTranslationX(0f);
+                sheet.setAlpha(1f);
+                if (dim != null) dim.setAlpha(1f);
+                if (blur != null) blur.setAlpha(1f);
+                return;
+            }
+            sheet.animate().translationX(0f).alpha(1f).setDuration(DUR_ENTER).setInterpolator(EASE_OUT_EXPO).start();
+            if (dim != null) dim.animate().alpha(1f).setDuration(DUR_ENTER).setInterpolator(EASE_OUT_EXPO).start();
+            if (blur != null) blur.animate().alpha(1f).setDuration(DUR_ENTER).setInterpolator(EASE_OUT_EXPO).start();
         }
 
         private void recycleTracker() {
@@ -456,23 +641,23 @@ public final class HanMotion {
             }
         }
 
-        private static boolean isHorizontalControlAt(View root, float rawX, float rawY, float dx) {
-            if (root == null || root.getVisibility() != View.VISIBLE) return false;
-            int[] loc = new int[2];
-            root.getLocationOnScreen(loc);
-            if (rawX < loc[0] || rawX > loc[0] + root.getWidth()
-                    || rawY < loc[1] || rawY > loc[1] + root.getHeight()) {
-                return false;
+        private static boolean isInsideView(View v, float rawX, float rawY, int[] loc) {
+            if (v == null || v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) return false;
+            v.getLocationOnScreen(loc);
+            return rawX >= loc[0] && rawX <= loc[0] + v.getWidth()
+                && rawY >= loc[1] && rawY <= loc[1] + v.getHeight();
+        }
+
+        private static boolean isProtectedHorizontalControlAt(View root, float rawX, float rawY, int[] loc) {
+            if (!isInsideView(root, rawX, rawY, loc)) return false;
+            if (root instanceof SeekBar) return true;
+            if (root instanceof HorizontalScrollView) {
+                if (root.canScrollHorizontally(-1) || root.canScrollHorizontally(1)) return true;
             }
-            if (root instanceof android.widget.SeekBar) return true;
-            if (root instanceof android.widget.HorizontalScrollView) {
-                int dir = dx > 0f ? -1 : 1;
-                if (root.canScrollHorizontally(dir)) return true;
-            }
-            if (root instanceof android.view.ViewGroup) {
-                android.view.ViewGroup vg = (android.view.ViewGroup) root;
+            if (root instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) root;
                 for (int i = vg.getChildCount() - 1; i >= 0; i--) {
-                    if (isHorizontalControlAt(vg.getChildAt(i), rawX, rawY, dx)) return true;
+                    if (isProtectedHorizontalControlAt(vg.getChildAt(i), rawX, rawY, loc)) return true;
                 }
             }
             return false;
@@ -484,8 +669,13 @@ public final class HanMotion {
     /** Subtle spatial crossfade when switching tabs, filters, or wizard pages (never on same-tab refresh). */
     public static void animateContentSwitch(View container) {
         if (container == null) return;
-        boolean reduced = isReducedMotion(container.getContext());
         container.animate().cancel();
+        if (isSystemAnimationsDisabled(container.getContext())) {
+            container.setTranslationY(0f);
+            container.setAlpha(1f);
+            return;
+        }
+        boolean reduced = isReducedMotion(container.getContext());
         container.setAlpha(0f);
         if (reduced) {
             container.setTranslationY(0f);
@@ -501,50 +691,82 @@ public final class HanMotion {
         }
     }
 
-    // ───────────────────────── 5. Numeric Step Transition (Temperature / Counters) ─────────────────────────
+    // ───────────────────────── 5. Numeric Step Transition (Property-Scoped, Zero Press Collision) ─────────────────────────
 
     /**
      * Directional micro-roll for stepped numeric readouts (e.g., dual-zone AC 22° -> 23°).
-     * direction > 0 slides upward from below (warming/increment); direction < 0 slides downward from above (cooling/decrement).
+     * Uses a dedicated ObjectAnimator on translationY so press feedback on the same TextView never cancels it.
      */
-    public static void animateNumberStep(TextView tv, String nextText, int direction) {
+    public static void animateNumberStep(final TextView tv, String nextText, int direction) {
         if (tv == null) return;
         String safe = nextText != null ? nextText : "";
         CharSequence cur = tv.getText();
         if (cur != null && safe.contentEquals(cur)) return;
         tv.setText(safe);
-        boolean reduced = isReducedMotion(tv.getContext());
-        tv.animate().cancel();
-        if (reduced || direction == 0) {
+        cancelTaggedAnimator(tv, R.id.han_motion_step_anim);
+        if (isSystemAnimationsDisabled(tv.getContext()) || isReducedMotion(tv.getContext()) || direction == 0) {
             tv.setTranslationY(0f);
-            tv.setAlpha(0.72f);
-            tv.animate().alpha(1f).setDuration(DUR_REDUCED).setInterpolator(EASE_IN_OUT).start();
+            return;
+        }
+        float offset = (direction > 0 ? 7f : -7f) * density(tv);
+        tv.setTranslationY(offset);
+        ObjectAnimator anim = ObjectAnimator.ofFloat(tv, "translationY", offset, 0f);
+        anim.setDuration(DUR_CONTENT);
+        anim.setInterpolator(EASE_OUT_EXPO);
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) { tv.setTranslationY(0f); }
+            @Override public void onAnimationCancel(Animator animation) { tv.setTranslationY(0f); }
+        });
+        tv.setTag(R.id.han_motion_step_anim, anim);
+        anim.start();
+    }
+
+    // ───────────────────────── 6. Reveal / Insert / Dismiss (Interruptible) ─────────────────────────
+
+    /** Explicitly animates a newly inserted VISIBLE view (e.g. new chat bubble or safety card). */
+    public static void animateInsert(View v, float fromDyDp) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.setVisibility(View.VISIBLE);
+        if (isSystemAnimationsDisabled(v.getContext())) {
+            v.setAlpha(1f);
+            v.setTranslationY(0f);
+            return;
+        }
+        boolean reduced = isReducedMotion(v.getContext());
+        v.setAlpha(0f);
+        if (reduced) {
+            v.setTranslationY(0f);
+            v.animate().alpha(1f).setDuration(DUR_REDUCED).setInterpolator(EASE_IN_OUT).start();
         } else {
-            float offset = (direction > 0 ? 7f : -7f) * density(tv);
-            tv.setTranslationY(offset);
-            tv.setAlpha(0.35f);
-            tv.animate()
-                .translationY(0f)
+            v.setTranslationY(fromDyDp * density(v));
+            v.animate()
                 .alpha(1f)
-                .setDuration(DUR_CONTENT)
+                .translationY(0f)
+                .setDuration(DUR_ENTER)
                 .setInterpolator(EASE_OUT_EXPO)
                 .start();
         }
     }
 
-    // ───────────────────────── 6. Reveal / Dismiss (Interruptible) ─────────────────────────
-
+    /** Reveals a GONE/INVISIBLE view (or smoothly reverses an in-flight fadeSlideOut without flashing). */
     public static void fadeSlideIn(View v, float fromDyDp) {
         if (v == null) return;
-        boolean reduced = isReducedMotion(v.getContext());
+        boolean wasVisible = v.getVisibility() == View.VISIBLE;
         v.animate().cancel();
         v.setVisibility(View.VISIBLE);
+        if (isSystemAnimationsDisabled(v.getContext())) {
+            v.setTranslationY(0f);
+            v.setAlpha(1f);
+            return;
+        }
+        boolean reduced = isReducedMotion(v.getContext());
         if (reduced) {
             v.setTranslationY(0f);
-            v.setAlpha(0f);
+            if (!wasVisible) v.setAlpha(0f);
             v.animate().alpha(1f).setDuration(DUR_REDUCED).setInterpolator(EASE_IN_OUT).start();
         } else {
-            if (v.getAlpha() < 0.05f) {
+            if (!wasVisible) {
                 v.setTranslationY(fromDyDp * density(v));
                 v.setAlpha(0f);
             }
@@ -562,8 +784,11 @@ public final class HanMotion {
             if (onEnd != null) onEnd.run();
             return;
         }
-        if (v.getVisibility() != View.VISIBLE) {
+        if (v.getVisibility() != View.VISIBLE || isSystemAnimationsDisabled(v.getContext())) {
+            v.animate().cancel();
             v.setVisibility(View.GONE);
+            v.setTranslationY(0f);
+            v.setAlpha(1f);
             if (onEnd != null) onEnd.run();
             return;
         }
@@ -573,6 +798,7 @@ public final class HanMotion {
             public void run() {
                 v.setVisibility(View.GONE);
                 v.setTranslationY(0f);
+                v.setAlpha(1f);
                 if (onEnd != null) onEnd.run();
             }
         };
@@ -590,45 +816,41 @@ public final class HanMotion {
         }
     }
 
-    // ───────────────────────── 7. Icon Swap, Confirmation Pulse & Error Nudge ─────────────────────────
-
-    public static void animateIconSwap(final View v, final Runnable swapAction) {
-        if (v == null) {
-            if (swapAction != null) swapAction.run();
-            return;
-        }
-        boolean reduced = isReducedMotion(v.getContext());
-        v.animate().cancel();
-        if (reduced) {
-            if (swapAction != null) swapAction.run();
-            v.setAlpha(0.75f);
-            v.animate().alpha(1f).setDuration(DUR_REDUCED).setInterpolator(EASE_IN_OUT).start();
-            return;
-        }
-        v.animate().scaleX(0.84f).scaleY(0.84f).alpha(0.35f).setDuration(70L).setInterpolator(EASE_OUT_FAST)
-            .withEndAction(new Runnable() {
-                public void run() {
-                    if (swapAction != null) swapAction.run();
-                    v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(DUR_MICRO)
-                        .setInterpolator(SPRING_SNAPPY).start();
-                }
-            }).start();
-    }
+    // ───────────────────────── 7. Confirmation Pulse & Error Nudge (Property-Scoped) ─────────────────────────
 
     public static void pulseConfirm(final View v) {
         if (v == null || isReducedMotion(v.getContext())) return;
-        v.animate().cancel();
-        v.animate().scaleX(1.035f).scaleY(1.035f).setDuration(85L).setInterpolator(EASE_OUT_FAST)
-            .withEndAction(new Runnable() {
-                public void run() {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(SPRING_SNAPPY).start();
-                }
-            }).start();
+        cancelTaggedAnimator(v, R.id.han_motion_pulse_anim);
+        ObjectAnimator sxUp = ObjectAnimator.ofFloat(v, "scaleX", v.getScaleX(), 1.05f);
+        ObjectAnimator syUp = ObjectAnimator.ofFloat(v, "scaleY", v.getScaleY(), 1.05f);
+        AnimatorSet up = new AnimatorSet();
+        up.playTogether(sxUp, syUp);
+        up.setDuration(75L);
+        up.setInterpolator(EASE_OUT_FAST);
+
+        ObjectAnimator sxDn = ObjectAnimator.ofFloat(v, "scaleX", 1.05f, 1f);
+        ObjectAnimator syDn = ObjectAnimator.ofFloat(v, "scaleY", 1.05f, 1f);
+        AnimatorSet down = new AnimatorSet();
+        down.playTogether(sxDn, syDn);
+        down.setDuration(145L);
+        down.setInterpolator(SPRING_SNAPPY);
+
+        AnimatorSet seq = new AnimatorSet();
+        seq.playSequentially(up, down);
+        seq.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationCancel(Animator animation) {
+                v.setScaleX(1f);
+                v.setScaleY(1f);
+            }
+        });
+        v.setTag(R.id.han_motion_pulse_anim, seq);
+        seq.start();
     }
 
-    /** Restrained Apple-style horizontal error nudge for invalid/empty form input (no-op on Reduce Motion). */
+    /** Restrained Apple-style horizontal error nudge (single owned animator per view; no-op on Reduce Motion). */
     public static void shakeError(final View v) {
         if (v == null || isReducedMotion(v.getContext())) return;
+        cancelTaggedAnimator(v, R.id.han_motion_shake_anim);
         final float amp = 5f * density(v);
         ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
         va.setDuration(230L);
@@ -642,11 +864,10 @@ public final class HanMotion {
             }
         });
         va.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) { v.setTranslationX(0f); }
-            @Override
-            public void onAnimationCancel(Animator animation) { v.setTranslationX(0f); }
+            @Override public void onAnimationEnd(Animator animation) { v.setTranslationX(0f); }
+            @Override public void onAnimationCancel(Animator animation) { v.setTranslationX(0f); }
         });
+        v.setTag(R.id.han_motion_shake_anim, va);
         va.start();
     }
 

@@ -53,6 +53,8 @@ public class HanFloatingCapsuleService extends Service
     private static final String PREF_X = "capsule_pos_x";
     private static final String PREF_Y = "capsule_pos_y";
     private static volatile boolean serviceRunning = false;
+    private static volatile boolean hanSpaceForeground = false;
+    private static volatile HanFloatingCapsuleService activeInstance = null;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private WindowManager wm;
@@ -124,7 +126,7 @@ public class HanFloatingCapsuleService extends Service
         if (c == null) return;
         String safe = normalizeDisplayMode(mode);
         c.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit().putString(PREF_MODE, safe).apply();
-        if (isEnabled(c) && canDrawOverlay(c)) {
+        if (shouldAllowOverlayAttach(isEnabled(c), canDrawOverlay(c), hanSpaceForeground) && serviceRunning) {
             try {
                 Intent i = new Intent(c, HanFloatingCapsuleService.class);
                 i.setAction(ACTION_REFRESH);
@@ -150,8 +152,24 @@ public class HanFloatingCapsuleService extends Service
         try { return Settings.canDrawOverlays(c); } catch (Throwable ignored) { return false; }
     }
 
+    /** Authoritative foreground ownership invoked exclusively from HanSpaceActivity lifecycle. */
+    public static void setHanSpaceForeground(Context c, boolean foreground) {
+        hanSpaceForeground = foreground;
+        if (foreground) {
+            HanFloatingCapsuleService inst = activeInstance;
+            if (inst != null) {
+                inst.detachImmediatelyOnMain();
+            }
+            if (c != null) {
+                try { c.stopService(new Intent(c, HanFloatingCapsuleService.class)); } catch (Throwable ignored) { }
+            }
+        } else {
+            showIfAllowed(c);
+        }
+    }
+
     public static void showIfAllowed(Context c) {
-        if (c == null || !isEnabled(c) || !canDrawOverlay(c)) return;
+        if (c == null || !shouldAllowOverlayAttach(isEnabled(c), canDrawOverlay(c), hanSpaceForeground)) return;
         try {
             Intent i = new Intent(c, HanFloatingCapsuleService.class);
             i.setAction(ACTION_SHOW);
@@ -160,12 +178,33 @@ public class HanFloatingCapsuleService extends Service
     }
 
     public static void hide(Context c) {
-        if (c == null || !serviceRunning) return;
+        HanFloatingCapsuleService inst = activeInstance;
+        if (inst != null) {
+            inst.detachImmediatelyOnMain();
+        }
+        if (c == null) return;
         try {
-            Intent i = new Intent(c, HanFloatingCapsuleService.class);
-            i.setAction(ACTION_HIDE);
-            c.startService(i);
+            c.stopService(new Intent(c, HanFloatingCapsuleService.class));
         } catch (Throwable ignored) { }
+    }
+
+    /** Pure JVM-testable helper: floating overlay must never attach while HanSpace itself is foregrounded. */
+    public static boolean shouldAllowOverlayAttach(boolean enabled, boolean canDraw, boolean hanSpaceInForeground) {
+        return enabled && canDraw && !hanSpaceInForeground;
+    }
+
+    private void detachImmediatelyOnMain() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            detach();
+            stopSelf();
+        } else {
+            ui.post(new Runnable() {
+                public void run() {
+                    detach();
+                    stopSelf();
+                }
+            });
+        }
     }
 
     @Override
@@ -182,7 +221,7 @@ public class HanFloatingCapsuleService extends Service
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : ACTION_SHOW;
-        if (ACTION_HIDE.equals(action) || !isEnabled(this) || !canDrawOverlay(this)) {
+        if (ACTION_HIDE.equals(action) || !shouldAllowOverlayAttach(isEnabled(this), canDrawOverlay(this), hanSpaceForeground)) {
             detach();
             serviceRunning = false;
             stopSelf();
@@ -193,6 +232,7 @@ public class HanFloatingCapsuleService extends Service
             detach();
         }
         activeMode = desiredMode;
+        activeInstance = this;
         serviceRunning = true;
         attach();
         return START_STICKY;
@@ -200,6 +240,7 @@ public class HanFloatingCapsuleService extends Service
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         serviceRunning = false;
         detach();
         super.onDestroy();
@@ -235,6 +276,11 @@ public class HanFloatingCapsuleService extends Service
     }
 
     private void attach() {
+        if (!shouldAllowOverlayAttach(isEnabled(this), canDrawOverlay(this), hanSpaceForeground)) {
+            detach();
+            stopSelf();
+            return;
+        }
         if (attached) {
             BydHal.Snapshot s = BydHal.lastSnapshot();
             applyReverseVisibility(s);
