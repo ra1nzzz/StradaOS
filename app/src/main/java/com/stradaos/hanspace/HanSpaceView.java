@@ -192,7 +192,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         final SharedPreferences sp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         this.autoDriveLayout = sp.getBoolean(DshGoProviders.PREF_AUTO_DRIVE_LAYOUT, false);
         this.mapBackdrop = sp.getBoolean(PREF_MAP_BACKDROP, true);
-        this.demoCycle = BydHal.isDemoMode() ? 1 : 0;
+        this.demoCycle = BydHal.isDemoMode(c) ? 1 : 0;
         store.attachPersist(new CockpitLayoutSpec.LayoutStore.Persist() {
             public String load(String key) { return sp.getString(key, null); }
             public void save(String key, String value) { sp.edit().putString(key, value).apply(); }
@@ -521,6 +521,40 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
 
     public void setHost(Host host) { this.host = host; }
 
+    public void setPortrait(boolean portrait) {
+        if (this.portrait == portrait) return;
+        this.portrait = portrait;
+        stage.setPortrait(portrait);
+        post(new Runnable() { public void run() { updateMapPads(); } });
+    }
+
+    public void reloadPerfMode() {
+        if (released) return;
+        wallpaperView.reloadPerfMode();
+    }
+
+    public void applyThemePack(HanThemeWorkshop.ThemePack pack) {
+        if (released || pack == null) return;
+        this.accent = pack.accentColor | 0xFF000000;
+        applyAmbientColor(this.accent);
+        HanWallpaperView.saveMode(getContext(), pack.wallpaperMode);
+        wallpaperView.setMode(pack.wallpaperMode);
+        mapBackdrop = false;
+        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_MAP_BACKDROP, false).apply();
+        JSONObject patch = new JSONObject();
+        try {
+            patch.put("accent", pack.accentHex);
+            patch.put("glass_alpha", pack.glassAlpha);
+            patch.put("corner_radius_dp", pack.cornerRadiusDp);
+            patch.put("wallpaper_mode", pack.wallpaperMode);
+        } catch (Throwable ignored) { }
+        store.applyPatch(patch);
+        applyPalette();
+        syncBackdropVisibility();
+        refreshAll();
+    }
+
     public void attachMapView(View mapView) {
         if (this.liveMapRef == mapView) return;
         if (this.liveMapRef != null && this.liveMapRef.getParent() == glassStage) {
@@ -581,8 +615,19 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     }
 
     private void syncBackdropVisibility() {
-        boolean isLounge = CockpitLayoutSpec.PRESET_PARKED_LOUNGE.equals(store.getCurrent().presetId);
-        boolean showMap = mapBackdrop && liveMapRef != null && !isLounge;
+        CockpitLayoutSpec cur = store.getCurrent();
+        boolean isLounge = CockpitLayoutSpec.PRESET_PARKED_LOUNGE.equals(cur.presetId)
+            || CockpitLayoutSpec.PRESET_CAR_STAGE.equals(cur.presetId);
+        boolean hasMapWidget = false;
+        if (cur.columns != null) {
+            for (int ci = 0; ci < cur.columns.size(); ci++) {
+                java.util.List<CockpitLayoutSpec.WidgetSpec> ws = cur.columns.get(ci).widgets;
+                for (int wi = 0; wi < ws.size(); wi++) {
+                    if ("amap_nav".equals(ws.get(wi).type)) hasMapWidget = true;
+                }
+            }
+        }
+        boolean showMap = mapBackdrop && liveMapRef != null && !isLounge && hasMapWidget;
         if (liveMapRef != null) {
             liveMapRef.setVisibility(showMap ? VISIBLE : GONE);
         }
@@ -665,14 +710,19 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     }
 
     public void updateNavHud(String arrow, String dist, String street, String eta, int speedLimit) {
+        updateNavHudRich(null, arrow, dist, street, eta, speedLimit);
+    }
+
+    public void updateNavHudRich(ChinaCarNav.HudState rich, String arrow, String dist, String street, String eta, int speedLimit) {
         boolean nowNav = (street != null && street.trim().length() > 0)
             || (dist != null && dist.trim().length() > 0)
-            || (eta != null && eta.trim().length() > 0);
+            || (eta != null && eta.trim().length() > 0)
+            || (rich != null && rich.navigating);
         if (shouldExpandOnNavTransition(prevNavActive, nowNav)) {
             onNavigationStartedInternal();
         }
         prevNavActive = nowNav;
-        mapCard.updateHud(arrow, dist, street, eta, speedLimit);
+        mapCard.updateHudRich(rich, arrow, dist, street, eta, speedLimit);
     }
 
     public void refreshAll() {
@@ -716,7 +766,9 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         }
         if (HanFloatingCapsuleService.isEnabled(c)) {
             if (feat.length() > 0) feat.append("·");
-            feat.append("胶囊");
+            String fm = HanFloatingCapsuleService.getDisplayMode(c);
+            feat.append(HanFloatingCapsuleService.MODE_LYRICS_BAR.equals(fm) ? "悬浮词"
+                : HanFloatingCapsuleService.MODE_ASSISTIVE_BALL.equals(fm) ? "小白点" : "胶囊");
         }
         if (feat.length() > 0) {
             featCapTv.setText(feat.toString());
@@ -725,7 +777,9 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             featCapTv.setVisibility(GONE);
         }
         aiCard.refreshChannelPill();
-        if (!BydHal.isDemoMode()) demoCycle = 0;
+        boolean dmOn = BydHal.isDemoMode(getContext());
+        if (!dmOn) demoCycle = 0;
+        else if (demoCycle == 0) demoCycle = 1;
         stage.refreshTelemetryWidgets(lastSnap, safeLedger(), lastWx, null);
     }
 
@@ -825,7 +879,34 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void onReloadVoiceSettings() { aiCard.reloadVoiceSettings(); }
             public void onOpenWakeCustomizer() { aiCard.openWakeCustomizerDialog(); }
             public void onRunInternalSearch(String query) { if (host != null) host.onRunInternalSearch(query); }
+            public void onOpenCardStudio() { openCardStudio(); }
+            public void onOpenToolbox() { openToolbox(); }
         };
+    }
+
+    private HanCardStudioSheet.StudioHost buildStudioHost() {
+        return new HanCardStudioSheet.StudioHost() {
+            public void onSelectMapBackdrop(boolean mapOn) {
+                mapBackdrop = mapOn;
+                getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_MAP_BACKDROP, mapOn).apply();
+                syncBackdropVisibility();
+            }
+            public void onApplyWallpaperMode(String mode) { applyWallpaperMode(mode); }
+            public void onPickCustomWallpaperImage() { if (host != null) host.onPickCustomWallpaperImage(); }
+            public void onPickCustomWallpaperVideo() { if (host != null) host.onPickCustomWallpaperVideo(); }
+            public void onApplyThemePack(HanThemeWorkshop.ThemePack pack) { applyThemePack(pack); }
+            public void onPerfModeChanged(String perfMode) { reloadPerfMode(); }
+            public void onRefreshAll() { refreshAll(); }
+        };
+    }
+
+    public void openCardStudio() {
+        HanCardStudioSheet.openCardStudio(getContext(), light, buildStudioHost());
+    }
+
+    public void openToolbox() {
+        HanCardStudioSheet.openToolboxSheet(getContext(), light, buildStudioHost());
     }
 
     private void openControlCenter() {
@@ -894,43 +975,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     }
 
     public void openWallpaperPicker() {
-        final int liveCount = 4;
-        final int mirageCount = Mirage.WALLS.length;
-        final String[] labels = new String[liveCount + mirageCount + 3];
-        final String[] modes = new String[liveCount + mirageCount + 3];
-        labels[0] = "🗺 全屏高德实时地图（方案 A 默认）"; modes[0] = "__MAP__";
-        labels[1] = "🌊 深海鲸光极光（动态 60fps）"; modes[1] = HanWallpaperView.MODE_LIVE_OCEAN;
-        labels[2] = "✨ 星海流光粒子（动态 60fps）"; modes[2] = HanWallpaperView.MODE_LIVE_STARLIGHT;
-        labels[3] = "🌃 雨夜霓虹倒影（动态 60fps）"; modes[3] = HanWallpaperView.MODE_LIVE_RAIN_NEON;
-        labels[4] = "🌅 晨曦流云（动态 60fps）"; modes[4] = HanWallpaperView.MODE_LIVE_DAWN;
-        for (int i = 0; i < mirageCount; i++) {
-            labels[5 + i] = "🖼 高清壁纸 · " + Mirage.WALL_NAMES[i];
-            modes[5 + i] = "mirage:" + Mirage.WALLS[i];
-        }
-        labels[5 + mirageCount] = "📷 选本地图片（自定义壁纸）"; modes[5 + mirageCount] = "__PICK_IMAGE__";
-        labels[6 + mirageCount] = "🎬 选本地视频壁纸（静音循环）"; modes[6 + mirageCount] = "__PICK_VIDEO__";
-
-        new AlertDialog.Builder(getContext())
-            .setTitle("选择背景与动态壁纸")
-            .setItems(labels, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int which) {
-                    String m = modes[which];
-                    if ("__MAP__".equals(m)) {
-                        mapBackdrop = true;
-                        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
-                            .edit().putBoolean(PREF_MAP_BACKDROP, true).apply();
-                        syncBackdropVisibility();
-                    } else if ("__PICK_IMAGE__".equals(m)) {
-                        if (host != null) host.onPickCustomWallpaperImage();
-                    } else if ("__PICK_VIDEO__".equals(m)) {
-                        if (host != null) host.onPickCustomWallpaperVideo();
-                    } else {
-                        applyWallpaperMode(m);
-                    }
-                }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+        HanCardStudioSheet.openWallpaperAndThemeSheet(getContext(), light, mapBackdrop, buildStudioHost());
     }
 
     private void showPresetMenu() {

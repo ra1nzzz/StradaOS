@@ -105,7 +105,6 @@ public class HanAiPilotCard extends LinearLayout {
     private final HanDockIcons.VoiceWaveView voiceWave;
     private final ScrollView chatScroll;
     private final LinearLayout chatList;
-    private final TextView tapHintTv;
 
     private final List<ChatEntry> entries = new ArrayList<ChatEntry>();
     private DshGoVoiceEngine voiceEngine;
@@ -193,44 +192,33 @@ public class HanAiPilotCard extends LinearLayout {
             }
         });
         FrameLayout.LayoutParams avImgLp = new FrameLayout.LayoutParams(-1, -1);
-        avImgLp.bottomMargin = px(12);
+        avImgLp.bottomMargin = px(18);
         avatarStage.addView(avatarView, avImgLp);
 
         voiceWave = new HanDockIcons.VoiceWaveView(c);
         voiceWave.setAccentColor(HanSpace.SAPPHIRE);
-        avatarStage.addView(voiceWave, new FrameLayout.LayoutParams(-1, px(44), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        avatarStage.addView(voiceWave, new FrameLayout.LayoutParams(-1, px(54), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
-        LayoutParams avLp = new LayoutParams(-1, 0, 0.63f);
+        LayoutParams avLp = new LayoutParams(-1, 0, 0.70f);
         avLp.topMargin = px(2);
         addView(avatarStage, avLp);
 
-        // ── Clean Floating Pill Chat Zone (~37%, tap opens Fluid Glass compose & quick chips) ──
+        // ── Clean Floating Pill Chat Zone (~30%, centered rhythm below arc like Concept A) ──
         chatScroll = new ScrollView(c);
         chatScroll.setVerticalScrollBarEnabled(false);
         chatScroll.setFillViewport(true);
         chatList = new LinearLayout(c);
         chatList.setOrientation(VERTICAL);
-        chatList.setGravity(Gravity.BOTTOM);
-        chatList.setPadding(px(2), px(4), px(2), px(2));
+        chatList.setGravity(Gravity.CENTER_VERTICAL);
+        chatList.setPadding(px(2), px(4), px(2), px(4));
         chatList.setOnClickListener(new OnClickListener() {
             public void onClick(View v) { openComposeSheet(); }
         });
         chatScroll.addView(chatList, new FrameLayout.LayoutParams(-1, -2));
 
-        LayoutParams scLp = new LayoutParams(-1, 0, 0.37f);
-        scLp.topMargin = px(2);
+        LayoutParams scLp = new LayoutParams(-1, 0, 0.30f);
+        scLp.topMargin = px(4);
         addView(chatScroll, scLp);
-
-        // Whisper-subtle single-line tap hint (zero visual clutter)
-        tapHintTv = tv("轻点对话输入文字或快捷控车", 9.5f, HanSpace.textMuted(light), false);
-        tapHintTv.setGravity(Gravity.CENTER);
-        tapHintTv.setSingleLine(true);
-        tapHintTv.setAlpha(0.72f);
-        tapHintTv.setPadding(0, px(4), 0, 0);
-        tapHintTv.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) { openComposeSheet(); }
-        });
-        addView(tapHintTv, new LayoutParams(-1, -2));
 
         if (whalePersona) {
             entries.add(new ChatEntry(false, "主人好呀，空调、导航、音乐都可以直接吩咐我～"));
@@ -248,31 +236,33 @@ public class HanAiPilotCard extends LinearLayout {
         final HanModalSheet sheet = new HanModalSheet(
             c, whalePersona ? "与大肥鱼对话" : "DSHGO 指令输入", "输入指令或一键快捷控车", light, 0.54f, 0.66f);
 
-        // 1. Live Shizuku / HAL channel banner (1 tap to Settings Tab 0)
+        // 1. Live Shizuku / HAL channel banner (semantic status dot, zero emoji)
         String chLabel;
-        int chBg;
-        int chStroke;
+        int chDotCol;
         if (BydHal.isDemoMode(c)) {
-            chLabel = "🧪 演示沙盒 · 离线/语音控车就绪（点此设置）";
-            chBg = light ? 0x22D97706 : 0x2EF59E0B;
-            chStroke = 0x55F59E0B;
+            chLabel = "演示沙盒 · 离线与语音控车就绪（点此设置）";
+            chDotCol = HanDesignTokens.STATUS_WARN;
         } else if (BydAutoServiceClient.isConnected()) {
-            chLabel = "🟢 Shizuku 直连 · 实车控车就绪";
-            chBg = light ? 0x20059669 : 0x2E10B981;
-            chStroke = 0x552CE6B3;
+            chLabel = "Shizuku 直连 · 实车控车就绪";
+            chDotCol = HanDesignTokens.STATUS_OK;
         } else if (BydShizukuBridge.isReady(c)) {
-            chLabel = "🔵 Shizuku 已授权 · 发送指令自动直连";
-            chBg = light ? 0x200A84FF : 0x2E38BDF8;
-            chStroke = 0x5538BDF8;
+            chLabel = "Shizuku 已授权 · 发送指令自动直连";
+            chDotCol = HanDesignTokens.STATUS_INFO;
         } else {
-            chLabel = "🟡 当前受限只读 · 点此连接 Shizuku 控空调 ▸";
-            chBg = light ? 0x22D97706 : 0x2EEAB308;
-            chStroke = 0x55FACC15;
+            chLabel = "当前受限只读 · 点此连接 Shizuku 控空调";
+            chDotCol = HanDesignTokens.STATUS_WARN;
         }
-        TextView chTv = tv(chLabel, 11.5f, HanSpace.textPrimary(light), true);
-        chTv.setPadding(px(12), px(9), px(12), px(9));
-        chTv.setBackground(round(chBg, 14, chStroke));
-        chTv.setOnClickListener(new OnClickListener() {
+        LinearLayout chRow = new LinearLayout(c);
+        chRow.setOrientation(HORIZONTAL);
+        chRow.setGravity(Gravity.CENTER_VERTICAL);
+        chRow.setPadding(px(14), px(10), px(14), px(10));
+        chRow.setBackground(round(HanDesignTokens.surfaceCard(light), 14, HanDesignTokens.hairline(light)));
+        chRow.addView(HanDesignTokens.statusDot(c, chDotCol, px(7)), new LinearLayout.LayoutParams(px(7), px(7)));
+        TextView chTv = tv(chLabel, 12f, HanDesignTokens.textPrimary(light), true);
+        LinearLayout.LayoutParams chtLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        chtLp.leftMargin = px(8);
+        chRow.addView(chTv, chtLp);
+        chRow.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 if (host != null) host.onOpenChannelSettings();
@@ -280,7 +270,7 @@ public class HanAiPilotCard extends LinearLayout {
         });
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(-1, -2);
         chLp.bottomMargin = px(12);
-        sheet.getBody().addView(chTv, chLp);
+        sheet.getBody().addView(chRow, chLp);
 
         // 2. Quick-command 2-row grid
         for (int row = 0; row < 2; row++) {
@@ -343,8 +333,8 @@ public class HanAiPilotCard extends LinearLayout {
 
         TextView sendBtn = tv("发送", 12.5f, 0xFFFFFFFF, true);
         sendBtn.setGravity(Gravity.CENTER);
-        sendBtn.setBackground(round(HanSpace.SAPPHIRE, 12, 0));
-        sendBtn.setPadding(px(14), px(8), px(14), px(8));
+        sendBtn.setBackground(round(HanDesignTokens.ACCENT_PRIMARY, 12, 0));
+        sendBtn.setPadding(px(16), px(9), px(16), px(9));
         sendBtn.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 String q = et.getText() != null ? et.getText().toString().trim() : "";
@@ -354,21 +344,21 @@ public class HanAiPilotCard extends LinearLayout {
                 }
             }
         });
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-2, -2);
-        sblp.leftMargin = px(6);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-2, px(40));
+        sblp.leftMargin = px(8);
         bar.addView(sendBtn, sblp);
 
-        TextView voiceBtn = tv("语音", 12.5f, HanSpace.textPrimary(light), true);
+        TextView voiceBtn = tv("语音", 12.5f, HanDesignTokens.textPrimary(light), true);
         voiceBtn.setGravity(Gravity.CENTER);
-        voiceBtn.setBackground(round(light ? 0x180F235E : 0x26FFFFFF, 12, HanSpace.glassRim(light)));
-        voiceBtn.setPadding(px(12), px(8), px(12), px(8));
+        voiceBtn.setBackground(round(HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        voiceBtn.setPadding(px(14), px(9), px(14), px(9));
         voiceBtn.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 toggleVoice();
             }
         });
-        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(-2, px(40));
         vblp.leftMargin = px(6);
         bar.addView(voiceBtn, vblp);
 
@@ -426,18 +416,34 @@ public class HanAiPilotCard extends LinearLayout {
     }
 
     public void openStyleMenu() {
+        final HanModalSheet sheet = new HanModalSheet(getContext(), "大肥鱼形象与互动",
+            "切换立绘风格、自定义图片或互动彩蛋", light, 0.50f, 0.62f);
+        final HanDockIcons.IconKind[] icons = {
+            HanDockIcons.IconKind.PALETTE,
+            HanDockIcons.IconKind.STAR,
+            HanDockIcons.IconKind.LAYERS,
+            HanDockIcons.IconKind.HEART,
+            HanDockIcons.IconKind.BOLT,
+            HanDockIcons.IconKind.EXPAND
+        };
         final String[] items = {
             "二次元半身立绘（默认）",
-            "Q版大肥鱼（DSH 15套动画）",
-            "导入自定义图片",
-            "🍗 投喂大肥鱼",
-            "🎾 陪大肥鱼玩耍",
-            "展开完整对话面板"
+            "Q版大肥鱼（15 套动态精灵）",
+            "导入自定义形象图片",
+            "投喂大肥鱼",
+            "陪大肥鱼玩耍",
+            "展开完整智能对话面板"
         };
-        new AlertDialog.Builder(getContext())
-            .setTitle("大肥鱼形象与互动")
-            .setItems(items, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
+        for (int i = 0; i < items.length; i++) {
+            final int w = i;
+            LinearLayout row = HanModalSheet.iconPill(getContext(), icons[i], items[i],
+                HanDesignTokens.surfaceCard(light), HanDesignTokens.textPrimary(light),
+                HanDesignTokens.hairline(light), 13.5f);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(sheet.px(48));
+            row.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) {
+                    sheet.dismiss();
                     if (w == 0) saveAndApplyAvatarStyle(WhaleGirlAvatarView.MODE_PORTRAIT);
                     else if (w == 1) saveAndApplyAvatarStyle(WhaleGirlAvatarView.MODE_CHIBI);
                     else if (w == 2) { if (host != null) host.onPickCustomAvatarImage(); }
@@ -453,9 +459,10 @@ public class HanAiPilotCard extends LinearLayout {
                         host.onExpandFullPanel();
                     }
                 }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+            });
+            sheet.addSection(row, i == 0 ? 0 : 8);
+        }
+        sheet.show();
     }
 
     private void saveAndApplyAvatarStyle(String style) {
@@ -790,7 +797,7 @@ public class HanAiPilotCard extends LinearLayout {
                             speakingActive = false;
                             activeRealtimeReply = null;
                             avatarView.setSyntheticSpeaking(false);
-                            updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, realtimeActive ? "🟢 实时倾听" : "倾听中…");
+                            updateStateUi(WhaleAvatarEngine.AvatarState.LISTENING, realtimeActive ? "实时倾听中" : "倾听中…");
                         }
                     });
                 }
@@ -822,7 +829,7 @@ public class HanAiPilotCard extends LinearLayout {
                             } else {
                                 int mm = elapsedSec / 60;
                                 int ss = elapsedSec % 60;
-                                subHeaderTv.setText(String.format(Locale.US, "🟢 实时通话 %02d:%02d", mm, ss));
+                                subHeaderTv.setText(String.format(Locale.US, "实时通话 %02d:%02d", mm, ss));
                                 subHeaderTv.setTextColor(0xFF2CE6B3);
                                 emitOrb(0.28f, "realtime");
                             }
@@ -874,7 +881,7 @@ public class HanAiPilotCard extends LinearLayout {
                         public void run() {
                             realtimeActive = false;
                             activeRealtimeReply = null;
-                            subHeaderTv.setText("🎙 本地ASR降级");
+                            subHeaderTv.setText("本地语音降级");
                             subHeaderTv.setTextColor(0xFFF6C344);
                             emitOrb(0f, "idle");
                             if (reason != null && reason.length() > 0) {
@@ -1179,7 +1186,7 @@ public class HanAiPilotCard extends LinearLayout {
                 : HanSpace.blendAlpha(HanSpace.SAPPHIRE, light ? 0.38f : 0.62f);
             bubble.setBackground(round(bg, 15, stroke));
             if (e.reasoning != null && e.reasoning.length() > 0) {
-                TextView rTv = tv("💭 " + (e.reasoning.length() > 42 ? e.reasoning.substring(0, 42) + "…" : e.reasoning),
+                TextView rTv = tv("思考 · " + (e.reasoning.length() > 42 ? e.reasoning.substring(0, 42) + "…" : e.reasoning),
                     9.5f, HanSpace.textMuted(light), false);
                 rTv.setSingleLine(true);
                 rTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -1262,7 +1269,6 @@ public class HanAiPilotCard extends LinearLayout {
     private void applyPalette() {
         subHeaderTv.setTextColor(HanSpace.textSecondary(light));
         titleHeaderTv.setTextColor(HanSpace.textPrimary(light));
-        tapHintTv.setTextColor(HanSpace.textMuted(light));
         styleCornerIcons();
     }
 

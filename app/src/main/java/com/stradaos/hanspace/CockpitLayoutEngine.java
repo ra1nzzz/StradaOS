@@ -72,6 +72,7 @@ public class CockpitLayoutEngine extends FrameLayout {
     private LinearLayout trBarsRow;
     private TextView snHealthTv, snArmTv, snCountTv;
     private TextView wlClockTv, wlDateTv, wlTempTv, wlDescTv, wlAqiTv, wlLunarTv;
+    private HanCarModelView carModelView;
 
     public CockpitLayoutEngine(Context c, float scale, boolean portrait,
                                HanAiPilotCard aiCard, HanMapCard mapCard, HanMusicLyricsView musicCard) {
@@ -153,6 +154,7 @@ public class CockpitLayoutEngine extends FrameLayout {
 
     public void setAccentColor(int accent) {
         this.accent = accent | 0xFF000000;
+        if (carModelView != null) carModelView.setAccentColor(this.accent);
     }
 
     public CockpitLayoutSpec getCurrentSpec() {
@@ -201,6 +203,7 @@ public class CockpitLayoutEngine extends FrameLayout {
                         View wv = wrapInGlassIfNeeded(ws.type, raw, radiusDp, gAlpha, effAccent, floating);
                         int hDp = "ai_pilot".equals(ws.type) ? 430
                             : "amap_nav".equals(ws.type) ? 300
+                            : "han_car_model".equals(ws.type) ? 360
                             : "music_lyrics".equals(ws.type) ? 330
                             : "spacer".equals(ws.type) ? 140
                             : "weather_lunar".equals(ws.type) ? 200
@@ -268,7 +271,8 @@ public class CockpitLayoutEngine extends FrameLayout {
         for (int ci = 0; ci < spec.columns.size(); ci++) {
             List<CockpitLayoutSpec.WidgetSpec> ws = spec.columns.get(ci).widgets;
             for (int wi = 0; wi < ws.size(); wi++) {
-                if ("amap_nav".equals(ws.get(wi).type) || "spacer".equals(ws.get(wi).type)) return ci;
+                String t = ws.get(wi).type;
+                if ("amap_nav".equals(t) || "spacer".equals(t) || "han_car_model".equals(t)) return ci;
             }
         }
         return spec.columns.size() / 2;
@@ -322,6 +326,10 @@ public class CockpitLayoutEngine extends FrameLayout {
         this.lastLunar = lunar;
 
         if (s != null) {
+            if (carModelView != null) {
+                carModelView.setSnapshot(s);
+                carModelView.setPaintId(HanCarModelView.loadSavedPaint(getContext()));
+            }
             if (vtSocTv != null) vtSocTv.setText(s.socPct != null ? s.socPct + "%" : "—");
             if (vtEvTv != null) vtEvTv.setText(s.evRangeKm != null ? s.evRangeKm + " km" : "—");
             if (vtFuelTv != null) vtFuelTv.setText(s.fuelRangeKm != null ? s.fuelRangeKm + " km" : "—");
@@ -420,6 +428,19 @@ public class CockpitLayoutEngine extends FrameLayout {
         if ("amap_nav".equals(type) && mapCard != null) return mapCard;
         if ("music_lyrics".equals(type) && musicCard != null) return musicCard;
 
+        if ("han_car_model".equals(type)) {
+            HanCarModelView cm = new HanCarModelView(getContext());
+            cm.setLightMode(light);
+            cm.setAccentColor(effAccent);
+            cm.setSnapshot(lastSnap);
+            cm.setHost(new HanCarModelView.Host() {
+                public void onOpenCockpit() { if (host != null) host.onOpenBydCockpit(); }
+                public void onActuation() { if (host != null) host.onActuation(); }
+            });
+            carModelView = cm;
+            return cm;
+        }
+
         if ("spacer".equals(type)) {
             FrameLayout sp = new FrameLayout(getContext());
             sp.setBackgroundColor(0x00000000);
@@ -435,7 +456,7 @@ public class CockpitLayoutEngine extends FrameLayout {
                 }
             });
             if (CockpitLayoutSpec.PRESET_PARKED_LOUNGE.equals(currentSpec.presetId)) {
-                TextView hint = tv("✦ 长按切换动态壁纸", 11, light ? 0xCC0E1D3B : 0xCCF2F7FF, true);
+                TextView hint = tv("长按切换动态壁纸", 11, light ? 0xCC0E1D3B : 0xCCF2F7FF, true);
                 hint.setPadding(px(14), px(7), px(14), px(7));
                 hint.setBackground(round(HanSpace.pill(light), 16, HanSpace.pillEdge(light)));
                 FrameLayout.LayoutParams hLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -574,17 +595,39 @@ public class CockpitLayoutEngine extends FrameLayout {
         }
 
         if ("quick_apps".equals(type)) {
-            String[] labels = {"360°全景", "车控舱", "高德", "汽水音乐", "手机互联", "全部应用"};
+            final List<String> favPkgs = HanThemeWorkshop.getFavoriteApps(c);
+            final android.content.pm.PackageManager pm = c.getPackageManager();
+            String[] defLabels = {"360°全景", "车控舱", "高德", "汽水音乐", "手机互联", "全部应用"};
             for (int row = 0; row < 2; row++) {
                 LinearLayout lr = new LinearLayout(c);
                 for (int col = 0; col < 3; col++) {
                     final int idx = row * 3 + col;
-                    TextView b = tv(labels[idx], 11, HanSpace.textPrimary(light), true);
+                    final String favPkg = (idx < favPkgs.size() && idx < 4) ? favPkgs.get(idx) : null;
+                    String btnLabel = defLabels[idx];
+                    if (favPkg != null) {
+                        try {
+                            android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(favPkg, 0);
+                            CharSequence cs = pm.getApplicationLabel(ai);
+                            if (cs != null && cs.length() > 0) btnLabel = cs.toString();
+                        } catch (Throwable ignored) { }
+                    }
+                    TextView b = tv(btnLabel, 11, HanSpace.textPrimary(light), true);
+                    b.setSingleLine(true);
+                    b.setEllipsize(TextUtils.TruncateAt.END);
                     b.setGravity(Gravity.CENTER);
                     b.setPadding(px(4), px(8), px(4), px(8));
                     b.setBackground(round(HanSpace.pill(light), 10, HanSpace.pillEdge(light)));
                     b.setOnClickListener(new OnClickListener() {
                         public void onClick(View v) {
+                            if (favPkg != null) {
+                                try {
+                                    android.content.Intent li = pm.getLaunchIntentForPackage(favPkg);
+                                    if (li != null) {
+                                        c.startActivity(li.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                                        return;
+                                    }
+                                } catch (Throwable ignored) { }
+                            }
                             if (host == null) return;
                             if (idx == 0) host.onOpen360();
                             else if (idx == 1) host.onOpenBydCockpit();
@@ -729,6 +772,7 @@ public class CockpitLayoutEngine extends FrameLayout {
         trBarsRow = null;
         snHealthTv = snArmTv = snCountTv = null;
         wlClockTv = wlDateTv = wlTempTv = wlDescTv = wlAqiTv = wlLunarTv = null;
+        carModelView = null;
     }
 
     private static void detachPersistent(View v) {
@@ -744,6 +788,7 @@ public class CockpitLayoutEngine extends FrameLayout {
         if ("sentry_12v".equals(type)) return "12V 护电与本地哨兵";
         if ("weather_lunar".equals(type)) return "天气 AQI 与农历";
         if ("quick_apps".equals(type)) return "快捷应用";
+        if ("han_car_model".equals(type)) return "比亚迪汉 DM-i 交互车模";
         return "动态自定义卡片";
     }
 

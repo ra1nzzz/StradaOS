@@ -20,8 +20,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * Reusable Fluid Glass modal sheet matching HanSpace 3.1 Concept A palette.
- * Replaces raw grey Android AlertDialogs and legacy StradaOS screens.
+ * HanSpace 3.3 Obsidian-Graphite / Alabaster Automotive Modal Sheet.
+ *
+ * Features:
+ * - Neutral Obsidian-Graphite dark surface (#F212151C) / Alabaster light surface (#F7F8FAFD)
+ * - Whisper-subtle hairline frame (replaces harsh glowing cyan borders)
+ * - 44dp vector close icon button (replaces text "关闭")
+ * - Optional Android expanded-width Left Navigation Rail on landscape screens (1920x1080)
+ * - Tonal elevation section cards with >=48dp automotive touch-target factories
  * Strict Java 8 / minSdk 16 compatible.
  */
 public final class HanModalSheet {
@@ -30,10 +36,14 @@ public final class HanModalSheet {
     private final Context ctx;
     private final float d;
     private final boolean light;
+    private final boolean landscape;
     private final LinearLayout headerRow;
     private final TextView titleTv;
     private final TextView subTv;
     private final LinearLayout topArea;
+    private final LinearLayout contentSplit;
+    private final LinearLayout leftRail;
+    private final View railDivider;
     private final ScrollView scrollView;
     private final LinearLayout body;
 
@@ -45,6 +55,7 @@ public final class HanModalSheet {
         this.d = dm != null && dm.density > 0f ? dm.density : 1f;
         int screenW = dm != null ? dm.widthPixels : 1280;
         int screenH = dm != null ? dm.heightPixels : 720;
+        this.landscape = screenW >= screenH;
 
         dialog = new Dialog(context);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -52,18 +63,18 @@ public final class HanModalSheet {
         if (win != null) {
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            win.setDimAmount(light ? 0.35f : 0.62f);
+            win.setDimAmount(light ? 0.34f : 0.64f);
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
 
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(px(20), px(16), px(20), px(16));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(light ? 0xF2EEF4FC : 0xEB0B172B);
-        bg.setCornerRadius(px(24));
-        bg.setStroke(Math.max(1, px(1)), light ? 0x260F235E : 0x4488CCFF);
-        card.setBackground(bg);
+        card.setPadding(px(22), px(18), px(22), px(18));
+        card.setBackground(HanDesignTokens.roundRectPx(
+            HanDesignTokens.surfaceSheet(light),
+            px(HanDesignTokens.RADIUS_SHEET),
+            HanDesignTokens.hairlineStrong(light),
+            Math.max(1, px(1))));
 
         // Header
         headerRow = new LinearLayout(context);
@@ -72,26 +83,32 @@ public final class HanModalSheet {
 
         LinearLayout titles = new LinearLayout(context);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titleTv = tv(context, title != null ? title : "", 18, light ? 0xFF0E1D3B : 0xFFFFFFFF, true);
+        titleTv = tv(context, title != null ? title : "", 19, HanDesignTokens.textPrimary(light), true);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(titleTv);
 
-        subTv = tv(context, subtitle != null ? subtitle : "", 11.5f, light ? 0xFF4D6485 : 0xB8CFE6FF, false);
+        subTv = tv(context, subtitle != null ? subtitle : "", 12f, HanDesignTokens.textSecondary(light), false);
         subTv.setSingleLine(true);
         subTv.setEllipsize(TextUtils.TruncateAt.END);
         if (subtitle == null || subtitle.length() == 0) subTv.setVisibility(View.GONE);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
-        slp.topMargin = px(2);
+        slp.topMargin = px(3);
         titles.addView(subTv, slp);
         headerRow.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView closeBtn = pill(context, "关闭", light ? 0x160F235E : 0x24FFFFFF, light ? 0xFF0E1D3B : 0xFFFFFFFF, 12);
+        // Clean 44dp circular vector Close button (replaces text pill)
+        FrameLayout closeBtn = new FrameLayout(context);
+        closeBtn.setContentDescription("关闭");
+        closeBtn.setBackground(roundBg(context, HanDesignTokens.surfaceControl(light), 22, HanDesignTokens.hairline(light)));
+        HanDockIcons.IconView closeIc = new HanDockIcons.IconView(context, HanDockIcons.IconKind.CLOSE, HanDesignTokens.textPrimary(light));
+        closeIc.setStrokeDp(1.9f);
+        closeBtn.addView(closeIc, new FrameLayout.LayoutParams(px(18), px(18), Gravity.CENTER));
         closeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { dismiss(); }
         });
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, px(36));
-        clp.leftMargin = px(12);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(px(44), px(44));
+        clp.leftMargin = px(14);
         headerRow.addView(closeBtn, clp);
         card.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -102,37 +119,65 @@ public final class HanModalSheet {
         card.addView(topArea, talp);
 
         View div = new View(context);
-        div.setBackgroundColor(light ? 0x1A0F235E : 0x24FFFFFF);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, px(0.8f)));
-        dlp.topMargin = px(8);
-        dlp.bottomMargin = px(8);
+        div.setBackgroundColor(HanDesignTokens.divider(light));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, px(1)));
+        dlp.topMargin = px(10);
+        dlp.bottomMargin = px(10);
         card.addView(div, dlp);
+
+        // Optional landscape Left Navigation Rail + main ScrollView split
+        contentSplit = new LinearLayout(context);
+        contentSplit.setOrientation(LinearLayout.HORIZONTAL);
+
+        leftRail = new LinearLayout(context);
+        leftRail.setOrientation(LinearLayout.VERTICAL);
+        leftRail.setPadding(px(6), px(6), px(6), px(6));
+        leftRail.setBackground(roundBg(context, HanDesignTokens.surfaceRail(light), 16, HanDesignTokens.hairline(light)));
+        leftRail.setVisibility(View.GONE);
+        contentSplit.addView(leftRail, new LinearLayout.LayoutParams(px(184), -1));
+
+        railDivider = new View(context);
+        railDivider.setVisibility(View.GONE);
+        contentSplit.addView(railDivider, new LinearLayout.LayoutParams(px(14), -1));
 
         scrollView = new ScrollView(context);
         scrollView.setVerticalScrollBarEnabled(false);
         body = new LinearLayout(context);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(0, px(2), 0, px(12));
+        body.setPadding(0, px(2), 0, px(14));
         scrollView.addView(body, new FrameLayout.LayoutParams(-1, -2));
-        card.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        contentSplit.addView(scrollView, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        int w = Math.min(screenW - px(28), Math.max(px(340), Math.round(screenW * widthFraction)));
-        int h = Math.min(screenH - px(28), Math.max(px(300), Math.round(screenH * heightFraction)));
+        card.addView(contentSplit, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        int w = Math.min(screenW - px(28), Math.max(px(360), Math.round(screenW * widthFraction)));
+        int h = Math.min(screenH - px(28), Math.max(px(320), Math.round(screenH * heightFraction)));
         dialog.setContentView(card, new ViewGroup.LayoutParams(w, h));
         if (win != null) {
             win.setLayout(w, h);
             win.setGravity(Gravity.CENTER);
         }
-        card.setScaleX(0.95f);
-        card.setScaleY(0.95f);
+        card.setScaleX(0.96f);
+        card.setScaleY(0.96f);
         card.setAlpha(0f);
-        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(210L).start();
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200L).start();
     }
 
+    public boolean isLandscape() { return landscape; }
     public LinearLayout getTopArea() { return topArea; }
     public LinearLayout getBody() { return body; }
     public ScrollView getScrollView() { return scrollView; }
     public Dialog getDialog() { return dialog; }
+
+    /** Enables the left navigation rail (intended for landscape screens). */
+    public LinearLayout enableLeftRail(int widthDp) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) leftRail.getLayoutParams();
+        lp.width = px(widthDp > 100 ? widthDp : 184);
+        leftRail.setLayoutParams(lp);
+        leftRail.setVisibility(View.VISIBLE);
+        railDivider.setVisibility(View.VISIBLE);
+        return leftRail;
+    }
 
     public void setSubtitle(String text) {
         subTv.setText(text != null ? text : "");
@@ -167,12 +212,35 @@ public final class HanModalSheet {
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setPadding(Math.round(14 * den), Math.round(6 * den), Math.round(14 * den), Math.round(6 * den));
+        t.setPadding(Math.round(14 * den), Math.round(8 * den), Math.round(14 * den), Math.round(8 * den));
         GradientDrawable g = new GradientDrawable();
         g.setColor(bgColor);
-        g.setCornerRadius(Math.round(14 * den));
+        g.setCornerRadius(Math.round(HanDesignTokens.RADIUS_CHIP * den));
         t.setBackground(g);
         return t;
+    }
+
+    /** Crisp icon + label pill button (replaces emoji-prefixed pills). */
+    public static LinearLayout iconPill(Context c, HanDockIcons.IconKind icon, String text,
+                                        int bgColor, int fgColor, int strokeColor, float sp) {
+        float den = c.getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(Math.round(12 * den), Math.round(8 * den), Math.round(14 * den), Math.round(8 * den));
+        box.setBackground(roundBg(c, bgColor, HanDesignTokens.RADIUS_CHIP, strokeColor));
+        if (icon != null) {
+            HanDockIcons.IconView iv = new HanDockIcons.IconView(c, icon, fgColor);
+            iv.setStrokeDp(1.75f);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Math.round(16 * den), Math.round(16 * den));
+            ilp.rightMargin = Math.round(7 * den);
+            box.addView(iv, ilp);
+        }
+        TextView t = tv(c, text, sp, fgColor, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        box.addView(t);
+        return box;
     }
 
     public static GradientDrawable roundBg(Context c, int bgColor, float radiusDp, int strokeColor) {
@@ -184,13 +252,15 @@ public final class HanModalSheet {
         return g;
     }
 
+    /** Tonal-elevation section container (no harsh neon borders). */
     public LinearLayout sectionCard(String header) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(px(14), px(12), px(14), px(12));
-        box.setBackground(roundBg(ctx, light ? 0x100F235E : 0x18FFFFFF, 16, light ? 0x160F235E : 0x28FFFFFF));
+        box.setPadding(px(16), px(14), px(16), px(14));
+        box.setBackground(roundBg(ctx, HanDesignTokens.surfaceCard(light), HanDesignTokens.RADIUS_CARD,
+            HanDesignTokens.hairline(light)));
         if (header != null && header.length() > 0) {
-            TextView h = tv(ctx, header, 12.5f, light ? 0xFF28466E : 0xCC9AD0FF, true);
+            TextView h = tv(ctx, header, 12.5f, HanDesignTokens.textSecondary(light), true);
             box.addView(h);
         }
         return box;

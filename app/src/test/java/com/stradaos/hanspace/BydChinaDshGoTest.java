@@ -954,9 +954,9 @@ public class BydChinaDshGoTest {
         assertEquals(3, def.columns.size());
         assertFalse(def.fallbackTriggered);
 
-        // All 6 presets valid
-        assertEquals(6, CockpitLayoutSpec.PRESET_IDS.length);
-        assertEquals(11, CockpitLayoutSpec.ALLOWED_WIDGETS.length);
+        // All 7 presets valid (including 3.3.0 car_stage) and 12 widgets (including han_car_model)
+        assertEquals(7, CockpitLayoutSpec.PRESET_IDS.length);
+        assertEquals(12, CockpitLayoutSpec.ALLOWED_WIDGETS.length);
         for (int i = 0; i < CockpitLayoutSpec.PRESET_IDS.length; i++) {
             CockpitLayoutSpec p = CockpitLayoutSpec.preset(CockpitLayoutSpec.PRESET_IDS[i]);
             assertFalse("preset failed: " + CockpitLayoutSpec.PRESET_IDS[i], p.fallbackTriggered);
@@ -1603,8 +1603,16 @@ public class BydChinaDshGoTest {
         assertFalse("values-zh/strings.xml must not contain 桌面", zhXml.contains("桌面"));
 
         String gradle = readFileUtf8(buildGradle);
-        assertTrue(gradle.contains("versionCode 99"));
-        assertTrue(gradle.contains("versionName '3.2.0'"));
+        java.util.regex.Matcher vcM = java.util.regex.Pattern.compile("(?m)^\\s*versionCode\\s+(\\d+)\\s*$").matcher(gradle);
+        java.util.regex.Matcher vnM = java.util.regex.Pattern.compile("(?m)^\\s*versionName\\s+'([^']+)'\\s*$").matcher(gradle);
+        assertTrue("app/build.gradle must declare integer versionCode", vcM.find());
+        assertTrue("app/build.gradle must declare literal versionName", vnM.find());
+        int parsedVc = Integer.parseInt(vcM.group(1));
+        String parsedVn = vnM.group(1);
+        assertTrue("versionCode must be monotonically bumped >= 101", parsedVc >= 101);
+        assertTrue("versionName must strictly conform to SemVer 2.0: " + parsedVn,
+            parsedVn.matches("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\\+[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*)?$"));
+        assertTrue("app/build.gradle must provide SemVer 2.0 bump task", gradle.contains("tasks.register('bumpSemver')"));
         assertTrue(gradle.contains("'com.stradaos.hanspace'"));
 
         // Pure mergeAccessibilityServiceList tests
@@ -1787,6 +1795,148 @@ public class BydChinaDshGoTest {
         assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("打开悬浮窗").toolName);
         assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("执行全车模块诊断").toolName);
         assertEquals("byd_trip_energy_ledger", DshGoOfflineIntent.match("查看油耗统计").toolName);
+    }
+
+    @Test
+    public void testHanSpace33SurpassPuddingAndConceptACraft() throws Exception {
+        // 1. BYD Han studio CGI interactive car model paints & hit zones
+        assertEquals(6, HanCarModelView.PAINTS.length);
+        assertEquals("emperor_red", HanCarModelView.findPaint("赤帝红").id);
+        assertEquals("emerald_green", HanCarModelView.findPaint("emerald_green").id);
+        assertEquals("aurora_blue", HanCarModelView.findPaint("unknown_paint").id);
+        assertFalse(HanCarModelView.nextPaintId("aurora_blue").equals("aurora_blue"));
+        assertEquals(HanCarModelView.ZONE_PAINT_CHIP, HanCarModelView.hitTestZone(0.85f, 0.08f));
+        assertEquals(HanCarModelView.ZONE_HEADLIGHT, HanCarModelView.hitTestZone(0.50f, 0.18f));
+        assertEquals(HanCarModelView.ZONE_SUNROOF, HanCarModelView.hitTestZone(0.50f, 0.45f));
+        assertEquals(HanCarModelView.ZONE_WINDOWS, HanCarModelView.hitTestZone(0.30f, 0.45f));
+        assertEquals(HanCarModelView.ZONE_CABIN, HanCarModelView.hitTestZone(0.50f, 0.64f));
+        assertEquals(HanCarModelView.ZONE_TRUNK, HanCarModelView.hitTestZone(0.50f, 0.80f));
+        assertEquals(HanCarModelView.ZONE_NONE, HanCarModelView.hitTestZone(0.10f, 0.50f));
+
+        // 2. Preset car_stage & han_car_model widget
+        CockpitLayoutSpec carStage = CockpitLayoutSpec.preset(CockpitLayoutSpec.PRESET_CAR_STAGE);
+        assertFalse(carStage.fallbackTriggered);
+        assertEquals(CockpitLayoutSpec.PRESET_CAR_STAGE, carStage.presetId);
+        assertEquals(3, carStage.columns.size());
+        assertEquals("han_car_model", carStage.columns.get(1).widgets.get(0).type);
+
+        // 3. Global floating overlay: R-gear reverse auto-hide & 3 display modes
+        assertTrue(HanFloatingCapsuleService.shouldHideForGear("R"));
+        assertTrue(HanFloatingCapsuleService.shouldHideForGear("r"));
+        assertFalse(HanFloatingCapsuleService.shouldHideForGear("D"));
+        assertFalse(HanFloatingCapsuleService.shouldHideForGear("P"));
+        assertFalse(HanFloatingCapsuleService.shouldHideForGear(null));
+        assertEquals(HanFloatingCapsuleService.MODE_LYRICS_BAR,
+            HanFloatingCapsuleService.cycleDisplayMode(HanFloatingCapsuleService.MODE_CAPSULE));
+        assertEquals(HanFloatingCapsuleService.MODE_ASSISTIVE_BALL,
+            HanFloatingCapsuleService.cycleDisplayMode(HanFloatingCapsuleService.MODE_LYRICS_BAR));
+        assertEquals(HanFloatingCapsuleService.MODE_CAPSULE,
+            HanFloatingCapsuleService.cycleDisplayMode(HanFloatingCapsuleService.MODE_ASSISTIVE_BALL));
+
+        // 4. Synced lyrics overlay bus binary search & playback position estimation
+        List<ChinaCarMedia.LrcLine> lrc = ChinaCarMedia.parseLrc(
+            "[00:05.00]第一句海风\n[00:12.00]第二句鲸歌\n[00:20.00]第三句星辰");
+        HanLyricsOverlayBus.LyricPair lp0 = HanLyricsOverlayBus.resolveCurrentAndNextLine(lrc, 2000L);
+        assertEquals("第一句海风", lp0.currentLine);
+        assertEquals("第二句鲸歌", lp0.nextLine);
+        HanLyricsOverlayBus.LyricPair lp1 = HanLyricsOverlayBus.resolveCurrentAndNextLine(lrc, 15000L);
+        assertEquals("第二句鲸歌", lp1.currentLine);
+        assertEquals("第三句星辰", lp1.nextLine);
+        HanLyricsOverlayBus.TrackState ts = new HanLyricsOverlayBus.TrackState(
+            "海风与鲸歌", "深蓝", "demo", true, 10000L, 60000L, 1000L, HanSpace.CYAN, lrc);
+        assertEquals(15000L, ts.estimatedPositionMs(6000L));
+        assertEquals(60000L, ts.estimatedPositionMs(999999L));
+
+        // 5. HanThemeWorkshop: 5 free theme packs, perf governor, DiLink boot delay & favorite apps CSV
+        assertEquals(5, HanThemeWorkshop.PACKS.length);
+        assertEquals("dragon_crimson", HanThemeWorkshop.findPack("龙颜赤焰").id);
+        assertEquals(16L, HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.PERF_SMOOTH_60));
+        assertEquals(33L, HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.PERF_BALANCED_30));
+        assertEquals(0L, HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.PERF_LITE_STATIC));
+        assertEquals(0, HanThemeWorkshop.clampBootDelaySec(-5));
+        assertEquals(4, HanThemeWorkshop.clampBootDelaySec(4));
+        assertEquals(15, HanThemeWorkshop.clampBootDelaySec(99));
+        String fav = HanThemeWorkshop.toggleFavInCsv("", "com.autonavi.amapauto");
+        fav = HanThemeWorkshop.toggleFavInCsv(fav, "com.luna.music.car");
+        List<String> favList = HanThemeWorkshop.parseFavCsv(fav);
+        assertEquals(2, favList.size());
+        assertEquals("com.luna.music.car", favList.get(0));
+        fav = HanThemeWorkshop.toggleFavInCsv(fav, "com.luna.music.car");
+        assertEquals(1, HanThemeWorkshop.parseFavCsv(fav).size());
+
+        // 6. HanMapCard lane arrow & speed camera warning formatters (zero emoji)
+        assertEquals("← · ↑ · →", HanMapCard.formatLaneArrows("1,0,3"));
+        assertEquals("测速 320m · 限速 80", HanMapCard.formatCameraAlert(320, 80));
+        assertFalse(HanDesignTokens.containsUiEmoji(HanMapCard.formatCameraAlert(320, 80)));
+        assertEquals("", HanMapCard.formatCameraAlert(0, 0));
+
+        // 7. Offline voice commands for car stage / floating lyrics / ball / paint / perf
+        DshGoOfflineIntent.IntentCall carStageCall = DshGoOfflineIntent.match("切到龙颜车模模式");
+        assertNotNull(carStageCall);
+        assertEquals("cockpit_layout_compose", carStageCall.toolName);
+        assertEquals(CockpitLayoutSpec.PRESET_CAR_STAGE, carStageCall.args.optString("preset_id"));
+
+        DshGoOfflineIntent.IntentCall lyrCall = DshGoOfflineIntent.match("打开桌面悬浮歌词");
+        assertNotNull(lyrCall);
+        assertEquals("floating_lyrics_on", lyrCall.args.optString("action"));
+
+        DshGoOfflineIntent.IntentCall ballCall = DshGoOfflineIntent.match("打开全局小白点");
+        assertNotNull(ballCall);
+        assertEquals("floating_ball_on", ballCall.args.optString("action"));
+
+        DshGoOfflineIntent.IntentCall paintCall = DshGoOfflineIntent.match("把车漆换成千山翠");
+        assertNotNull(paintCall);
+        assertEquals("car_paint", paintCall.args.optString("action"));
+        assertEquals("emerald_green", paintCall.args.optString("color"));
+
+        DshGoOfflineIntent.IntentCall perfCall = DshGoOfflineIntent.match("切换到静态省电模式");
+        assertNotNull(perfCall);
+        assertEquals("perf_mode", perfCall.args.optString("action"));
+        assertEquals(HanThemeWorkshop.PERF_LITE_STATIC, perfCall.args.optString("color"));
+
+        // 8. Concept A Midnight-Slate & Alabaster WCAG 2.1 AA (>= 4.5:1) contrast check
+        assertTrue("Dark primary text contrast must be >= 10:1",
+            HanDesignTokens.contrastRatio(HanDesignTokens.textPrimary(false), HanDesignTokens.surfaceSheet(false)) >= 10.0);
+        assertTrue("Dark secondary text contrast must be >= 4.5:1 on card",
+            HanDesignTokens.contrastRatio(HanDesignTokens.textSecondary(false), HanDesignTokens.surfaceCard(false)) >= 4.5);
+        assertTrue("Dark muted text contrast must be >= 4.5:1 on card",
+            HanDesignTokens.contrastRatio(HanDesignTokens.textMuted(false), HanDesignTokens.surfaceCard(false)) >= 4.5);
+        assertTrue("Light primary text contrast must be >= 10:1",
+            HanDesignTokens.contrastRatio(HanDesignTokens.textPrimary(true), HanDesignTokens.surfaceSheet(true)) >= 10.0);
+        assertTrue("Light secondary text contrast must be >= 4.5:1 on card",
+            HanDesignTokens.contrastRatio(HanDesignTokens.textSecondary(true), HanDesignTokens.surfaceCard(true)) >= 4.5);
+        assertTrue("Light muted text contrast must be >= 4.5:1 on card",
+            HanDesignTokens.contrastRatio(HanDesignTokens.textMuted(true), HanDesignTokens.surfaceCard(true)) >= 4.5);
+        assertTrue("Automotive touch target floor must be >= 48dp", HanDesignTokens.TOUCH_MIN_DP >= 48);
+
+        // 9. Zero UI chrome emojis across redesigned HanSpace 3.3 UI classes
+        File srcRoot = new File("src/main/java/com/stradaos/hanspace");
+        if (!srcRoot.exists()) srcRoot = new File("app/src/main/java/com/stradaos/hanspace");
+        String[] zeroEmojiFiles = {
+            "HanDesignTokens.java",
+            "HanModalSheet.java",
+            "HanCarModelView.java",
+            "HanSpaceView.java",
+            "HanSystemSheets.java",
+            "HanCardStudioSheet.java",
+            "HanMapCard.java",
+            "HanMusicLyricsView.java",
+            "HanAiPilotCard.java",
+            "HanFloatingCapsuleService.java"
+        };
+        for (int i = 0; i < zeroEmojiFiles.length; i++) {
+            File f = new File(srcRoot, zeroEmojiFiles[i]);
+            assertTrue("Missing source file: " + f.getPath(), f.exists());
+            String code = readFileUtf8(f);
+            assertFalse("UI chrome emoji leaked into " + zeroEmojiFiles[i], HanDesignTokens.containsUiEmoji(code));
+        }
+
+        // 10. Studio CGI BYD Han cutout asset exists & has valid PNG magic header
+        File assetFile = new File("src/main/assets/" + HanCarModelView.STUDIO_ASSET_PATH);
+        if (!assetFile.exists()) assetFile = new File("app/src/main/assets/" + HanCarModelView.STUDIO_ASSET_PATH);
+        assertTrue("Studio car PNG asset must exist: " + assetFile.getPath(), assetFile.exists());
+        assertTrue("Studio car PNG must be > 50 KB", assetFile.length() > 50 * 1024);
+        assertPngMagic(assetFile);
     }
 
     private static void assertPngMagic(java.io.File f) throws Exception {

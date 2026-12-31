@@ -116,6 +116,9 @@ public class HanMusicLyricsView extends LinearLayout {
     private TextView lyricsMetaTv;
     private SyncedLyricsCanvas lyricsCanvas;
 
+    private boolean compactHeightMode;
+    private LinearLayout timeRow;
+    private LinearLayout ctrlRow;
     private long lastTimeLabelSec = -1L;
     private long lastDurLabelSec = -1L;
 
@@ -272,6 +275,7 @@ public class HanMusicLyricsView extends LinearLayout {
                                 if (!demoActive) {
                                     lyricsCanvas.setLyrics(realLyrics);
                                     updateLyricsMetaLabel();
+                                    publishToOverlayBus();
                                 }
                             }
                         });
@@ -295,6 +299,7 @@ public class HanMusicLyricsView extends LinearLayout {
             updateTimeLabels(realPosMs, realDurMs);
             progressView.setProgress(realDurMs > 0L ? (float) realPosMs / (float) realDurMs : 0f, realDurMs > 0L);
             lyricsCanvas.setPlaying(playing);
+            publishToOverlayBus();
         }
     }
 
@@ -319,6 +324,53 @@ public class HanMusicLyricsView extends LinearLayout {
     }
 
     // ── Ambient outer backdrop (transparent for Cristal.Glass live blur) ──
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        final boolean wantCompact = h > 0 && h < dp(430);
+        if (wantCompact != compactHeightMode) {
+            compactHeightMode = wantCompact;
+            post(new Runnable() {
+                @Override
+                public void run() {
+                    applyCompactHeight(wantCompact);
+                }
+            });
+        }
+    }
+
+    private void applyCompactHeight(boolean compact) {
+        setPadding(dp(16), dp(compact ? 10 : 16), dp(16), dp(compact ? 8 : 14));
+        if (coverView != null) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) coverView.getLayoutParams();
+            int sz = dp(compact ? 60 : 96);
+            lp.width = sz;
+            lp.height = sz;
+            lp.bottomMargin = dp(compact ? 4 : 8);
+            coverView.setLayoutParams(lp);
+        }
+        if (artistTv != null) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) artistTv.getLayoutParams();
+            lp.bottomMargin = dp(compact ? 4 : 10);
+            artistTv.setLayoutParams(lp);
+        }
+        if (timeRow != null) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) timeRow.getLayoutParams();
+            lp.bottomMargin = dp(compact ? 4 : 10);
+            timeRow.setLayoutParams(lp);
+        }
+        if (ctrlRow != null) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) ctrlRow.getLayoutParams();
+            lp.bottomMargin = dp(compact ? 5 : 10);
+            ctrlRow.setLayoutParams(lp);
+        }
+        if (dividerView != null) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dividerView.getLayoutParams();
+            lp.bottomMargin = dp(compact ? 4 : 8);
+            dividerView.setLayoutParams(lp);
+        }
+    }
 
     @Override
     protected void onDraw(Canvas canvas) {
@@ -419,7 +471,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(18));
         addView(progressView, progLp);
 
-        LinearLayout timeRow = new LinearLayout(ctx);
+        timeRow = new LinearLayout(ctx);
         timeRow.setOrientation(HORIZONTAL);
         posTimeTv = makeTimeTextView(ctx);
         posTimeTv.setText("00:00");
@@ -435,7 +487,7 @@ public class HanMusicLyricsView extends LinearLayout {
         addView(timeRow, timeLp);
 
         // 4. Clean 5-icon Concept A transport row (Prev · Play/Pause · Next · Shuffle · Heart)
-        LinearLayout ctrlRow = new LinearLayout(ctx);
+        ctrlRow = new LinearLayout(ctx);
         ctrlRow.setOrientation(HORIZONTAL);
         ctrlRow.setGravity(Gravity.CENTER);
 
@@ -579,13 +631,23 @@ public class HanMusicLyricsView extends LinearLayout {
     }
 
     private void openMusicSourcePicker() {
-        final String[] labels = {"汽水音乐", "QQ音乐车机", "网易云音乐", "酷我音乐", "蓝牙音乐", "演示歌词试听"};
+        final String[] labels = {"汽水音乐（车机版）", "QQ 音乐车机版", "网易云音乐", "酷我音乐车机版", "蓝牙音乐", "演示滚动歌词试听"};
         final String[] keys = {"汽水音乐", "QQ音乐", "网易云", "酷我", "蓝牙音乐", "__DEMO__"};
-        new AlertDialog.Builder(getContext())
-            .setTitle("选择音乐音源")
-            .setItems(labels, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int which) {
-                    String key = keys[which];
+        final HanModalSheet sheet = new HanModalSheet(getContext(), "选择音乐音源",
+            "自动同步封面、进度与逐句滚动歌词至座舱及悬浮歌词条", lightMode, 0.50f, 0.62f);
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            LinearLayout row = HanModalSheet.iconPill(getContext(),
+                "__DEMO__".equals(keys[i]) ? HanDockIcons.IconKind.LYRICS : HanDockIcons.IconKind.MUSIC,
+                labels[i], HanDesignTokens.surfaceCard(lightMode), HanDesignTokens.textPrimary(lightMode),
+                HanDesignTokens.hairline(lightMode), 14f);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(sheet.px(48));
+            row.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sheet.dismiss();
+                    String key = keys[idx];
                     if ("__DEMO__".equals(key)) {
                         toggleDemoPreview();
                         return;
@@ -593,8 +655,8 @@ public class HanMusicLyricsView extends LinearLayout {
                     try {
                         String[] pkgs = ChinaCarMedia.resolveAliasPackages(key);
                         android.content.pm.PackageManager pm = getContext().getPackageManager();
-                        for (int i = 0; i < pkgs.length; i++) {
-                            Intent li = pm.getLaunchIntentForPackage(pkgs[i]);
+                        for (int j = 0; j < pkgs.length; j++) {
+                            Intent li = pm.getLaunchIntentForPackage(pkgs[j]);
                             if (li != null) {
                                 getContext().startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                                 return;
@@ -602,11 +664,12 @@ public class HanMusicLyricsView extends LinearLayout {
                         }
                     } catch (Throwable ignored) { }
                     if (host != null) host.onOpenMusicApp();
-                    else Toast.makeText(getContext(), "未安装 " + labels[which], Toast.LENGTH_SHORT).show();
+                    else Toast.makeText(getContext(), "未安装 " + labels[idx], Toast.LENGTH_SHORT).show();
                 }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+            });
+            sheet.addSection(row, i == 0 ? 0 : 8);
+        }
+        sheet.show();
     }
 
     private void openNotificationListenerSettings() {
@@ -692,6 +755,7 @@ public class HanMusicLyricsView extends LinearLayout {
             updateTimeLabels(pos, DEMO_DURATION_MS);
             progressView.setProgress((float) pos / (float) DEMO_DURATION_MS, true);
             updateLyricsMetaLabel();
+            publishToOverlayBus();
             return;
         }
         titleTv.setText(realTitle.length() > 0 ? realTitle : "未在播放");
@@ -705,6 +769,17 @@ public class HanMusicLyricsView extends LinearLayout {
         updateTimeLabels(pos, realDurMs);
         progressView.setProgress(realDurMs > 0L ? (float) pos / (float) realDurMs : 0f, realDurMs > 0L);
         updateLyricsMetaLabel();
+        publishToOverlayBus();
+    }
+
+    private void publishToOverlayBus() {
+        if (demoActive) {
+            HanLyricsOverlayBus.publish(DEMO_TITLE, DEMO_ARTIST, DEMO_SOURCE, demoPlaying,
+                currentPositionMs(), DEMO_DURATION_MS, accentColor, demoLyrics);
+        } else {
+            HanLyricsOverlayBus.publish(realTitle, realArtist, realSource, realPlaying,
+                currentPositionMs(), realDurMs, accentColor, realLyrics);
+        }
     }
 
     private void updateLyricsMetaLabel() {

@@ -1128,7 +1128,43 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             boolean on = "capsule_on".equals(action);
             HanFloatingCapsuleService.setEnabled(app, on);
             put(o, "ok", true);
-            put(o, "message", on ? "已开启后台悬浮车况胶囊（切出汉Space 时自动显示）。" : "已关闭后台悬浮车况胶囊。");
+            put(o, "message", on ? "已开启后台悬浮车况胶囊（切出汉Space 时自动显示，倒车自动隐藏）。" : "已关闭后台悬浮引擎。");
+            return o;
+        }
+        if ("floating_lyrics_on".equals(action) || "floating_lyrics_off".equals(action)) {
+            boolean on = "floating_lyrics_on".equals(action);
+            if (on) {
+                HanFloatingCapsuleService.setDisplayMode(app, HanFloatingCapsuleService.MODE_LYRICS_BAR);
+                HanFloatingCapsuleService.setEnabled(app, true);
+            } else {
+                HanFloatingCapsuleService.setEnabled(app, false);
+            }
+            put(o, "ok", true);
+            put(o, "message", on ? "已开启后台桌面悬浮歌词（R 挡倒车自动隐藏）。" : "已关闭桌面悬浮歌词。");
+            return o;
+        }
+        if ("floating_ball_on".equals(action)) {
+            HanFloatingCapsuleService.setDisplayMode(app, HanFloatingCapsuleService.MODE_ASSISTIVE_BALL);
+            HanFloatingCapsuleService.setEnabled(app, true);
+            put(o, "ok", true);
+            put(o, "message", "已切换至全局灵动小白点（单击回汉Space，长按展开快捷栏）。");
+            return o;
+        }
+        if ("car_paint".equals(action)) {
+            String paint = args.optString("color", "aurora_blue");
+            HanCarModelView.PaintSpec ps = HanCarModelView.findPaint(paint);
+            HanCarModelView.savePaint(app, ps.id);
+            put(o, "ok", true);
+            put(o, "paint", ps.id);
+            put(o, "message", "已将汉 DM-i 车模车漆切换为「" + ps.name + "」。");
+            return o;
+        }
+        if ("perf_mode".equals(action)) {
+            String pm = HanThemeWorkshop.normalizePerfMode(args.optString("color", HanThemeWorkshop.PERF_SMOOTH_60));
+            HanThemeWorkshop.setPerfMode(app, pm);
+            put(o, "ok", true);
+            put(o, "perf_mode", pm);
+            put(o, "message", "已将渲染性能模式切换为：" + HanThemeWorkshop.perfModeLabel(pm) + "。");
             return o;
         }
         if ("module_diag".equals(action)) {

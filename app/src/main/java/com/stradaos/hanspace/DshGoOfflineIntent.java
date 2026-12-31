@@ -87,6 +87,29 @@ public final class DshGoOfflineIntent {
         if (containsAny(lower, "盲区影像", "盲区辅助", "转向盲区")) {
             return call("byd_xiaodi_cabin_system", obj("action", isOff ? "blindspot_off" : "blindspot_on"), isOff ? "关闭盲区辅助" : "开启盲区辅助");
         }
+        if (containsAny(lower, "龙颜车模", "车模模式", "车模舞台", "切到车模", "显示车模")) {
+            return call("cockpit_layout_compose", obj2("action", "preset", "preset_id", CockpitLayoutSpec.PRESET_CAR_STAGE), "龙颜车模舞台");
+        }
+        if (containsAny(lower, "桌面歌词", "悬浮歌词", "歌词悬浮")) {
+            return call("byd_xiaodi_cabin_system", obj("action", isOff ? "floating_lyrics_off" : "floating_lyrics_on"), isOff ? "关闭桌面悬浮歌词" : "开启桌面悬浮歌词");
+        }
+        if (containsAny(lower, "小白点", "悬浮球")) {
+            return call("byd_xiaodi_cabin_system", obj("action", isOff ? "capsule_off" : "floating_ball_on"), isOff ? "关闭全局小白点" : "开启全局小白点");
+        }
+        if (containsAny(lower, "赤帝红", "玄空黑", "雪域白", "时光灰", "千山翠", "极光蓝") && containsAny(lower, "车漆", "颜色", "换成", "切换")) {
+            String paint = lower.contains("赤帝红") ? "emperor_red"
+                : lower.contains("玄空黑") ? "obsidian_black"
+                : lower.contains("雪域白") ? "snow_white"
+                : lower.contains("时光灰") ? "time_grey"
+                : lower.contains("千山翠") ? "emerald_green" : "aurora_blue";
+            return call("byd_xiaodi_cabin_system", obj2("action", "car_paint", "color", paint), "切换汉车模车漆");
+        }
+        if (containsAny(lower, "省电模式", "静态省电", "均衡模式", "流畅模式", "60帧", "30帧")) {
+            String pm = containsAny(lower, "静态", "省电") ? HanThemeWorkshop.PERF_LITE_STATIC
+                : containsAny(lower, "均衡", "30帧") ? HanThemeWorkshop.PERF_BALANCED_30
+                : HanThemeWorkshop.PERF_SMOOTH_60;
+            return call("byd_xiaodi_cabin_system", obj2("action", "perf_mode", "color", pm), "切换渲染性能档位");
+        }
         if (containsAny(lower, "悬浮窗", "车况胶囊", "悬浮胶囊")) {
             return call("byd_xiaodi_cabin_system", obj("action", isOff ? "capsule_off" : "capsule_on"), isOff ? "关闭悬浮胶囊" : "开启悬浮胶囊");
         }

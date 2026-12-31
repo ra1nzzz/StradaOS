@@ -48,7 +48,35 @@ public final class HanDockIcons {
         ARROW_LEFT,
         ARROW_RIGHT,
         ARROW_UTURN,
-        BOLT
+        BOLT,
+        // HanSpace 3.3 automotive chrome vector set (zero UI emojis)
+        CLOSE,
+        CHEVRON_D,
+        HOME_DEST,
+        WORK_DEST,
+        SPLIT_SCREEN,
+        LAYERS,
+        TOOLBOX,
+        SPEED_CAM,
+        CLEAN,
+        LOCK,
+        UNLOCK,
+        SUNROOF,
+        WINDOWS,
+        LYRICS,
+        FLOAT_BALL,
+        VOLUME_UP,
+        VOLUME_DOWN,
+        SHIELD,
+        RADAR,
+        CAR_TOP,
+        SLIDERS,
+        STAR,
+        TARGET,
+        PLUS,
+        MINUS,
+        EXIT_HOME,
+        CHECK
     }
 
     private HanDockIcons() { }
@@ -404,6 +432,245 @@ public final class HanDockIcons {
                 p.close();
                 c.drawPath(p, st);
                 break;
+            case CLOSE:
+                c.drawLine(6.5f, 6.5f, 17.5f, 17.5f, st);
+                c.drawLine(17.5f, 6.5f, 6.5f, 17.5f, st);
+                break;
+            case CHEVRON_D:
+                p.moveTo(6.5f, 9.5f);
+                p.lineTo(12f, 15f);
+                p.lineTo(17.5f, 9.5f);
+                c.drawPath(p, st);
+                break;
+            case HOME_DEST:
+                p.moveTo(4.5f, 11.2f);
+                p.lineTo(12f, 4.5f);
+                p.lineTo(19.5f, 11.2f);
+                c.drawPath(p, st);
+                p.reset();
+                p.moveTo(6.8f, 10.5f);
+                p.lineTo(6.8f, 19.2f);
+                p.lineTo(17.2f, 19.2f);
+                p.lineTo(17.2f, 10.5f);
+                c.drawPath(p, st);
+                c.drawLine(12f, 19.2f, 12f, 14.5f, st);
+                break;
+            case WORK_DEST:
+                r.set(5.5f, 4.5f, 18.5f, 19.5f);
+                c.drawRoundRect(r, 1.5f, 1.5f, st);
+                c.drawLine(9f, 8.5f, 10.5f, 8.5f, st);
+                c.drawLine(13.5f, 8.5f, 15f, 8.5f, st);
+                c.drawLine(9f, 12.2f, 10.5f, 12.2f, st);
+                c.drawLine(13.5f, 12.2f, 15f, 12.2f, st);
+                c.drawLine(10.5f, 19.5f, 10.5f, 15.8f, st);
+                c.drawLine(13.5f, 19.5f, 13.5f, 15.8f, st);
+                break;
+            case SPLIT_SCREEN:
+                r.set(4f, 5.5f, 20f, 18.5f);
+                c.drawRoundRect(r, 2f, 2f, st);
+                c.drawLine(10f, 5.8f, 10f, 18.2f, st);
+                break;
+            case LAYERS:
+                p.moveTo(12f, 4.5f);
+                p.lineTo(19.5f, 8.5f);
+                p.lineTo(12f, 12.5f);
+                p.lineTo(4.5f, 8.5f);
+                p.close();
+                c.drawPath(p, st);
+                p.reset();
+                p.moveTo(4.5f, 12.5f);
+                p.lineTo(12f, 16.5f);
+                p.lineTo(19.5f, 12.5f);
+                p.moveTo(4.5f, 16f);
+                p.lineTo(12f, 20f);
+                p.lineTo(19.5f, 16f);
+                c.drawPath(p, st);
+                break;
+            case TOOLBOX:
+                r.set(4.5f, 8f, 19.5f, 19f);
+                c.drawRoundRect(r, 2f, 2f, st);
+                p.moveTo(9f, 8f);
+                p.lineTo(9f, 5.8f);
+                p.quadTo(9f, 4.8f, 10f, 4.8f);
+                p.lineTo(14f, 4.8f);
+                p.quadTo(15f, 4.8f, 15f, 5.8f);
+                p.lineTo(15f, 8f);
+                c.drawPath(p, st);
+                c.drawLine(4.8f, 12.8f, 19.2f, 12.8f, st);
+                c.drawLine(10.5f, 12.8f, 13.5f, 12.8f, st);
+                break;
+            case SPEED_CAM:
+                r.set(4.5f, 7.2f, 19.5f, 18.2f);
+                c.drawRoundRect(r, 2.2f, 2.2f, st);
+                p.moveTo(8.5f, 7.2f);
+                p.lineTo(9.8f, 5.2f);
+                p.lineTo(14.2f, 5.2f);
+                p.lineTo(15.5f, 7.2f);
+                c.drawPath(p, st);
+                c.drawCircle(12f, 12.7f, 2.8f, st);
+                break;
+            case CLEAN:
+                p.moveTo(12f, 4f);
+                p.lineTo(13.6f, 9.6f);
+                p.lineTo(19.2f, 11.2f);
+                p.lineTo(13.6f, 12.8f);
+                p.lineTo(12f, 18.4f);
+                p.lineTo(10.4f, 12.8f);
+                p.lineTo(4.8f, 11.2f);
+                p.lineTo(10.4f, 9.6f);
+                p.close();
+                c.drawPath(p, st);
+                c.drawCircle(17.8f, 6.2f, 1.0f, fl);
+                break;
+            case LOCK:
+                r.set(6f, 10.5f, 18f, 19.5f);
+                c.drawRoundRect(r, 2f, 2f, st);
+                r.set(8.5f, 5f, 15.5f, 12f);
+                c.drawArc(r, 180f, 180f, false, st);
+                c.drawLine(8.5f, 8.5f, 8.5f, 10.5f, st);
+                c.drawLine(15.5f, 8.5f, 15.5f, 10.5f, st);
+                c.drawCircle(12f, 15f, 1.1f, fl);
+                break;
+            case UNLOCK:
+                r.set(6f, 10.5f, 18f, 19.5f);
+                c.drawRoundRect(r, 2f, 2f, st);
+                r.set(8.5f, 5f, 15.5f, 12f);
+                c.drawArc(r, 180f, 145f, false, st);
+                c.drawLine(8.5f, 8.5f, 8.5f, 10.5f, st);
+                c.drawCircle(12f, 15f, 1.1f, fl);
+                break;
+            case SUNROOF:
+                r.set(5f, 6.5f, 19f, 17.5f);
+                c.drawRoundRect(r, 2.5f, 2.5f, st);
+                c.drawLine(5.5f, 11.5f, 18.5f, 11.5f, st);
+                p.moveTo(9.5f, 15.2f);
+                p.lineTo(12f, 13.0f);
+                p.lineTo(14.5f, 15.2f);
+                c.drawPath(p, st);
+                break;
+            case WINDOWS:
+                p.moveTo(5.5f, 18.5f);
+                p.lineTo(5.5f, 11f);
+                p.lineTo(10.5f, 6f);
+                p.lineTo(18.5f, 6f);
+                p.lineTo(18.5f, 18.5f);
+                p.close();
+                c.drawPath(p, st);
+                c.drawLine(6f, 13.5f, 18f, 13.5f, st);
+                break;
+            case LYRICS:
+                c.drawLine(5f, 7f, 19f, 7f, st);
+                c.drawLine(5f, 12f, 15f, 12f, st);
+                c.drawLine(5f, 17f, 12f, 17f, st);
+                c.drawCircle(17.5f, 16.5f, 2f, st);
+                break;
+            case FLOAT_BALL:
+                c.drawCircle(12f, 12f, 7.5f, st);
+                c.drawCircle(12f, 12f, 3.0f, fl);
+                break;
+            case VOLUME_UP:
+                p.moveTo(4.5f, 9.8f);
+                p.lineTo(8f, 9.8f);
+                p.lineTo(12f, 6.2f);
+                p.lineTo(12f, 17.8f);
+                p.lineTo(8f, 14.2f);
+                p.lineTo(4.5f, 14.2f);
+                p.close();
+                c.drawPath(p, st);
+                c.drawLine(15.5f, 12f, 19.5f, 12f, st);
+                c.drawLine(17.5f, 10f, 17.5f, 14f, st);
+                break;
+            case VOLUME_DOWN:
+                p.moveTo(4.5f, 9.8f);
+                p.lineTo(8f, 9.8f);
+                p.lineTo(12f, 6.2f);
+                p.lineTo(12f, 17.8f);
+                p.lineTo(8f, 14.2f);
+                p.lineTo(4.5f, 14.2f);
+                p.close();
+                c.drawPath(p, st);
+                c.drawLine(15.5f, 12f, 19.5f, 12f, st);
+                break;
+            case SHIELD:
+                p.moveTo(12f, 4.2f);
+                p.lineTo(18.5f, 6.8f);
+                p.lineTo(18.5f, 12.2f);
+                p.cubicTo(18.5f, 16.2f, 15.6f, 18.8f, 12f, 20f);
+                p.cubicTo(8.4f, 18.8f, 5.5f, 16.2f, 5.5f, 12.2f);
+                p.lineTo(5.5f, 6.8f);
+                p.close();
+                c.drawPath(p, st);
+                break;
+            case RADAR:
+                c.drawCircle(12f, 12f, 7.5f, st);
+                c.drawCircle(12f, 12f, 3.8f, st);
+                c.drawLine(12f, 12f, 17.2f, 6.8f, st);
+                c.drawCircle(12f, 12f, 1.1f, fl);
+                break;
+            case CAR_TOP:
+                r.set(7.5f, 4.2f, 16.5f, 19.8f);
+                c.drawRoundRect(r, 3.6f, 3.6f, st);
+                r.set(9.2f, 8.2f, 14.8f, 15.6f);
+                c.drawRoundRect(r, 1.6f, 1.6f, st);
+                c.drawLine(5.8f, 9.5f, 7.4f, 9.5f, st);
+                c.drawLine(16.6f, 9.5f, 18.2f, 9.5f, st);
+                break;
+            case SLIDERS:
+                c.drawLine(4.5f, 7.5f, 19.5f, 7.5f, st);
+                c.drawCircle(9.5f, 7.5f, 2f, fl);
+                c.drawLine(4.5f, 12f, 19.5f, 12f, st);
+                c.drawCircle(15f, 12f, 2f, fl);
+                c.drawLine(4.5f, 16.5f, 19.5f, 16.5f, st);
+                c.drawCircle(10.5f, 16.5f, 2f, fl);
+                break;
+            case STAR:
+                p.moveTo(12f, 4.2f);
+                p.lineTo(14.3f, 9.1f);
+                p.lineTo(19.6f, 9.8f);
+                p.lineTo(15.7f, 13.5f);
+                p.lineTo(16.7f, 18.8f);
+                p.lineTo(12f, 16.2f);
+                p.lineTo(7.3f, 18.8f);
+                p.lineTo(8.3f, 13.5f);
+                p.lineTo(4.4f, 9.8f);
+                p.lineTo(9.7f, 9.1f);
+                p.close();
+                c.drawPath(p, filled ? fl : st);
+                break;
+            case TARGET:
+                c.drawCircle(12f, 12f, 5.2f, st);
+                c.drawCircle(12f, 12f, 1.3f, fl);
+                c.drawLine(12f, 4f, 12f, 6.8f, st);
+                c.drawLine(12f, 17.2f, 12f, 20f, st);
+                c.drawLine(4f, 12f, 6.8f, 12f, st);
+                c.drawLine(17.2f, 12f, 20f, 12f, st);
+                break;
+            case PLUS:
+                c.drawLine(12f, 6f, 12f, 18f, st);
+                c.drawLine(6f, 12f, 18f, 12f, st);
+                break;
+            case MINUS:
+                c.drawLine(6f, 12f, 18f, 12f, st);
+                break;
+            case EXIT_HOME:
+                p.moveTo(10f, 5.5f);
+                p.lineTo(5.5f, 5.5f);
+                p.lineTo(5.5f, 18.5f);
+                p.lineTo(10f, 18.5f);
+                c.drawPath(p, st);
+                c.drawLine(10f, 12f, 19f, 12f, st);
+                p.reset();
+                p.moveTo(15.2f, 8.2f);
+                p.lineTo(19.2f, 12f);
+                p.lineTo(15.2f, 15.8f);
+                c.drawPath(p, st);
+                break;
+            case CHECK:
+                p.moveTo(5.5f, 12.2f);
+                p.lineTo(10f, 16.8f);
+                p.lineTo(18.8f, 7.5f);
+                c.drawPath(p, st);
+                break;
             default:
                 break;
         }
@@ -515,15 +782,15 @@ public final class HanDockIcons {
             if (orbShader == null || lastSize != minDim || lastColor != pri) {
                 lastSize = minDim;
                 lastColor = pri;
-                glowShader = new RadialGradient(cx, cy, minDim * 0.52f,
-                    new int[]{withAlpha(pri, 0x7A), withAlpha(pri, 0x22), 0x00000000},
-                    new float[]{0.0f, 0.62f, 1.0f}, Shader.TileMode.CLAMP);
-                orbShader = new RadialGradient(cx - baseR * 0.24f, cy - baseR * 0.24f, baseR * 1.42f,
-                    new int[]{0xFFD6F9FF, pri, 0xFF285CE0, 0xFF1A3284},
-                    new float[]{0.0f, 0.42f, 0.78f, 1.0f}, Shader.TileMode.CLAMP);
-                specShader = new RadialGradient(cx - baseR * 0.30f, cy - baseR * 0.34f, baseR * 0.68f,
-                    new int[]{0xA8FFFFFF, 0x30C8F4FF, 0x00FFFFFF},
-                    new float[]{0.0f, 0.55f, 1.0f}, Shader.TileMode.CLAMP);
+                glowShader = new RadialGradient(cx, cy, minDim * 0.56f,
+                    new int[]{withAlpha(pri, 0xAA), withAlpha(0xFF38BDF8, 0x3E), 0x00000000},
+                    new float[]{0.0f, 0.58f, 1.0f}, Shader.TileMode.CLAMP);
+                orbShader = new RadialGradient(cx - baseR * 0.24f, cy - baseR * 0.24f, baseR * 1.38f,
+                    new int[]{0xFFF4FEFF, 0xFF8EF4FF, pri, 0xFF2563EB, 0xFF1D3B9E},
+                    new float[]{0.0f, 0.24f, 0.50f, 0.80f, 1.0f}, Shader.TileMode.CLAMP);
+                specShader = new RadialGradient(cx - baseR * 0.28f, cy - baseR * 0.32f, baseR * 0.72f,
+                    new int[]{0xCCFFFFFF, 0x4CE0FCFF, 0x00FFFFFF},
+                    new float[]{0.0f, 0.50f, 1.0f}, Shader.TileMode.CLAMP);
             }
 
             float t = (SystemClock.uptimeMillis() - startMs) / 1000f;
@@ -732,23 +999,23 @@ public final class HanDockIcons {
             ribbonPaint.setStrokeWidth(Math.max(1.8f, h * 0.055f));
             c.drawPath(arcPath, ribbonPaint);
 
-            // 3. 居中对称发光青白频谱竖条（Concept A 标志细节）
-            float spanW = w * 0.38f;
-            float barW = Math.max(1.8f, spanW / (EQ_BARS * 2.15f));
+            // 3. 居中对称发光青白频谱竖条（Concept A 标志细节：修长高对比青白声波）
+            float spanW = w * 0.42f;
+            float barW = Math.max(2.0f, spanW / (EQ_BARS * 2.10f));
             float step = spanW / Math.max(1, EQ_BARS - 1);
             float startX = (w - spanW) * 0.5f;
-            float maxBarH = h * (active ? 0.72f : 0.52f);
+            float maxBarH = h * (active ? 0.88f : 0.74f);
             for (int i = 0; i < EQ_BARS; i++) {
                 float u = i / (float) (EQ_BARS - 1);
                 float dist = Math.abs(u - 0.5f) * 2.0f; // 0 at center, 1 at edge
-                float bell = (float) Math.pow(Math.max(0f, 1f - dist), 1.45);
-                float osc = 0.55f + 0.45f * (float) Math.sin(t * (active ? 6.2f : 2.2f) + i * 0.85f);
-                float bh = Math.max(barW * 1.4f, maxBarH * bell * (0.48f + 0.52f * smoothed * osc));
+                float bell = (float) Math.pow(Math.max(0f, 1f - dist), 1.30);
+                float osc = 0.60f + 0.40f * (float) Math.sin(t * (active ? 6.2f : 2.2f) + i * 0.85f);
+                float bh = Math.max(barW * 1.6f, maxBarH * bell * (0.58f + 0.42f * smoothed * osc));
                 float bx = startX + i * step;
                 float normX = bx / (float) w;
                 float cy = edgeY + (dipY - edgeY) * (4f * normX * (1f - normX));
-                int barAlpha = Math.round(255f * (0.35f + 0.65f * bell));
-                barPaint.setColor(withAlpha(dist < 0.35f ? 0xFFE6FBFF : 0xFF7CE8FF, barAlpha));
+                int barAlpha = Math.round(255f * (0.48f + 0.52f * bell));
+                barPaint.setColor(withAlpha(dist < 0.40f ? 0xFFF2FEFF : 0xFF7CEEFF, barAlpha));
                 barRect.set(bx - barW * 0.5f, cy - bh * 0.5f, bx + barW * 0.5f, cy + bh * 0.5f);
                 c.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, barPaint);
             }

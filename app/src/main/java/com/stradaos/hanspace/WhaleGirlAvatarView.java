@@ -428,6 +428,9 @@ public class WhaleGirlAvatarView extends View {
 
     private final Path waistClipPath = new Path();
     private final Paint bokehPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Matrix bokehMatrix = new android.graphics.Matrix();
+    private RadialGradient bokehUnitCyan;
+    private RadialGradient bokehUnitBlue;
 
     private void drawTranslucentAura(Canvas c, int w, int h, WhaleAvatarEngine.FrameState fs) {
         int coolAccent = HanSpace.SAPPHIRE;
@@ -436,41 +439,56 @@ public class WhaleGirlAvatarView extends View {
             auraShaderW = w;
             auraShaderH = h;
             float cx = w * 0.5f;
-            float cy = h * 0.48f;
-            float rad = Math.max(w, h) * 0.58f;
+            float cy = h * 0.50f;
+            float rad = Math.min(w, h) * 0.52f;
             auraShader = new RadialGradient(
                 cx, cy, Math.max(1f, rad),
-                new int[]{withAlpha(coolAccent, 0x38), withAlpha(0xFF7CE0FF, 0x1A), 0x00000000},
-                new float[]{0.0f, 0.55f, 1.0f},
+                new int[]{withAlpha(coolAccent, 0x34), withAlpha(0xFF7CE0FF, 0x16), 0x00000000},
+                new float[]{0.0f, 0.54f, 1.0f},
                 Shader.TileMode.CLAMP
             );
         }
-        float scale = 0.96f + fs.auraPulse * 0.06f + fs.voiceEnergy * 0.14f;
-        int alpha = Math.round(255f * clamp(0.70f + fs.voiceEnergy * 0.30f, 0.55f, 1.0f));
+        float scale = 0.96f + fs.auraPulse * 0.05f + fs.voiceEnergy * 0.12f;
+        int alpha = Math.round(255f * clamp(0.72f + fs.voiceEnergy * 0.28f, 0.55f, 1.0f));
         auraPaint.setShader(auraShader);
         auraPaint.setAlpha(alpha);
         c.save();
-        c.scale(scale, scale, w * 0.5f, h * 0.48f);
+        c.scale(scale, scale, w * 0.5f, h * 0.50f);
         c.drawRect(0f, 0f, w, h, auraPaint);
         c.restore();
 
-        // Dreamy out-of-focus blue bokeh lights behind the whale-girl (Concept A depth-of-field)
+        // Dreamy soft-gradient out-of-focus blue bokeh lights (zero hard disc edges, portrait-safe)
         float t = fs.timeSec;
-        drawBokehOrb(c, w * 0.14f, h * 0.44f + (float) Math.sin(t * 0.8) * h * 0.015f, w * 0.11f, 0xFF6CD8FF, 0.20f);
-        drawBokehOrb(c, w * 0.86f, h * 0.48f + (float) Math.cos(t * 0.7) * h * 0.018f, w * 0.13f, 0xFF4CA8FF, 0.22f);
-        drawBokehOrb(c, w * 0.20f, h * 0.68f + (float) Math.cos(t * 0.9 + 1.0) * h * 0.012f, w * 0.08f, 0xFF9CEEFF, 0.18f);
-        drawBokehOrb(c, w * 0.82f, h * 0.72f + (float) Math.sin(t * 0.6 + 2.0) * h * 0.012f, w * 0.09f, 0xFF56C8FF, 0.20f);
-        drawBokehOrb(c, w * 0.74f, h * 0.24f + (float) Math.sin(t * 0.5) * h * 0.010f, w * 0.06f, 0xFF8CE8FF, 0.14f);
+        float ref = Math.min(w, h);
+        float spread = Math.min(w * 0.36f, ref * 0.44f);
+        float cx = w * 0.5f;
+        drawBokehOrb(c, cx - spread * 0.86f, h * 0.44f + (float) Math.sin(t * 0.8) * h * 0.014f, ref * 0.13f, true, 0.22f);
+        drawBokehOrb(c, cx + spread * 0.88f, h * 0.48f + (float) Math.cos(t * 0.7) * h * 0.016f, ref * 0.15f, false, 0.24f);
+        drawBokehOrb(c, cx - spread * 0.72f, h * 0.67f + (float) Math.cos(t * 0.9 + 1.0) * h * 0.010f, ref * 0.10f, true, 0.18f);
+        drawBokehOrb(c, cx + spread * 0.74f, h * 0.71f + (float) Math.sin(t * 0.6 + 2.0) * h * 0.010f, ref * 0.11f, false, 0.20f);
+        drawBokehOrb(c, cx + spread * 0.56f, h * 0.25f + (float) Math.sin(t * 0.5) * h * 0.008f, ref * 0.075f, true, 0.14f);
     }
 
-    private void drawBokehOrb(Canvas c, float cx, float cy, float r, int rgb, float alpha) {
+    private void drawBokehOrb(Canvas c, float cx, float cy, float r, boolean cyan, float alpha) {
         if (r <= 1f) return;
-        int a = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
-        bokehPaint.setStyle(Paint.Style.FILL);
-        bokehPaint.setColor(withAlpha(rgb, a / 2));
+        if (bokehUnitCyan == null) {
+            bokehUnitCyan = new RadialGradient(0f, 0f, 1f,
+                new int[]{0xFF8CEEFF, 0x886CD8FF, 0x006CD8FF},
+                new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP);
+            bokehUnitBlue = new RadialGradient(0f, 0f, 1f,
+                new int[]{0xFF6CC4FF, 0x884CA8FF, 0x004CA8FF},
+                new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP);
+        }
+        RadialGradient g = cyan ? bokehUnitCyan : bokehUnitBlue;
+        bokehMatrix.reset();
+        bokehMatrix.postScale(r, r);
+        bokehMatrix.postTranslate(cx, cy);
+        g.setLocalMatrix(bokehMatrix);
+        bokehPaint.setShader(g);
+        bokehPaint.setAlpha(Math.max(0, Math.min(255, Math.round(alpha * 255f))));
         c.drawCircle(cx, cy, r, bokehPaint);
-        bokehPaint.setColor(withAlpha(rgb, a));
-        c.drawCircle(cx, cy, r * 0.56f, bokehPaint);
+        bokehPaint.setShader(null);
+        bokehPaint.setAlpha(255);
     }
 
     // ───────────────────────── 模式 1：像素对齐立绘 + 网格形变 ─────────────────────────
@@ -489,13 +507,13 @@ public class WhaleGirlAvatarView extends View {
                                   WhaleAvatarEngine.FrameState fs) {
         float bw = Math.max(1f, base.getWidth());
         float bh = Math.max(1f, base.getHeight());
-        // Crop outer transparent padding so whale-girl fills ~96% card width like Concept A
-        float scale = Math.min((w * 1.08f) / bw, (h * 1.04f) / bh);
+        // Crop outer transparent padding so whale-girl fills Concept A framing generously
+        float scale = Math.min((w * 1.14f) / bw, (h * 1.08f) / bh);
         float dstW = bw * scale;
         float dstH = bh * scale;
         float dstL = (w - dstW) * 0.5f;
         // Seat portrait flush into the bottom curved wave cradle
-        float dstT = h - dstH + h * 0.015f;
+        float dstT = h - dstH + h * 0.02f;
 
         WhaleMeshDeformer.buildDeformedVerts(meshVerts, dstL, dstT, dstW, dstH, fs, tapBounce);
 

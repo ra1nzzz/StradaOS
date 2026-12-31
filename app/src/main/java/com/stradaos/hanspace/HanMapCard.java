@@ -46,6 +46,10 @@ public class HanMapCard extends FrameLayout {
     private TextView hudStreetTv;
     private TextView hudEtaTv;
     private TextView speedLimitTv;
+    private LinearLayout laneCameraRow;
+    private TextView laneArrowsTv;
+    private LinearLayout camAlertWrap;
+    private TextView camAlertTv;
 
     private LinearLayout idleSearchPill;
     private HanDockIcons.IconView searchIc;
@@ -135,7 +139,43 @@ public class HanMapCard extends FrameLayout {
         limLp.leftMargin = px(10);
         hudRow.addView(speedLimitTv, limLp);
         hudRow.setVisibility(GONE);
-        hudCardWrap.addView(hudRow, new LayoutParams(-1, -2));
+
+        LinearLayout hudStack = new LinearLayout(c);
+        hudStack.setOrientation(LinearLayout.VERTICAL);
+        hudStack.addView(hudRow, new LinearLayout.LayoutParams(-1, -2));
+
+        laneCameraRow = new LinearLayout(c);
+        laneCameraRow.setOrientation(LinearLayout.HORIZONTAL);
+        laneCameraRow.setGravity(Gravity.CENTER_VERTICAL);
+        laneCameraRow.setPadding(px(16), 0, px(16), px(10));
+        laneCameraRow.setVisibility(GONE);
+
+        laneArrowsTv = tv("", 12.5f, HanDesignTokens.ACCENT_EV, true);
+        laneArrowsTv.setSingleLine(true);
+        laneArrowsTv.setPadding(px(9), px(3), px(9), px(3));
+        laneArrowsTv.setVisibility(GONE);
+        laneCameraRow.addView(laneArrowsTv, new LinearLayout.LayoutParams(-2, -2));
+
+        camAlertWrap = new LinearLayout(c);
+        camAlertWrap.setOrientation(LinearLayout.HORIZONTAL);
+        camAlertWrap.setGravity(Gravity.CENTER_VERTICAL);
+        camAlertWrap.setPadding(px(9), px(3), px(10), px(3));
+        camAlertWrap.setBackground(round(0xE0C93B3B, 10, 0x33FFFFFF));
+        camAlertWrap.setVisibility(GONE);
+        HanDockIcons.IconView camIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.SPEED_CAM, 0xFFFFFFFF);
+        camIc.setStrokeDp(1.75f);
+        camAlertWrap.addView(camIc, new LinearLayout.LayoutParams(px(13), px(13)));
+        camAlertTv = tv("", 11f, 0xFFFFFFFF, true);
+        camAlertTv.setSingleLine(true);
+        LinearLayout.LayoutParams catLp = new LinearLayout.LayoutParams(-2, -2);
+        catLp.leftMargin = px(5);
+        camAlertWrap.addView(camAlertTv, catLp);
+        LinearLayout.LayoutParams calp = new LinearLayout.LayoutParams(-2, -2);
+        calp.leftMargin = px(8);
+        laneCameraRow.addView(camAlertWrap, calp);
+
+        hudStack.addView(laneCameraRow, new LinearLayout.LayoutParams(-1, -2));
+        hudCardWrap.addView(hudStack, new LayoutParams(-1, -2));
 
         idleSearchPill = new LinearLayout(c);
         idleSearchPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -234,21 +274,79 @@ public class HanMapCard extends FrameLayout {
         }
     }
 
+    /** Pure JVM-testable helper: formats AutoNavi DRIVE_WAYS / laneInfo codes into arrow badges. */
+    public static String formatLaneArrows(String raw) {
+        if (raw == null || raw.trim().length() == 0) return "";
+        String t = raw.trim();
+        if (t.contains("↑") || t.contains("←") || t.contains("→") || t.contains("↺")) {
+            return t.replace(",", " ").replace("|", " ").trim();
+        }
+        String[] parts = t.split("[,;|\\s]+");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length && i < 8; i++) {
+            String p = parts[i].trim();
+            if (p.length() == 0) continue;
+            String sym;
+            if ("0".equals(p)) sym = "↑";
+            else if ("1".equals(p)) sym = "←";
+            else if ("2".equals(p)) sym = "↖";
+            else if ("3".equals(p)) sym = "→";
+            else if ("4".equals(p)) sym = "↗";
+            else if ("5".equals(p) || "8".equals(p)) sym = "↺";
+            else if ("6".equals(p)) sym = "↑←";
+            else if ("7".equals(p)) sym = "↑→";
+            else sym = "↑";
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(sym);
+        }
+        return sb.toString();
+    }
+
+    /** Pure JVM-testable helper: formats electronic-eye speed camera warning badge (zero emoji). */
+    public static String formatCameraAlert(int cameraDistM, int cameraSpeedKmh) {
+        if (cameraDistM <= 0 && cameraSpeedKmh <= 0) return "";
+        StringBuilder sb = new StringBuilder("测速 ");
+        if (cameraDistM > 0) sb.append(cameraDistM).append("m");
+        if (cameraSpeedKmh > 0 && cameraSpeedKmh <= 200) {
+            if (cameraDistM > 0) sb.append(" · ");
+            sb.append("限速 ").append(cameraSpeedKmh);
+        }
+        return sb.toString();
+    }
+
     public void updateHud(final String arrow, final String dist, final String street, String eta, int speedLimit) {
-        final boolean active = (street != null && street.trim().length() > 0)
-            || (dist != null && dist.trim().length() > 0)
-            || (eta != null && eta.trim().length() > 0);
+        updateHudRich(null, arrow, dist, street, eta, speedLimit);
+    }
+
+    public void updateHudRich(ChinaCarNav.HudState rich, String arrow, String dist, String street, String eta, int speedLimit) {
+        String effArrow = (arrow != null && arrow.trim().length() > 0) ? arrow
+            : (rich != null && rich.maneuverArrow != null ? rich.maneuverArrow : "");
+        String effDist = (dist != null && dist.trim().length() > 0) ? dist
+            : (rich != null && rich.segRemainDisM > 0
+                ? (rich.segRemainDisM >= 1000 ? String.format(java.util.Locale.US, "%.1f km", rich.segRemainDisM / 1000f) : (rich.segRemainDisM + " m"))
+                : "");
+        String effStreet = (street != null && street.trim().length() > 0) ? street
+            : (rich != null && rich.nextRoadName != null && rich.nextRoadName.length() > 0
+                ? ("进入 " + rich.nextRoadName) : "");
+        String effEta = (eta != null && eta.trim().length() > 0) ? eta
+            : (rich != null && rich.etaText != null ? rich.etaText : "");
+        int effLimit = speedLimit > 0 ? speedLimit
+            : (rich != null && rich.limitedSpeedKmh > 0 ? rich.limitedSpeedKmh : 0);
+
+        final boolean active = (effStreet != null && effStreet.trim().length() > 0)
+            || (effDist != null && effDist.trim().length() > 0)
+            || (effEta != null && effEta.trim().length() > 0);
         hasHud = active;
         if (active) {
-            hudArrowIc.setIcon(mapArrowKind(arrow));
-            hudDistTv.setText(dist != null ? dist : "");
-            hudStreetTv.setText(street != null && street.length() > 0 ? street : "正在导航");
-            hudEtaTv.setText(eta != null ? eta : "");
+            hudArrowIc.setIcon(mapArrowKind(effArrow));
+            hudDistTv.setText(effDist != null ? effDist : "");
+            hudStreetTv.setText(effStreet != null && effStreet.length() > 0 ? effStreet : "正在导航");
+            hudEtaTv.setText(effEta != null ? effEta : "");
             hudRow.setVisibility(VISIBLE);
             idleSearchPill.setVisibility(GONE);
             if (quickDestRow != null) quickDestRow.setVisibility(GONE);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hudCardWrap.getLayoutParams();
-            lp.width = Math.min(px(320), Math.max(px(230), getWidth() > 0 ? getWidth() - px(24) : px(270)));
+            lp.width = Math.min(px(340), Math.max(px(230), getWidth() > 0 ? getWidth() - px(24) : px(280)));
             hudCardWrap.setLayoutParams(lp);
         } else {
             hudRow.setVisibility(GONE);
@@ -258,14 +356,29 @@ public class HanMapCard extends FrameLayout {
             lp.width = -2;
             hudCardWrap.setLayoutParams(lp);
         }
-        if (speedLimit > 0 && speedLimit <= 200) {
-            speedLimitTv.setText(String.valueOf(speedLimit));
+        if (effLimit > 0 && effLimit <= 200) {
+            speedLimitTv.setText(String.valueOf(effLimit));
             speedLimitTv.setVisibility(VISIBLE);
         } else {
             speedLimitTv.setVisibility(GONE);
         }
+        if (laneCameraRow != null) {
+            String laneTxt = rich != null ? formatLaneArrows(rich.laneInfo) : "";
+            String camTxt = rich != null ? formatCameraAlert(rich.cameraDistM, rich.cameraSpeedKmh) : "";
+            boolean showLane = active && laneTxt.length() > 0;
+            boolean showCam = active && camTxt.length() > 0;
+            if (laneArrowsTv != null) {
+                laneArrowsTv.setText("车道 " + laneTxt);
+                laneArrowsTv.setVisibility(showLane ? VISIBLE : GONE);
+            }
+            if (camAlertWrap != null && camAlertTv != null) {
+                camAlertTv.setText(camTxt);
+                camAlertWrap.setVisibility(showCam ? VISIBLE : GONE);
+            }
+            laneCameraRow.setVisibility((showLane || showCam) ? VISIBLE : GONE);
+        }
         applyTopStyle();
-        forwardHudAsync(active, arrow, dist, street);
+        forwardHudAsync(active, effArrow, effDist, effStreet);
     }
 
     private void forwardHudAsync(final boolean active, final String arrow, final String dist, final String street) {
@@ -381,6 +494,12 @@ public class HanMapCard extends FrameLayout {
                     isAmap ? HanSpace.blendAlpha(accent, light ? 0.22f : 0.38f) : glassBg, 12, rim));
                 rightCtrlBtns[i].setTextColor(HanSpace.textPrimary(light));
             }
+        }
+        if (laneArrowsTv != null) {
+            laneArrowsTv.setBackground(round(
+                HanDesignTokens.accentWash(HanDesignTokens.ACCENT_EV, light), 10,
+                HanDesignTokens.accentStroke(HanDesignTokens.ACCENT_EV, light)));
+            laneArrowsTv.setTextColor(light ? 0xFF0E6F6B : HanDesignTokens.ACCENT_EV);
         }
         if (retractedWrap != null && !(retractedWrap instanceof Cristal.Glass)) {
             retractedWrap.setBackground(round(HanSpace.glassVeil(light), 22, rim));

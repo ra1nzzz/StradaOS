@@ -255,3 +255,43 @@ export DEEPSEEK_API_KEY="sk-your-key"
 - **内置直达 BYD ADB 菜单（替代 QuickShortcutMaker）**：
   - `BydCarActions.openAdbSettings` 依次尝试已知 DiLink 组件/Action 并扫描 `com.byd.byddevelopmenttools`、`com.byd.engineeringmode`、`com.byd.testtools` 中导出的含 `ADB`/`Debug`/`Development` 的 Activity，在向导和控制中心均可一键直达。
 
+---
+
+## 十三、HanSpace 3.2.0 → 3.3.0 · 方案 A 1:1 视觉保真（`6d90654`）与全面超越重构
+
+- **100% 完整保留方案 A Fluid Glass 主界面 1:1 视觉保真（继承 `6d90654`）**：
+  - 完整保留深海午夜地图滤镜（`MapStyle.hanSpaceNightFilter`）、`Cristal.Glass.softRim()` 细冰蓝微光描边、极简顶栏（`21:38 | 24° 晴 · P · 88% [EV] · •••`）、纯图标胶囊底栏（冷蓝 `<` / 暖红 `>` 双区空调 + 蓝宝石流光语音球）、63% 大幅大肥鱼立绘与弧形频谱光带、无遮挡中央 3D 地图视廊，以及按全局比例 `k` 对齐的纯音乐歌词卡。
+  - **主屏零堆砌原则**：不向方案 A 首页添加快捷胶囊、文字标签或右侧工具栏；所有高级能力收纳入控制中心、设置抽屉、可选布局预设与悬浮引擎，完整保持方案 A 呼吸感。
+- **统一方案 A 午夜蓝灰设计令牌（`HanDesignTokens`）与 100% 去 Emoji 矢量图标（`HanDockIcons`）**：
+  - 抽屉与弹窗全面对齐方案 A 午夜蓝灰阶梯（`#0E1A2C` / `#111D2E` / `#18273B` / `#21334C` + `0x2A9CC8F5` 冷冰微光描边）与雪域昼间模式，主/副/弱文本均通过 **WCAG 2.1 AA（≥ 4.5:1）** 单元测试校验。
+  - 保留方案 A 蓝宝石流光球与弧形频谱光带，扩展 27 枚统一细线矢量图标与语义状态圆点，清零 10 个核心 UI 类中的 Emoji 并由单元测试静态守护。
+- **原创影棚级 CGI 比亚迪汉俯视交互车模（`assets/han_car/han_studio_top.png` + `HanCarModelView` · 永久免费零会员）**：
+  - 采用原创影棚级正交俯视纯电轿跑透明抠图 PNG（`323×640`，保留熏黑全景天窗实体质感），内置 **6 款比亚迪汉官方原厂车漆**（极光蓝 / 赤帝红 / 玄空黑 / 雪域白 / 时光灰 / 千山翠）。
+  - 实车硬件实时联动：柔光地台投影、日行灯/中国结尾灯/转向灯动态叠加、去框技术引线四轮胎压 bar 读数与红黄绿预警、充电能量流与天窗/空调状态；支持点按车灯/天窗/车窗/座舱交互控车，内置于车控舱顶部并作为第 7 套布局预设 **「龙颜车模舞台（`car_stage`）」** 可选启用。
+- **倒车自隐 · 三形态全局灵动悬浮引擎（`HanFloatingCapsuleService` + `HanLyricsOverlayBus`）**：
+  - 切到高德/抖音/原车界面时支持 **3 种形态随时切换**：**车况+同步歌词胶囊** / **桌面双行悬浮 `.lrc` 歌词条** / **全局灵动小白点**（单击一键返回汉Space，长按展开主页/360°/切歌/切形态快捷栏）。
+  - **倒车影像安全铁律**：订阅 `BydHal` 挡位，挂入 **`R` 挡瞬间自动隐藏悬浮窗**，绝不遮挡原车 360° 倒车影像，退出 `R` 挡自动恢复。
+- **DiLink 防丢行程安全延时自启 + 导航活跃期增强 + 15.6" 旋转屏自适应**：
+  - `BootReceiver` + `HanThemeWorkshop`：冷启动收到开机广播后立即自愈 ADB/无障碍，默认延时 **4 秒**（`0..15 秒` 可调）待原车行程守护初始化完毕后再拉起汉Space，规避 DiLink 小计里程/行程丢记录问题。
+  - `HanMapCard.updateHudRich`：仅在导航活跃期（`hudCardWrap` 内）展示高德 TBT 实时车道箭头与电子眼测速红色预警徽章，待机态保持方案 A 地图视廊完全通透。
+  - `Main.onConfigurationChanged`：15.6 英寸可旋转大屏在 `1920×1080` 横屏与 `1080×1920` 竖屏间实时自适应布局与车控舱尺寸。
+- **大屏抽屉人因重构 + 真·零分配动态壁纸引擎（`HanModalSheet` + `HanSystemSheets` + `HanCardStudioSheet` + `HanWallpaperView`）**：
+  - 15.6" 横屏下 6 页设置中心自动切换宽屏 **Left Navigation Rail**；控制中心按「座舱视觉 / 车辆与智驾 / 系统与维护」分 3 组呈现（每组 ≤ 4 项）；全量替换残留灰色 `AlertDialog`（大肥鱼菜单、音源选择、壁纸工坊、新建规则、油电单价）。
+  - `HanWallpaperView.LiveCanvasView` 改用缓存单位 `RadialGradient` + `Matrix` 零分配渲染，提供 **丝滑 60fps / 均衡 30fps（推荐）/ 极速静态** 三档性能模式；配套可视化卡片工坊、5 套免费一键主题套装、应用收藏置顶与车主工具箱。
+
+---
+
+## 十四、HanSpace 3.3.1（`versionCode 101`）· 实机仿真复测修复与 SemVer 2.0 工程规范
+
+- **SemVer 2.0 严格发版规范（[app/build.gradle](../app/build.gradle)）**：
+  - 每次构建打包均遵循 **SemVer 2.0**（`MAJOR.MINOR.PATCH` + 单调递增 `versionCode`），绝不复用同一版本号覆盖打包；内置构建期 SemVer 2.0 校验与 `./gradlew bumpSemver -Pbump=patch|minor|major [-Ppre=rc.1]` 自动递增任务，同时保留 `versionName 'X.Y.Z'` 字面量格式兼容 GitHub Actions `release.yml` / `play.yml`。
+  - 设置中心副标题动态读取 `PackageManager` 真实版本（`vX.Y.Z (versionCode)`），告别硬编码版本号。
+- **Android 10（API 29）`1920×1080` / `1080×1920` 实机仿真逐屏修复**：
+  - 默认开启粘性沉浸全屏（`hide_navbar = Prem.hanspace()`），消除底部系统导航栏黑边。
+  - 重构大肥鱼立绘背景光斑为零分配柔和径向渐变散景、抬升居中青白声波条、收紧立绘与对话气泡间距（`0.70 / 0.30`）、增强底栏蓝宝石语音球流光。
+  - 竖屏三叠模式下音乐卡按高度阈值（`430dp`）异步切换紧凑尺寸，消除底行裁切。
+  - 汉 DM-i 车控舱 5 标签去省略号、4 张三电数值卡单行等高对齐并统一午夜蓝灰表面、移除重复标题与残余符号；影棚车模改用缓存径向渐变柔和地台投影并在未接实车时诚实显示 `—% · 待接入`。
+  - 控制中心移除嵌套外框实现 3 组首屏全览，同步修复冷重启后演示态文字同步。
+
+
+

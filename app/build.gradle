@@ -42,8 +42,8 @@ android {
         minSdk play ? 23 : 16
         // 28 a propósito: mantiene el comportamiento probado en pantallas viejas y nuevas (Play exige 36).
         targetSdk play ? 36 : 28
-        versionCode 99
-        versionName '3.2.0'
+        versionCode 101
+        versionName '3.3.1'
         manifestPlaceholders = [appLabel: (play || homeMode) ? 'StradaOS' : '汉Space']
     }
 
@@ -113,6 +113,45 @@ android {
         variant.outputs.configureEach {
             outputFileName = play ? "StradaOS-Play-${variant.versionName}.apk" : (homeMode ? "StradaOS-${variant.versionName}.apk" : "HanSpace-${variant.versionName}.apk")
         }
+    }
+}
+
+// SemVer 2.0 (https://semver.org/) guard & bump helper.
+// Keeps literal `versionCode N` / `versionName 'X.Y.Z'` in this file so release.yml & play.yml grep intact.
+def semver2Pattern = ~/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/
+if (!(android.defaultConfig.versionName ==~ semver2Pattern)) {
+    throw new GradleException("versionName '${android.defaultConfig.versionName}' does not conform to SemVer 2.0")
+}
+
+tasks.register('bumpSemver') {
+    group = 'versioning'
+    description = 'Bump SemVer 2.0 versionName and versionCode in app/build.gradle (-Pbump=patch|minor|major [-Ppre=rc.1])'
+    doLast {
+        def kind = (project.findProperty('bump') ?: 'patch').toString().toLowerCase()
+        def pre = (project.findProperty('pre') ?: '').toString().trim()
+        def f = file('build.gradle')
+        def text = f.getText('UTF-8')
+        def vcM = (text =~ /(?m)^(\s*versionCode\s+)(\d+)\s*$/)
+        def vnM = (text =~ /(?m)^(\s*versionName\s+')([^']+)('\s*$)/)
+        if (!vcM.find() || !vnM.find()) throw new GradleException('Could not locate versionCode/versionName in app/build.gradle')
+        int curCode = vcM.group(2).toInteger()
+        String curName = vnM.group(2)
+        def coreM = (curName =~ /^(\d+)\.(\d+)\.(\d+)/)
+        if (!coreM.find()) throw new GradleException("Invalid SemVer 2.0 versionName: ${curName}")
+        int maj = coreM.group(1).toInteger()
+        int min = coreM.group(2).toInteger()
+        int pat = coreM.group(3).toInteger()
+        if (kind == 'major') { maj++; min = 0; pat = 0 }
+        else if (kind == 'minor') { min++; pat = 0 }
+        else if (kind == 'patch') { pat++ }
+        else { throw new GradleException("Unsupported -Pbump=${kind}; use patch|minor|major") }
+        String nextName = "${maj}.${min}.${pat}" + (pre ? "-${pre}" : '')
+        if (!(nextName ==~ semver2Pattern)) throw new GradleException("Generated invalid SemVer 2.0: ${nextName}")
+        int nextCode = curCode + 1
+        text = text.replaceFirst(/(?m)^(\s*versionCode\s+)\d+(\s*)$/, "\$1${nextCode}\$2")
+        text = text.replaceFirst(/(?m)^(\s*versionName\s+')[^']+('\s*)$/, "\$1${nextName}\$2")
+        f.setText(text, 'UTF-8')
+        println "SemVer 2.0 bumped: ${curName} (${curCode}) -> ${nextName} (${nextCode})"
     }
 }
 

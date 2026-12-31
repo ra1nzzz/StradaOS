@@ -1,8 +1,6 @@
 package com.stradaos.hanspace;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -16,9 +14,9 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -32,12 +30,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Native Fluid Glass sheets replacing raw AlertDialogs and legacy StradaOS grey/red screens:
- * 1) Control Center Grid (•••)
- * 2) Climate & Seat Comfort Drawer (with live Shizuku/SDK channel & inline error feedback)
- * 3) AutoNavi Navigation Sheet (editable Home/Company, EV charger, 1:2 split, W-HUD, Cluster)
- * 4) Categorized App Center (search, category tabs, long-press split-screen & cluster projection)
- * 5) 6-Tab Native HanSpace Settings & BYDMate Hub (Shizuku, Voice, HUD/Blind-Spot, Automation, UI/Capsule, Ledger/Diagnostics)
+ * HanSpace 3.3 Obsidian-Graphite / Alabaster Automotive System Sheets.
+ * Zero emojis, zero AlertDialog popups, landscape Left Navigation Rail, chunked Control Center,
+ * and >=46-48dp driver-grade touch targets.
  * Strict Java 8 / minSdk 16 compatible.
  */
 public final class HanSystemSheets {
@@ -57,114 +52,209 @@ public final class HanSystemSheets {
         void onReloadVoiceSettings();
         void onOpenWakeCustomizer();
         void onRunInternalSearch(String query);
+        void onOpenCardStudio();
+        void onOpenToolbox();
     }
 
     private HanSystemSheets() { }
 
-    // ───────────────────────── 1. Control Center Grid ─────────────────────────
+    // ───────────────────────── 1. Chunked Control Center (3 Groups x <=4 Tiles) ─────────────────────────
 
     public static void openControlCenter(final Context c, final boolean light, boolean mapBackdrop,
                                          boolean autoDrive, String demoLabel, final Actions act) {
-        final HanModalSheet sheet = new HanModalSheet(c, "汉Space 控制中心",
-            "快捷切换背景、布局、授权与仿真模式", light, 0.72f, 0.72f);
+        final HanModalSheet sheet = new HanModalSheet(c, "控制中心",
+            "座舱视觉、车辆智驾与系统维护", light, 0.78f, 0.86f);
 
-        String[] titles = {
-            mapBackdrop ? "背景：高德地图" : "背景：动态壁纸",
-            "布局预设",
-            autoDrive ? "智适应布局：开" : "智适应布局：关",
-            "大肥鱼形象",
-            "壁纸与视频",
-            "6页完整设置",
-            "Shizuku/权限向导",
-            "BYD ADB 菜单",
-            demoLabel,
-            "完整智能副驾",
-            "汉DM-i 车控舱",
-            "返回原车桌面"
-        };
-        String[] subs = {
-            mapBackdrop ? "点击切至动态壁纸" : "点击切回全屏高德",
-            "6 套座舱布局一键切",
-            "P 挡休憩 / D 挡驾驶",
-            "立绘 / Q版 / 自定义",
-            "4 动态 + 9 高清 + 视频",
-            "自动化/HUD/盲区/账本",
-            "一键授权与保活",
-            "免 QuickShortcutMaker",
-            "切换 P/D 仿真测试",
-            "展开 DSHGO 面板",
-            "三电/胎压/门窗总览",
-            "退出汉Space 回到原车"
-        };
+        // Group 1: 座舱视觉 (borderless section group — zero nested card boxes)
+        LinearLayout gVisual = controlGroup(c, sheet, light, "座舱视觉");
+        addTilePair(c, sheet, light, gVisual,
+            HanDockIcons.IconKind.NAV, mapBackdrop ? "背景 · 高德实时图" : "背景 · 动态壁纸",
+            mapBackdrop ? "点击切换至动态壁纸" : "点击切回全屏高德", mapBackdrop,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onToggleMapBackdrop(); }
+            },
+            HanDockIcons.IconKind.CAR_TOP, "龙颜车模舞台", "汉 DM-i 交互车模与胎压", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onSelectPreset(CockpitLayoutSpec.PRESET_CAR_STAGE); }
+            });
+        addTilePair(c, sheet, light, gVisual,
+            HanDockIcons.IconKind.LAYERS, "卡片自由工坊", "DIY 左/中/右栏组件与通透度", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenCardStudio(); }
+            },
+            HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 性能", "5 套免费主题与帧率护航", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenWallpaperPicker(); }
+            });
+        sheet.addSection(gVisual, 0);
 
-        LinearLayout grid = new LinearLayout(c);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < titles.length; i += 2) {
-            LinearLayout row = new LinearLayout(c);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int j = 0; j < 2 && (i + j) < titles.length; j++) {
-                final int idx = i + j;
-                LinearLayout tile = new LinearLayout(c);
-                tile.setOrientation(LinearLayout.VERTICAL);
-                tile.setPadding(sheet.px(14), sheet.px(12), sheet.px(14), sheet.px(12));
-                tile.setBackground(HanModalSheet.roundBg(c, light ? 0x140F235E : 0x1F203A66, 16, light ? 0x1E0F235E : 0x386EB8FF));
-                tile.addView(HanModalSheet.tv(c, titles[idx], 13.5f, light ? 0xFF0E1D3B : 0xFFFFFFFF, true));
-                TextView st = HanModalSheet.tv(c, subs[idx], 11f, light ? 0xFF536C8F : 0xB8CFE6FF, false);
-                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
-                slp.topMargin = sheet.px(3);
-                tile.addView(st, slp);
-                tile.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) {
-                        sheet.dismiss();
-                        if (idx == 0 && act != null) act.onToggleMapBackdrop();
-                        else if (idx == 1) openPresetSheet(c, light, act);
-                        else if (idx == 2 && act != null) act.onToggleAutoDriveLayout();
-                        else if (idx == 3 && act != null) act.onOpenAvatarMenu();
-                        else if (idx == 4 && act != null) act.onOpenWallpaperPicker();
-                        else if (idx == 5) openSettingsSheet(c, light, 0, act);
-                        else if (idx == 6 && act != null) act.onOpenSetupWizard();
-                        else if (idx == 7) {
-                            if (!BydCarActions.openAdbSettings(c)) toast(c, "未找到 BYD 工程调试 ADB 入口");
-                        } else if (idx == 8 && act != null) act.onCycleDemoMode();
-                        else if (idx == 9 && act != null) act.onOpenDshGoPanel();
-                        else if (idx == 10 && act != null) act.onOpenBydCockpit();
-                        else if (idx == 11 && act != null) act.onReturnFactoryHome();
-                    }
-                });
-                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-                if (j > 0) tlp.leftMargin = sheet.px(10);
-                row.addView(tile, tlp);
+        // Group 2: 车辆与智驾 (borderless section group)
+        LinearLayout gVehicle = controlGroup(c, sheet, light, "车辆与智驾");
+        addTilePair(c, sheet, light, gVehicle,
+            HanDockIcons.IconKind.CAR, "汉 DM-i 车控舱", "三电、胎压、门窗与哨兵总览", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenBydCockpit(); }
+            },
+            HanDockIcons.IconKind.APPS, "布局预设 (7 套)", "含龙颜车模与驻车休憩", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); openPresetSheet(c, light, act); }
+            });
+        addTilePair(c, sheet, light, gVehicle,
+            HanDockIcons.IconKind.BOLT, autoDrive ? "驾驶智适应 · 开" : "驾驶智适应 · 关",
+            "P 挡休憩 / D 挡自动切驾驶布局", autoDrive,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onToggleAutoDriveLayout(); }
+            },
+            HanDockIcons.IconKind.MIC, "大肥鱼智能副驾", "形象切换与完整语音面板", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenAvatarMenu(); }
+            });
+        sheet.addSection(gVehicle, 12);
+
+        // Group 3: 系统与维护 (borderless section group — fits cleanly above fold on 15.6")
+        LinearLayout gSystem = controlGroup(c, sheet, light, "系统与维护");
+        addTilePair(c, sheet, light, gSystem,
+            HanDockIcons.IconKind.SETTINGS, "设置中心", "Shizuku / HUD / 盲区 / 自动化", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); openSettingsSheet(c, light, 0, act); }
+            },
+            HanDockIcons.IconKind.TOOLBOX, "车主工具箱", "内存清理、开机延时与汉原厂漆", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenToolbox(); }
+            });
+        addTilePair(c, sheet, light, gSystem,
+            HanDockIcons.IconKind.SHIELD, "授权与权限向导", "Shizuku 直连与保活引导", false,
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenSetupWizard(); }
+            },
+            HanDockIcons.IconKind.SLIDERS, demoLabel != null ? demoLabel : "仿真模式", "切换关 / P 挡 / D 挡仿真",
+            BydHal.isDemoMode(c),
+            new View.OnClickListener() {
+                public void onClick(View v) { sheet.dismiss(); if (act != null) act.onCycleDemoMode(); }
+            });
+        sheet.addSection(gSystem, 12);
+
+        // Utility Footer Strip
+        LinearLayout footRow = new LinearLayout(c);
+        addIconBtn(c, footRow, HanDockIcons.IconKind.SLIDERS, "BYD ADB 调试", false, light, sheet.px(44), 0, new View.OnClickListener() {
+            public void onClick(View v) {
+                sheet.dismiss();
+                if (!BydCarActions.openAdbSettings(c)) toast(c, "未找到 BYD 工程调试 ADB 入口");
             }
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-            if (i > 0) rlp.topMargin = sheet.px(10);
-            grid.addView(row, rlp);
-        }
-        sheet.addSection(grid, 0);
+        });
+        addIconBtn(c, footRow, HanDockIcons.IconKind.MIC, "展开 DSHGO 面板", false, light, sheet.px(44), sheet.px(8), new View.OnClickListener() {
+            public void onClick(View v) { sheet.dismiss(); if (act != null) act.onOpenDshGoPanel(); }
+        });
+        addIconBtn(c, footRow, HanDockIcons.IconKind.EXIT_HOME, "返回原车界面", false, light, sheet.px(44), sheet.px(8), new View.OnClickListener() {
+            public void onClick(View v) { sheet.dismiss(); if (act != null) act.onReturnFactoryHome(); }
+        });
+        sheet.addSection(footRow, 12);
         sheet.show();
     }
 
+    private static LinearLayout controlGroup(Context c, HanModalSheet sheet, boolean light, String title) {
+        LinearLayout wrap = new LinearLayout(c);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        TextView hdr = HanModalSheet.tv(c, title, 12.5f, HanDesignTokens.textSecondary(light), true);
+        hdr.setPadding(sheet.px(2), 0, 0, sheet.px(2));
+        wrap.addView(hdr);
+        return wrap;
+    }
+
+    private static void addTilePair(Context c, HanModalSheet sheet, boolean light, LinearLayout parent,
+                                    HanDockIcons.IconKind ic1, String t1, String s1, boolean on1, View.OnClickListener l1,
+                                    HanDockIcons.IconKind ic2, String t2, String s2, boolean on2, View.OnClickListener l2) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(buildControlTile(c, sheet, light, ic1, t1, s1, on1, l1), new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp2.leftMargin = sheet.px(10);
+        row.addView(buildControlTile(c, sheet, light, ic2, t2, s2, on2, l2), lp2);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        rlp.topMargin = sheet.px(8);
+        parent.addView(row, rlp);
+    }
+
+    private static View buildControlTile(Context c, HanModalSheet sheet, boolean light,
+                                         HanDockIcons.IconKind icon, String title, String sub,
+                                         boolean active, View.OnClickListener click) {
+        LinearLayout tile = new LinearLayout(c);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        tile.setMinimumHeight(sheet.px(54));
+        tile.setBackground(HanModalSheet.roundBg(c,
+            active ? HanDesignTokens.accentWash(HanDesignTokens.ACCENT_PRIMARY, light) : HanDesignTokens.surfaceCard(light),
+            14, active ? HanDesignTokens.accentStroke(HanDesignTokens.ACCENT_PRIMARY, light) : HanDesignTokens.hairline(light)));
+
+        FrameLayout badge = new FrameLayout(c);
+        badge.setBackground(HanModalSheet.roundBg(c,
+            active ? HanDesignTokens.ACCENT_PRIMARY : HanDesignTokens.surfaceControl(light), 10, 0));
+        HanDockIcons.IconView iv = new HanDockIcons.IconView(c, icon,
+            active ? 0xFFFFFFFF : HanDesignTokens.textPrimary(light));
+        iv.setStrokeDp(1.75f);
+        badge.addView(iv, new FrameLayout.LayoutParams(sheet.px(18), sheet.px(18), Gravity.CENTER));
+        tile.addView(badge, new LinearLayout.LayoutParams(sheet.px(36), sheet.px(36)));
+
+        LinearLayout texts = new LinearLayout(c);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView tt = HanModalSheet.tv(c, title, 13.5f, HanDesignTokens.textPrimary(light), true);
+        tt.setSingleLine(true);
+        tt.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(tt);
+        TextView st = HanModalSheet.tv(c, sub, 11f, HanDesignTokens.textSecondary(light), false);
+        st.setSingleLine(true);
+        st.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.topMargin = sheet.px(2);
+        texts.addView(st, slp);
+
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = sheet.px(10);
+        tile.addView(texts, tlp);
+        tile.setOnClickListener(click);
+        return tile;
+    }
+
     public static void openPresetSheet(final Context c, final boolean light, final Actions act) {
-        final HanModalSheet sheet = new HanModalSheet(c, "选择座舱布局预设", "实时切换并自动保存", light, 0.56f, 0.68f);
+        final HanModalSheet sheet = new HanModalSheet(c, "座舱布局预设", "实时切换并自动保存", light, 0.58f, 0.72f);
+        String curPreset = CockpitLayoutSpec.LayoutStore.getInstance().getCurrent().presetId;
         String[][] presets = {
-            {CockpitLayoutSpec.PRESET_DEFAULT, "基础三栏（方案 A · 默认）", "全屏 3D 高德 + 左右磨砂悬浮卡"},
-            {CockpitLayoutSpec.PRESET_PARKED_LOUNGE, "驻车休憩（壁纸 + 大肥鱼）", "动态壁纸、天气、大肥鱼陪伴"},
+            {CockpitLayoutSpec.PRESET_DEFAULT, "基础三栏（默认）", "全屏 3D 高德 + 左右磨砂悬浮卡"},
+            {CockpitLayoutSpec.PRESET_CAR_STAGE, "龙颜车模舞台（比亚迪汉专享）", "居中交互汉 DM-i 车模 + 胎压/灯效/门窗联动"},
+            {CockpitLayoutSpec.PRESET_PARKED_LOUNGE, "驻车休憩", "动态壁纸、天气与大肥鱼陪伴"},
             {CockpitLayoutSpec.PRESET_NAV_FOCUS, "导航优先", "极宽地图视野 + 精简副驾卡"},
             {CockpitLayoutSpec.PRESET_PILOT_COMPANION, "大肥鱼伴驾", "放大立绘互动区与实时对话"},
             {CockpitLayoutSpec.PRESET_MUSIC_THEATER, "音乐剧场", "大幅居中歌词与唱片光晕"},
-            {CockpitLayoutSpec.PRESET_EV_GEEK, "极客三电", "SOC/油电里程/胎压/哨兵聚合"},
+            {CockpitLayoutSpec.PRESET_EV_GEEK, "极客三电", "SOC / 油电里程 / 胎压 / 哨兵聚合"},
             {"__UNDO__", "撤销上一步布局", "恢复上一个保存的布局快照"}
         };
         for (int i = 0; i < presets.length; i++) {
             final String pid = presets[i][0];
+            boolean sel = pid.equals(curPreset);
             LinearLayout row = new LinearLayout(c);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(sheet.px(14), sheet.px(12), sheet.px(14), sheet.px(12));
-            row.setBackground(HanModalSheet.roundBg(c, light ? 0x120F235E : 0x1BFFFFFF, 14, light ? 0x1C0F235E : 0x2E88CCFF));
-            row.addView(HanModalSheet.tv(c, presets[i][1], 14, light ? 0xFF0E1D3B : 0xFFFFFFFF, true));
-            TextView sub = HanModalSheet.tv(c, presets[i][2], 11.5f, light ? 0xFF536C8F : 0xB8CFE6FF, false);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(sheet.px(16), sheet.px(12), sheet.px(16), sheet.px(12));
+            row.setMinimumHeight(sheet.px(54));
+            row.setBackground(HanModalSheet.roundBg(c,
+                sel ? HanDesignTokens.accentWash(HanDesignTokens.ACCENT_PRIMARY, light) : HanDesignTokens.surfaceCard(light),
+                14, sel ? HanDesignTokens.accentStroke(HanDesignTokens.ACCENT_PRIMARY, light) : HanDesignTokens.hairline(light)));
+
+            LinearLayout texts = new LinearLayout(c);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.addView(HanModalSheet.tv(c, presets[i][1], 14, HanDesignTokens.textPrimary(light), true));
+            TextView sub = HanModalSheet.tv(c, presets[i][2], 11.5f, HanDesignTokens.textSecondary(light), false);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
             slp.topMargin = sheet.px(2);
-            row.addView(sub, slp);
+            texts.addView(sub, slp);
+            row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            if (sel) {
+                HanDockIcons.IconView chk = new HanDockIcons.IconView(c, HanDockIcons.IconKind.CHECK, HanDesignTokens.ACCENT_PRIMARY);
+                chk.setStrokeDp(2.0f);
+                row.addView(chk, new LinearLayout.LayoutParams(sheet.px(18), sheet.px(18)));
+            }
             row.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     sheet.dismiss();
@@ -180,11 +270,11 @@ public final class HanSystemSheets {
 
     public static void openClimateSheet(final Context c, final boolean light, final Actions act) {
         final HanModalSheet sheet = new HanModalSheet(c, "双区空调与座椅舒适",
-            channelStatusText(c), light, 0.78f, 0.80f);
-        final TextView resultBar = HanModalSheet.tv(c, "点击任意按钮立即下发，结果将在此完整显示", 12,
-            light ? 0xFF28466E : 0xFF7CE0FF, true);
-        resultBar.setPadding(sheet.px(12), sheet.px(8), sheet.px(12), sheet.px(8));
-        resultBar.setBackground(HanModalSheet.roundBg(c, light ? 0x12186AE0 : 0x26186AE0, 12, 0x4438BDF8));
+            channelStatusText(c), light, 0.78f, 0.82f);
+        final TextView resultBar = HanModalSheet.tv(c, "点击任意控制项立即下发，执行回执在此显示", 12,
+            HanDesignTokens.textSecondary(light), true);
+        resultBar.setPadding(sheet.px(14), sheet.px(9), sheet.px(14), sheet.px(9));
+        resultBar.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceCard(light), 12, HanDesignTokens.hairline(light)));
         sheet.getTopArea().addView(resultBar, new LinearLayout.LayoutParams(-1, -2));
 
         final Runnable[] rebuildHolder = new Runnable[1];
@@ -205,28 +295,28 @@ public final class HanSystemSheets {
                 // AC power & quick modes
                 LinearLayout modeCard = sheet.sectionCard("空调模式");
                 LinearLayout row1 = new LinearLayout(c);
-                addToggleBtn(c, row1, acOn ? "A/C 已开启" : "A/C 已关闭", acOn, light, sheet.px(44), 0, new View.OnClickListener() {
+                addToggleBtn(c, row1, acOn ? "A/C 已开启" : "A/C 已关闭", acOn, light, sheet.px(48), 0, new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setAcPower(c, !acOn), act, rebuildHolder[0]); }
                 });
-                addToggleBtn(c, row1, autoMode ? "AUTO 自动" : "手动模式", autoMode, light, sheet.px(44), sheet.px(8), new View.OnClickListener() {
+                addToggleBtn(c, row1, autoMode ? "AUTO 自动" : "手动模式", autoMode, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setAcControlMode(c, autoMode ? 1 : 0), act, rebuildHolder[0]); }
                 });
-                addToggleBtn(c, row1, recirc ? "内循环" : "外循环", recirc, light, sheet.px(44), sheet.px(8), new View.OnClickListener() {
+                addToggleBtn(c, row1, recirc ? "内循环" : "外循环", recirc, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setAcCycle(c, !recirc), act, rebuildHolder[0]); }
                 });
                 LinearLayout.LayoutParams r1lp = new LinearLayout.LayoutParams(-1, -2);
-                r1lp.topMargin = sheet.px(8);
+                r1lp.topMargin = sheet.px(10);
                 modeCard.addView(row1, r1lp);
 
                 LinearLayout row2 = new LinearLayout(c);
-                addToggleBtn(c, row2, "前除霜", defF, light, sheet.px(40), 0, new View.OnClickListener() {
+                addToggleBtn(c, row2, "前除霜", defF, light, sheet.px(46), 0, new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setAcDefrost(c, true, !defF), act, rebuildHolder[0]); }
                 });
-                addToggleBtn(c, row2, "后除霜", defR, light, sheet.px(40), sheet.px(8), new View.OnClickListener() {
+                addToggleBtn(c, row2, "后除霜", defR, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setAcDefrost(c, false, !defR), act, rebuildHolder[0]); }
                 });
                 final boolean purOn = s != null && Boolean.TRUE.equals(s.pm25PowerOn);
-                addToggleBtn(c, row2, purOn ? "绿净净化中" : "绿净净化", purOn, light, sheet.px(40), sheet.px(8), new View.OnClickListener() {
+                addToggleBtn(c, row2, purOn ? "绿净净化中" : "绿净净化", purOn, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setAirPurifier(c, !purOn), act, rebuildHolder[0]); }
                 });
                 LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(-1, -2);
@@ -242,23 +332,23 @@ public final class HanSystemSheets {
                 rightLp.leftMargin = sheet.px(12);
                 tRow.addView(tempZoneBox(c, "副驾温度", tR, 2, light, sheet, resultBar, act, rebuildHolder), rightLp);
                 LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(-1, -2);
-                trLp.topMargin = sheet.px(8);
+                trLp.topMargin = sheet.px(10);
                 tempCard.addView(tRow, trLp);
-                sheet.addSection(tempCard, 10);
+                sheet.addSection(tempCard, 12);
 
                 // Fan speed 1..7
-                LinearLayout windCard = sheet.sectionCard("风量调节（当前 " + wind + " 档 · Shizuku 直写 fid 501219340）");
+                LinearLayout windCard = sheet.sectionCard("风量调节（当前 " + wind + " 档）");
                 LinearLayout wRow = new LinearLayout(c);
                 for (int lv = 1; lv <= 7; lv++) {
                     final int target = lv;
-                    addToggleBtn(c, wRow, String.valueOf(lv), wind == lv, light, sheet.px(42), lv == 1 ? 0 : sheet.px(6), new View.OnClickListener() {
+                    addToggleBtn(c, wRow, String.valueOf(lv), wind == lv, light, sheet.px(46), lv == 1 ? 0 : sheet.px(6), new View.OnClickListener() {
                         public void onClick(View v) { showOp(resultBar, BydHal.setAcWindLevel(c, target), act, rebuildHolder[0]); }
                     });
                 }
                 LinearLayout.LayoutParams wlLp = new LinearLayout.LayoutParams(-1, -2);
-                wlLp.topMargin = sheet.px(8);
+                wlLp.topMargin = sheet.px(10);
                 windCard.addView(wRow, wlLp);
-                sheet.addSection(windCard, 10);
+                sheet.addSection(windCard, 12);
 
                 // Seats & steering wheel
                 LinearLayout seatCard = sheet.sectionCard("座椅通风 / 加热与方向盘加热");
@@ -268,21 +358,21 @@ public final class HanSystemSheets {
                 final int pH = s != null && s.passHeat != null ? s.passHeat.intValue() : 0;
                 final boolean stH = s != null && Boolean.TRUE.equals(s.steeringHeat);
                 LinearLayout s1 = new LinearLayout(c);
-                addToggleBtn(c, s1, "主驾通风：" + seatLabel(dV), dV > 0, light, sheet.px(42), 0, new View.OnClickListener() {
+                addIconBtn(c, s1, HanDockIcons.IconKind.SEAT_VENT, "主驾通风：" + seatLabel(dV), dV > 0, light, sheet.px(46), 0, new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setSeatComfort(c, 1, false, (dV + 1) % 3), act, rebuildHolder[0]); }
                 });
-                addToggleBtn(c, s1, "主驾加热：" + seatLabel(dH), dH > 0, light, sheet.px(42), sheet.px(8), new View.OnClickListener() {
+                addIconBtn(c, s1, HanDockIcons.IconKind.SEAT_HEAT, "主驾加热：" + seatLabel(dH), dH > 0, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setSeatComfort(c, 1, true, (dH + 1) % 3), act, rebuildHolder[0]); }
                 });
                 LinearLayout.LayoutParams s1lp = new LinearLayout.LayoutParams(-1, -2);
-                s1lp.topMargin = sheet.px(8);
+                s1lp.topMargin = sheet.px(10);
                 seatCard.addView(s1, s1lp);
 
                 LinearLayout s2 = new LinearLayout(c);
-                addToggleBtn(c, s2, "副驾通风：" + seatLabel(pV), pV > 0, light, sheet.px(42), 0, new View.OnClickListener() {
+                addIconBtn(c, s2, HanDockIcons.IconKind.SEAT_VENT, "副驾通风：" + seatLabel(pV), pV > 0, light, sheet.px(46), 0, new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setSeatComfort(c, 2, false, (pV + 1) % 3), act, rebuildHolder[0]); }
                 });
-                addToggleBtn(c, s2, "副驾加热：" + seatLabel(pH), pH > 0, light, sheet.px(42), sheet.px(8), new View.OnClickListener() {
+                addIconBtn(c, s2, HanDockIcons.IconKind.SEAT_HEAT, "副驾加热：" + seatLabel(pH), pH > 0, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setSeatComfort(c, 2, true, (pH + 1) % 3), act, rebuildHolder[0]); }
                 });
                 LinearLayout.LayoutParams s2lp = new LinearLayout.LayoutParams(-1, -2);
@@ -290,17 +380,19 @@ public final class HanSystemSheets {
                 seatCard.addView(s2, s2lp);
 
                 LinearLayout s3 = new LinearLayout(c);
-                addToggleBtn(c, s3, stH ? "方向盘加热：已开启" : "方向盘加热：已关闭", stH, light, sheet.px(40), 0, new View.OnClickListener() {
+                addToggleBtn(c, s3, stH ? "方向盘加热：已开启" : "方向盘加热：已关闭", stH, light, sheet.px(46), 0, new View.OnClickListener() {
                     public void onClick(View v) { showOp(resultBar, BydHal.setSteeringHeat(c, !stH), act, rebuildHolder[0]); }
                 });
                 LinearLayout.LayoutParams s3lp = new LinearLayout.LayoutParams(-1, -2);
                 s3lp.topMargin = sheet.px(8);
                 seatCard.addView(s3, s3lp);
-                sheet.addSection(seatCard, 10);
+                sheet.addSection(seatCard, 12);
 
-                // Quick Shizuku connect CTA if not ready
                 if (!BydShizukuBridge.isReady(c) && !BydHal.isDemoMode(c)) {
-                    TextView cta = HanModalSheet.pill(c, "⚡ 未连接 Shizuku · 点此一键授权 autoservice 直连控车", 0xFF0A84FF, 0xFFFFFFFF, 12.5f);
+                    LinearLayout cta = HanModalSheet.iconPill(c, HanDockIcons.IconKind.BOLT,
+                        "未连接 Shizuku · 一键授权 autoservice 直连控车",
+                        HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 0, 12.5f);
+                    cta.setMinimumHeight(sheet.px(48));
                     cta.setOnClickListener(new View.OnClickListener() {
                         public void onClick(View v) {
                             sheet.dismiss();
@@ -322,34 +414,34 @@ public final class HanSystemSheets {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(sheet.px(10), sheet.px(8), sheet.px(10), sheet.px(8));
-        box.setBackground(HanModalSheet.roundBg(c, light ? 0x0E0F235E : 0x18FFFFFF, 14, 0));
-        box.addView(HanModalSheet.tv(c, title, 11.5f, light ? 0xFF536C8F : 0xB8CFE6FF, false));
+        box.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        box.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 14, 0));
+        box.addView(HanModalSheet.tv(c, title, 11.5f, HanDesignTokens.textSecondary(light), false));
         LinearLayout row = new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView minus = HanModalSheet.pill(c, "−", light ? 0x1A0F235E : 0x26FFFFFF, light ? 0xFF0E1D3B : 0xFFFFFFFF, 18);
+        TextView minus = HanModalSheet.pill(c, "−", HanDesignTokens.surfaceCard(light), HanDesignTokens.textPrimary(light), 18);
         minus.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showOp(resultBar, BydHal.setAcTemp(c, zone, temp - 1), act, rebuildHolder[0]); }
         });
-        TextView val = HanModalSheet.tv(c, temp + "°", 24, light ? 0xFF0E1D3B : 0xFFFFFFFF, true);
+        TextView val = HanModalSheet.tv(c, temp + "°", 26, HanDesignTokens.textPrimary(light), true);
         val.setGravity(Gravity.CENTER);
-        TextView plus = HanModalSheet.pill(c, "+", light ? 0x1A0F235E : 0x26FFFFFF, light ? 0xFF0E1D3B : 0xFFFFFFFF, 18);
+        TextView plus = HanModalSheet.pill(c, "+", HanDesignTokens.surfaceCard(light), HanDesignTokens.textPrimary(light), 18);
         plus.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showOp(resultBar, BydHal.setAcTemp(c, zone, temp + 1), act, rebuildHolder[0]); }
         });
-        row.addView(minus, new LinearLayout.LayoutParams(sheet.px(44), sheet.px(40)));
+        row.addView(minus, new LinearLayout.LayoutParams(sheet.px(48), sheet.px(46)));
         row.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
-        row.addView(plus, new LinearLayout.LayoutParams(sheet.px(44), sheet.px(40)));
+        row.addView(plus, new LinearLayout.LayoutParams(sheet.px(48), sheet.px(46)));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-        rlp.topMargin = sheet.px(6);
+        rlp.topMargin = sheet.px(8);
         box.addView(row, rlp);
         return box;
     }
 
     private static void showOp(TextView bar, BydHal.OpResult r, Actions act, Runnable rebuild) {
         if (r != null) {
-            bar.setText((r.ok ? "✓ " : "⚠ ") + r.message);
-            bar.setTextColor(r.ok ? 0xFF2CE6B3 : 0xFFFFB454);
+            bar.setText((r.ok ? "已执行 · " : "提示 · ") + r.message);
+            bar.setTextColor(r.ok ? HanDesignTokens.STATUS_OK : HanDesignTokens.STATUS_WARN);
         }
         if (act != null) act.onRefreshTelemetry();
         if (rebuild != null) rebuild.run();
@@ -359,7 +451,7 @@ public final class HanSystemSheets {
 
     public static void openNavSheet(final Context c, final boolean light, final Actions act) {
         final HanModalSheet sheet = new HanModalSheet(c, "高德导航与仪表联动",
-            "一键发起路线规划、1/3+2/3 分屏或同步至原车 W-HUD", light, 0.72f, 0.76f);
+            "路线规划、1/3+2/3 分屏与原车 W-HUD 抬头同步", light, 0.74f, 0.78f);
         final SharedPreferences sp = c.getSharedPreferences("launcher", Context.MODE_PRIVATE);
 
         LinearLayout searchCard = sheet.sectionCard("输入目的地");
@@ -367,13 +459,13 @@ public final class HanSystemSheets {
         final EditText et = new EditText(c);
         et.setSingleLine(true);
         et.setHint("搜索地点，例如：深圳湾万象城、充电站");
-        et.setHintTextColor(light ? 0xFF6A81A2 : 0x88BFD8FF);
-        et.setTextColor(light ? 0xFF0E1D3B : 0xFFFFFFFF);
-        et.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
-        et.setBackground(HanModalSheet.roundBg(c, light ? 0x100F235E : 0x22FFFFFF, 12, light ? 0x220F235E : 0x3388CCFF));
-        sRow.addView(et, new LinearLayout.LayoutParams(0, sheet.px(44), 1f));
+        et.setHintTextColor(HanDesignTokens.textMuted(light));
+        et.setTextColor(HanDesignTokens.textPrimary(light));
+        et.setPadding(sheet.px(14), sheet.px(10), sheet.px(14), sheet.px(10));
+        et.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        sRow.addView(et, new LinearLayout.LayoutParams(0, sheet.px(48), 1f));
 
-        TextView goBtn = HanModalSheet.pill(c, "高德出发", 0xFF0A84FF, 0xFFFFFFFF, 13);
+        TextView goBtn = HanModalSheet.pill(c, "高德出发", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
         goBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 String q = et.getText().toString().trim();
@@ -383,73 +475,73 @@ public final class HanSystemSheets {
                 if (!ChinaCarNav.navigateKeyword(c, q) && act != null) act.onRunInternalSearch(q);
             }
         });
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, sheet.px(44));
-        glp.leftMargin = sheet.px(8);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, sheet.px(48));
+        glp.leftMargin = sheet.px(10);
         sRow.addView(goBtn, glp);
         LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(-1, -2);
-        srlp.topMargin = sheet.px(8);
+        srlp.topMargin = sheet.px(10);
         searchCard.addView(sRow, srlp);
         sheet.addSection(searchCard, 0);
 
-        // Quick destinations
+        // Quick destinations (vector icons, zero emojis)
         LinearLayout qCard = sheet.sectionCard("常用与补能");
         LinearLayout qr = new LinearLayout(c);
-        addNavChip(c, qr, "🏠 回家", 0, sheet.px(42), light, new View.OnClickListener() {
+        addIconBtn(c, qr, HanDockIcons.IconKind.HOME_DEST, "回家", false, light, sheet.px(48), 0, new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 if (!ChinaCarNav.navigateHome(c)) toast(c, "请在高德车机版先设置「家」地址");
             }
         });
-        addNavChip(c, qr, "🏢 去公司", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addIconBtn(c, qr, HanDockIcons.IconKind.WORK_DEST, "去公司", false, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 if (!ChinaCarNav.navigateCompany(c)) toast(c, "请在高德车机版先设置「公司」地址");
             }
         });
-        addNavChip(c, qr, "⚡ 快充站", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addIconBtn(c, qr, HanDockIcons.IconKind.BOLT, "快充站", false, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 if (!ChinaCarNav.navigateChargingStation(c)) ChinaCarNav.navigateKeyword(c, "充电站");
             }
         });
-        addNavChip(c, qr, "⛽ 加油站", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addIconBtn(c, qr, HanDockIcons.IconKind.NAV, "加油站", false, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 ChinaCarNav.navigateKeyword(c, "加油站");
             }
         });
         LinearLayout.LayoutParams qrlp = new LinearLayout.LayoutParams(-1, -2);
-        qrlp.topMargin = sheet.px(8);
+        qrlp.topMargin = sheet.px(10);
         qCard.addView(qr, qrlp);
-        sheet.addSection(qCard, 10);
+        sheet.addSection(qCard, 12);
 
         // Split & HUD / Cluster bridge
         LinearLayout linkCard = sheet.sectionCard("分屏、W-HUD 抬头显示与仪表盘投射");
         LinearLayout lr = new LinearLayout(c);
-        addNavChip(c, lr, "1:2 分屏高德", 0, sheet.px(42), light, new View.OnClickListener() {
+        addIconBtn(c, lr, HanDockIcons.IconKind.SPLIT_SCREEN, "1:2 分屏高德", false, light, sheet.px(48), 0, new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 BydCarActions.launchSplitScreenPair(c, "com.autonavi.amapauto", c.getPackageName());
             }
         });
         final boolean hudOn = BydClusterHudBridge.isHudSyncEnabled(c);
-        addNavChip(c, lr, hudOn ? "W-HUD 同步：开" : "W-HUD 同步：关", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addToggleBtn(c, lr, hudOn ? "W-HUD 同步：开" : "W-HUD 同步：关", hudOn, light, sheet.px(48), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) {
                 BydClusterHudBridge.setHudSyncEnabled(c, !hudOn);
                 toast(c, !hudOn ? "已开启 W-HUD 导航同步（DEV=1007）" : "已关闭 W-HUD 导航同步");
                 sheet.dismiss();
             }
         });
-        addNavChip(c, lr, "投射高德到仪表", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, lr, "投射高德到仪表", sheet.px(8), sheet.px(48), light, new View.OnClickListener() {
             public void onClick(View v) {
                 BydHal.OpResult r = BydClusterHudBridge.projectAppToCluster(c, "com.autonavi.amapauto");
                 toast(c, r.message);
             }
         });
         LinearLayout.LayoutParams lrlp = new LinearLayout.LayoutParams(-1, -2);
-        lrlp.topMargin = sheet.px(8);
+        lrlp.topMargin = sheet.px(10);
         linkCard.addView(lr, lrlp);
-        sheet.addSection(linkCard, 10);
+        sheet.addSection(linkCard, 12);
 
         // Recent searches
         String histRaw = sp.getString("hanspace_nav_recent", "");
@@ -459,9 +551,9 @@ public final class HanSystemSheets {
             for (int i = 0; i < items.length && i < 6; i++) {
                 final String dest = items[i];
                 if (dest.trim().length() == 0) continue;
-                TextView row = HanModalSheet.tv(c, "↗ " + dest, 13, light ? 0xFF0E1D3B : 0xFFEAF4FF, false);
-                row.setPadding(sheet.px(10), sheet.px(10), sheet.px(10), sheet.px(10));
-                row.setBackground(HanModalSheet.roundBg(c, light ? 0x0A0F235E : 0x14FFFFFF, 10, 0));
+                TextView row = HanModalSheet.tv(c, dest, 13.5f, HanDesignTokens.textPrimary(light), false);
+                row.setPadding(sheet.px(14), sheet.px(12), sheet.px(14), sheet.px(12));
+                row.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, 0));
                 row.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
                         sheet.dismiss();
@@ -469,10 +561,10 @@ public final class HanSystemSheets {
                     }
                 });
                 LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-                hlp.topMargin = sheet.px(6);
+                hlp.topMargin = sheet.px(8);
                 hCard.addView(row, hlp);
             }
-            sheet.addSection(hCard, 10);
+            sheet.addSection(hCard, 12);
         }
         sheet.show();
     }
@@ -491,7 +583,7 @@ public final class HanSystemSheets {
 
     public static void openAppCenter(final Context c, final boolean light) {
         final HanModalSheet sheet = new HanModalSheet(c, "应用中心",
-            "轻点打开应用 · 长按支持 1/3+2/3 分屏或投射仪表盘", light, 0.86f, 0.84f);
+            "轻点打开 · 长按可收藏置顶、1:2 分屏或投射至仪表盘", light, 0.86f, 0.86f);
 
         final PackageManager pm = c.getPackageManager();
         final List<ResolveInfo> allApps = new ArrayList<ResolveInfo>();
@@ -517,25 +609,25 @@ public final class HanSystemSheets {
         final EditText searchEt = new EditText(c);
         searchEt.setSingleLine(true);
         searchEt.setHint("搜索应用名称或包名…");
-        searchEt.setHintTextColor(light ? 0xFF6A81A2 : 0x88BFD8FF);
-        searchEt.setTextColor(light ? 0xFF0E1D3B : 0xFFFFFFFF);
-        searchEt.setPadding(sheet.px(12), sheet.px(8), sheet.px(12), sheet.px(8));
-        searchEt.setBackground(HanModalSheet.roundBg(c, light ? 0x100F235E : 0x20FFFFFF, 12, light ? 0x200F235E : 0x3388CCFF));
-        sheet.getTopArea().addView(searchEt, new LinearLayout.LayoutParams(-1, sheet.px(40)));
+        searchEt.setHintTextColor(HanDesignTokens.textMuted(light));
+        searchEt.setTextColor(HanDesignTokens.textPrimary(light));
+        searchEt.setPadding(sheet.px(14), sheet.px(10), sheet.px(14), sheet.px(10));
+        searchEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        sheet.getTopArea().addView(searchEt, new LinearLayout.LayoutParams(-1, sheet.px(44)));
 
-        final String[] cats = {"全部", "导航", "影音", "比亚迪原车", "工具"};
+        final String[] cats = {"全部", "收藏", "导航", "影音", "比亚迪原车", "工具"};
         final int[] activeCat = {0};
         final TextView[] catBtns = new TextView[cats.length];
         LinearLayout catRow = new LinearLayout(c);
         catRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(-1, -2);
-        crlp.topMargin = sheet.px(8);
+        crlp.topMargin = sheet.px(10);
         sheet.getTopArea().addView(catRow, crlp);
 
         final Runnable[] renderRef = new Runnable[1];
         for (int i = 0; i < cats.length; i++) {
             final int idx = i;
-            TextView b = HanModalSheet.pill(c, cats[i], 0, 0, 12);
+            TextView b = HanModalSheet.pill(c, cats[i], 0, 0, 12.5f);
             b.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     activeCat[0] = idx;
@@ -543,7 +635,7 @@ public final class HanSystemSheets {
                 }
             });
             catBtns[i] = b;
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, sheet.px(34), 1f);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, sheet.px(40), 1f);
             if (i > 0) blp.leftMargin = sheet.px(6);
             catRow.addView(b, blp);
         }
@@ -553,8 +645,8 @@ public final class HanSystemSheets {
                 for (int i = 0; i < catBtns.length; i++) {
                     boolean sel = i == activeCat[0];
                     catBtns[i].setBackground(HanModalSheet.roundBg(c,
-                        sel ? 0xFF0A84FF : (light ? 0x100F235E : 0x1AFFFFFF), 12, 0));
-                    catBtns[i].setTextColor(sel ? 0xFFFFFFFF : (light ? 0xFF0E1D3B : 0xCCFFFFFF));
+                        sel ? HanDesignTokens.ACCENT_PRIMARY : HanDesignTokens.surfaceControl(light), 12, 0));
+                    catBtns[i].setTextColor(sel ? 0xFFFFFFFF : HanDesignTokens.textSecondary(light));
                 }
                 sheet.getBody().removeAllViews();
                 String kw = searchEt.getText().toString().trim().toLowerCase(Locale.US);
@@ -566,10 +658,10 @@ public final class HanSystemSheets {
                     if (kw.length() > 0 && !label.toLowerCase(Locale.US).contains(kw) && !pkg.toLowerCase(Locale.US).contains(kw)) {
                         continue;
                     }
-                    if (!matchesCategory(activeCat[0], pkg, label)) continue;
+                    if (!matchesCategory(c, activeCat[0], pkg, label)) continue;
                     filtered.add(ri);
                 }
-                int cols = c.getResources().getDisplayMetrics().widthPixels >= c.getResources().getDisplayMetrics().heightPixels ? 5 : 3;
+                int cols = sheet.isLandscape() ? 5 : 3;
                 for (int i = 0; i < filtered.size(); i += cols) {
                     LinearLayout row = new LinearLayout(c);
                     row.setOrientation(LinearLayout.HORIZONTAL);
@@ -585,22 +677,22 @@ public final class HanSystemSheets {
                         LinearLayout cell = new LinearLayout(c);
                         cell.setOrientation(LinearLayout.VERTICAL);
                         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                        cell.setPadding(sheet.px(6), sheet.px(10), sheet.px(6), sheet.px(10));
-                        cell.setBackground(HanModalSheet.roundBg(c, light ? 0x0A0F235E : 0x12FFFFFF, 14, 0));
+                        cell.setPadding(sheet.px(8), sheet.px(12), sheet.px(8), sheet.px(12));
+                        cell.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceCard(light), 14, 0));
 
                         ImageView iv = new ImageView(c);
                         try {
                             Drawable ic = ri.loadIcon(pm);
                             iv.setImageDrawable(ic);
                         } catch (Throwable ignored) { }
-                        cell.addView(iv, new LinearLayout.LayoutParams(sheet.px(44), sheet.px(44)));
+                        cell.addView(iv, new LinearLayout.LayoutParams(sheet.px(46), sheet.px(46)));
 
-                        TextView tv = HanModalSheet.tv(c, label, 11.5f, light ? 0xFF0E1D3B : 0xFFF0F6FF, false);
+                        TextView tv = HanModalSheet.tv(c, label, 12f, HanDesignTokens.textPrimary(light), false);
                         tv.setSingleLine(true);
                         tv.setEllipsize(TextUtils.TruncateAt.END);
                         tv.setGravity(Gravity.CENTER);
                         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-                        tlp.topMargin = sheet.px(6);
+                        tlp.topMargin = sheet.px(7);
                         cell.addView(tv, tlp);
 
                         cell.setOnClickListener(new View.OnClickListener() {
@@ -614,16 +706,16 @@ public final class HanSystemSheets {
                         });
                         cell.setOnLongClickListener(new View.OnLongClickListener() {
                             public boolean onLongClick(View v) {
-                                openAppActionMenu(c, pkg, label);
+                                openAppActionMenu(c, light, pkg, label, renderRef[0]);
                                 return true;
                             }
                         });
                         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
-                        if (j > 0) clp.leftMargin = sheet.px(8);
+                        if (j > 0) clp.leftMargin = sheet.px(10);
                         row.addView(cell, clp);
                     }
                     LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                    if (i > 0) rlp.topMargin = sheet.px(8);
+                    if (i > 0) rlp.topMargin = sheet.px(10);
                     sheet.getBody().addView(row, rlp);
                 }
             }
@@ -638,38 +730,59 @@ public final class HanSystemSheets {
         sheet.show();
     }
 
-    private static boolean matchesCategory(int catIdx, String pkg, String label) {
+    private static boolean matchesCategory(Context c, int catIdx, String pkg, String label) {
         if (catIdx == 0) return true;
+        if (catIdx == 1) return HanThemeWorkshop.isFavoriteApp(c, pkg);
         String p = pkg.toLowerCase(Locale.US);
         String l = label.toLowerCase(Locale.US);
-        if (catIdx == 1) return p.contains("map") || p.contains("navi") || p.contains("amap") || l.contains("地图") || l.contains("导航");
-        if (catIdx == 2) return p.contains("music") || p.contains("video") || p.contains("luna") || p.contains("qq") || p.contains("kuwo") || p.contains("kugou") || p.contains("bilibili") || l.contains("音乐") || l.contains("视频") || l.contains("电台") || l.contains("收音");
-        if (catIdx == 3) return p.startsWith("com.byd.") || l.contains("迪") || l.contains("全景") || l.contains("记录仪");
-        return !matchesCategory(1, pkg, label) && !matchesCategory(2, pkg, label) && !matchesCategory(3, pkg, label);
+        if (catIdx == 2) return p.contains("map") || p.contains("navi") || p.contains("amap") || l.contains("地图") || l.contains("导航");
+        if (catIdx == 3) return p.contains("music") || p.contains("video") || p.contains("luna") || p.contains("qq") || p.contains("kuwo") || p.contains("kugou") || p.contains("bilibili") || l.contains("音乐") || l.contains("视频") || l.contains("电台") || l.contains("收音");
+        if (catIdx == 4) return p.startsWith("com.byd.") || l.contains("迪") || l.contains("全景") || l.contains("记录仪");
+        return !matchesCategory(c, 2, pkg, label) && !matchesCategory(c, 3, pkg, label) && !matchesCategory(c, 4, pkg, label);
     }
 
-    private static void openAppActionMenu(final Context c, final String pkg, final String label) {
+    private static void openAppActionMenu(final Context c, boolean light, final String pkg, final String label, final Runnable onFavChanged) {
+        final boolean isFav = HanThemeWorkshop.isFavoriteApp(c, pkg);
+        final HanModalSheet sheet = new HanModalSheet(c, label, pkg, light, 0.50f, 0.62f);
+        HanDockIcons.IconKind[] icons = {
+            HanDockIcons.IconKind.APPS,
+            HanDockIcons.IconKind.STAR,
+            HanDockIcons.IconKind.SPLIT_SCREEN,
+            HanDockIcons.IconKind.SPLIT_SCREEN,
+            HanDockIcons.IconKind.RADAR,
+            HanDockIcons.IconKind.SETTINGS
+        };
         String[] items = {
-            "直接打开",
+            "直接打开应用",
+            isFav ? "取消收藏置顶" : "收藏置顶到快捷卡片",
             "分屏启动（左 1/3 · 与汉Space 共存）",
             "分屏启动（右 2/3 · 主屏交互）",
             "投射到仪表盘（xdja/fission）",
-            "查看应用信息"
+            "查看系统应用信息"
         };
-        new AlertDialog.Builder(c)
-            .setTitle(label)
-            .setItems(items, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
+        for (int i = 0; i < items.length; i++) {
+            final int w = i;
+            LinearLayout row = HanModalSheet.iconPill(c, icons[i], items[i],
+                HanDesignTokens.surfaceCard(light), HanDesignTokens.textPrimary(light), HanDesignTokens.hairline(light), 13.5f);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(sheet.px(48));
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    sheet.dismiss();
                     if (w == 0) {
                         try {
                             Intent li = c.getPackageManager().getLaunchIntentForPackage(pkg);
                             if (li != null) c.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                         } catch (Throwable ignored) { }
                     } else if (w == 1) {
-                        BydCarActions.launchSplitScreenPair(c, pkg, c.getPackageName());
+                        boolean nowFav = HanThemeWorkshop.toggleFavoriteApp(c, pkg);
+                        toast(c, nowFav ? ("已收藏置顶：" + label) : ("已取消收藏：" + label));
+                        if (onFavChanged != null) onFavChanged.run();
                     } else if (w == 2) {
-                        BydCarActions.launchSplitScreenPair(c, c.getPackageName(), pkg);
+                        BydCarActions.launchSplitScreenPair(c, pkg, c.getPackageName());
                     } else if (w == 3) {
+                        BydCarActions.launchSplitScreenPair(c, c.getPackageName(), pkg);
+                    } else if (w == 4) {
                         toast(c, BydClusterHudBridge.projectAppToCluster(c, pkg).message);
                     } else {
                         try {
@@ -677,51 +790,122 @@ public final class HanSystemSheets {
                         } catch (Throwable ignored) { }
                     }
                 }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+            });
+            sheet.addSection(row, i == 0 ? 0 : 8);
+        }
+        sheet.show();
     }
 
-    // ───────────────────────── 5. 6-Tab Native HanSpace Settings Hub ─────────────────────────
+    // ───────────────────────── 5. 6-Section Settings Hub (Landscape Left Rail / Portrait Tabs) ─────────────────────────
+
+    private static String appVersionBadge(Context c) {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            if (pi != null && pi.versionName != null && pi.versionName.length() > 0) {
+                return "v" + pi.versionName + " (" + pi.versionCode + ")";
+            }
+        } catch (Throwable ignored) { }
+        return "SemVer 2.0";
+    }
 
     public static void openSettingsSheet(final Context c, final boolean light, int initialTab, final Actions act) {
-        final HanModalSheet sheet = new HanModalSheet(c, "汉Space 设置中心",
-            "2022 比亚迪汉 DM-i 专版 · v3.1.0", light, 0.88f, 0.86f);
-        final String[] tabNames = {"车控与Shizuku", "语音与大肥鱼", "导航·HUD·盲区", "自动化规则", "外观与悬浮窗", "账本与诊断"};
+        final HanModalSheet sheet = new HanModalSheet(c, "设置中心",
+            "2022 比亚迪汉 DM-i 专版 · " + appVersionBadge(c), light, 0.88f, 0.88f);
+        final String[] tabNames = {"车控与 Shizuku", "语音与大肥鱼", "导航 · HUD · 盲区", "自动化规则", "外观与悬浮窗", "账本与诊断"};
+        final HanDockIcons.IconKind[] tabIcons = {
+            HanDockIcons.IconKind.CAR,
+            HanDockIcons.IconKind.MIC,
+            HanDockIcons.IconKind.RADAR,
+            HanDockIcons.IconKind.BOLT,
+            HanDockIcons.IconKind.PALETTE,
+            HanDockIcons.IconKind.SHIELD
+        };
         final int[] curTab = {Math.max(0, Math.min(tabNames.length - 1, initialTab))};
-        final TextView[] tabViews = new TextView[tabNames.length];
-
-        HorizontalScrollView hsv = new HorizontalScrollView(c);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout tabRow = new LinearLayout(c);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        final boolean useRail = sheet.isLandscape();
+        final LinearLayout[] navCells = new LinearLayout[tabNames.length];
+        final HanDockIcons.IconView[] navIcons = new HanDockIcons.IconView[tabNames.length];
+        final TextView[] navTexts = new TextView[tabNames.length];
         final Runnable[] renderRef = new Runnable[1];
-        for (int i = 0; i < tabNames.length; i++) {
-            final int idx = i;
-            TextView tv = HanModalSheet.pill(c, tabNames[i], 0, 0, 12);
-            tv.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    curTab[0] = idx;
-                    renderRef[0].run();
-                }
-            });
-            tabViews[i] = tv;
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, sheet.px(36));
-            if (i > 0) tlp.leftMargin = sheet.px(6);
-            tabRow.addView(tv, tlp);
+
+        if (useRail) {
+            LinearLayout rail = sheet.enableLeftRail(192);
+            for (int i = 0; i < tabNames.length; i++) {
+                final int idx = i;
+                LinearLayout item = new LinearLayout(c);
+                item.setOrientation(LinearLayout.HORIZONTAL);
+                item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setPadding(sheet.px(12), 0, sheet.px(12), 0);
+                HanDockIcons.IconView iv = new HanDockIcons.IconView(c, tabIcons[i], HanDesignTokens.textSecondary(light));
+                iv.setStrokeDp(1.75f);
+                item.addView(iv, new LinearLayout.LayoutParams(sheet.px(18), sheet.px(18)));
+                TextView tv = HanModalSheet.tv(c, tabNames[i], 13f, HanDesignTokens.textSecondary(light), true);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+                tlp.leftMargin = sheet.px(10);
+                item.addView(tv, tlp);
+                item.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        curTab[0] = idx;
+                        renderRef[0].run();
+                    }
+                });
+                navCells[i] = item;
+                navIcons[i] = iv;
+                navTexts[i] = tv;
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, sheet.px(48));
+                if (i > 0) ilp.topMargin = sheet.px(6);
+                rail.addView(item, ilp);
+            }
+        } else {
+            HorizontalScrollView hsv = new HorizontalScrollView(c);
+            hsv.setHorizontalScrollBarEnabled(false);
+            LinearLayout tabRow = new LinearLayout(c);
+            tabRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < tabNames.length; i++) {
+                final int idx = i;
+                LinearLayout item = new LinearLayout(c);
+                item.setOrientation(LinearLayout.HORIZONTAL);
+                item.setGravity(Gravity.CENTER);
+                item.setPadding(sheet.px(12), 0, sheet.px(12), 0);
+                HanDockIcons.IconView iv = new HanDockIcons.IconView(c, tabIcons[i], HanDesignTokens.textSecondary(light));
+                iv.setStrokeDp(1.7f);
+                item.addView(iv, new LinearLayout.LayoutParams(sheet.px(15), sheet.px(15)));
+                TextView tv = HanModalSheet.tv(c, tabNames[i], 12f, HanDesignTokens.textSecondary(light), true);
+                tv.setSingleLine(true);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+                tlp.leftMargin = sheet.px(6);
+                item.addView(tv, tlp);
+                item.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        curTab[0] = idx;
+                        renderRef[0].run();
+                    }
+                });
+                navCells[i] = item;
+                navIcons[i] = iv;
+                navTexts[i] = tv;
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-2, sheet.px(42));
+                if (i > 0) ilp.leftMargin = sheet.px(6);
+                tabRow.addView(item, ilp);
+            }
+            hsv.addView(tabRow);
+            sheet.getTopArea().addView(hsv, new LinearLayout.LayoutParams(-1, -2));
         }
-        hsv.addView(tabRow);
-        sheet.getTopArea().addView(hsv, new LinearLayout.LayoutParams(-1, -2));
 
         final Runnable render = new Runnable() {
             public void run() {
-                for (int i = 0; i < tabViews.length; i++) {
+                for (int i = 0; i < navCells.length; i++) {
                     boolean sel = i == curTab[0];
-                    tabViews[i].setBackground(HanModalSheet.roundBg(c,
-                        sel ? 0xFF0A84FF : (light ? 0x100F235E : 0x1AFFFFFF), 12, 0));
-                    tabViews[i].setTextColor(sel ? 0xFFFFFFFF : (light ? 0xFF0E1D3B : 0xCCFFFFFF));
+                    navCells[i].setBackground(HanModalSheet.roundBg(c,
+                        sel ? HanDesignTokens.ACCENT_PRIMARY : (useRail ? 0x00000000 : HanDesignTokens.surfaceControl(light)),
+                        12, 0));
+                    int fg = sel ? 0xFFFFFFFF : HanDesignTokens.textSecondary(light);
+                    navIcons[i].setColor(fg);
+                    navTexts[i].setTextColor(fg);
                 }
                 sheet.getBody().removeAllViews();
+                sheet.getScrollView().scrollTo(0, 0);
                 int t = curTab[0];
                 if (t == 0) buildShizukuTab(c, sheet, light, act, renderRef[0]);
                 else if (t == 1) buildVoiceTab(c, sheet, light, act, renderRef[0]);
@@ -742,11 +926,11 @@ public final class HanSystemSheets {
         boolean autoOk = BydAutoServiceClient.isConnected();
         boolean wss = BydAdbKeeper.hasWriteSecureSettings(c);
         String msg = "Shizuku：" + BydShizukuBridge.describeStatus(c)
-            + "\nautoservice 直连：" + (autoOk ? "✓ 已连接（空调/座椅/车窗/HUD/诊断可用）" : "未连接（点击下方授权并连接）")
-            + "\nADB 冷启动保活：" + (wss ? "✓ 已永久获授 WRITE_SECURE_SETTINGS" : "未固化（建议用 Shizuku 一键固化）");
+            + "\nautoservice 直连：" + (autoOk ? "已连接（空调 / 座椅 / 车窗 / HUD / 诊断可用）" : "未连接（点击下方授权并连接）")
+            + "\nADB 冷启动保活：" + (wss ? "已永久获授 WRITE_SECURE_SETTINGS" : "未固化（建议用 Shizuku 一键固化）");
         addInfoText(c, stCard, msg, light, sheet.px(8));
         LinearLayout btnRow = new LinearLayout(c);
-        addNavChip(c, btnRow, ready ? "重新连接 autoservice" : "一键授权 Shizuku", 0, sheet.px(42), light, new View.OnClickListener() {
+        addToggleBtn(c, btnRow, ready ? "重新连接 autoservice" : "一键授权 Shizuku", true, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) {
                 if (!BydShizukuBridge.isInstalled(c)) { toast(c, "请先安装 Shizuku"); return; }
                 if (!BydShizukuBridge.isBinderAlive()) { BydCarActions.openShizukuApp(c); return; }
@@ -768,7 +952,7 @@ public final class HanSystemSheets {
                 });
             }
         });
-        addNavChip(c, btnRow, "打开 BYD ADB 菜单", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, btnRow, "打开 BYD ADB 菜单", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 if (!BydCarActions.openAdbSettings(c)) toast(c, "未找到 BYD 工程调试 ADB 入口");
             }
@@ -780,22 +964,22 @@ public final class HanSystemSheets {
 
         LinearLayout demoCard = sheet.sectionCard("仿真调试与权限向导");
         LinearLayout dRow = new LinearLayout(c);
-        addNavChip(c, dRow, "切换演示模式 (关/P/D)", 0, sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, dRow, "切换演示模式 (关 / P / D)", 0, sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 if (act != null) act.onCycleDemoMode();
                 if (refresh != null) refresh.run();
             }
         });
-        addNavChip(c, dRow, "打开 4 页权限向导", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, dRow, "打开 4 页权限向导", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 if (act != null) act.onOpenSetupWizard();
             }
         });
         LinearLayout.LayoutParams drlp = new LinearLayout.LayoutParams(-1, -2);
-        drlp.topMargin = sheet.px(8);
+        drlp.topMargin = sheet.px(10);
         demoCard.addView(dRow, drlp);
-        sheet.addSection(demoCard, 10);
+        sheet.addSection(demoCard, 12);
     }
 
     private static void buildVoiceTab(final Context c, HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
@@ -813,7 +997,7 @@ public final class HanSystemSheets {
         final String[] labels = {"自动降级", "实时全双工", "本地 ASR"};
         for (int i = 0; i < modes.length; i++) {
             final String m = modes[i];
-            addToggleBtn(c, r1, labels[i], m.equals(cfg.voiceMode), light, sheet.px(40), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
+            addToggleBtn(c, r1, labels[i], m.equals(cfg.voiceMode), light, sheet.px(46), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
                 public void onClick(View v) {
                     DshGoProviders.Config nc = DshGoProviders.loadConfig(c);
                     nc.voiceMode = m;
@@ -828,17 +1012,17 @@ public final class HanSystemSheets {
         vCard.addView(r1, r1lp);
 
         LinearLayout r2 = new LinearLayout(c);
-        addNavChip(c, r2, "自定义唤醒词", 0, sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, r2, "自定义唤醒词", 0, sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 if (act != null) act.onOpenWakeCustomizer();
             }
         });
-        addNavChip(c, r2, "大肥鱼形象与皮肤", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, r2, "大肥鱼形象与皮肤", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 if (act != null) act.onOpenAvatarMenu();
             }
         });
-        addNavChip(c, r2, "完整对话/API 设置", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, r2, "完整对话 / API 设置", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 sheet.dismiss();
                 if (act != null) act.onOpenDshGoPanel();
@@ -854,9 +1038,9 @@ public final class HanSystemSheets {
         final boolean hudOn = BydClusterHudBridge.isHudSyncEnabled(c);
         LinearLayout hCard = sheet.sectionCard("原车 W-HUD 抬头显示与仪表盘投射（DEV=1007）");
         BydClusterHudBridge.DisplayCandidate cd = BydClusterHudBridge.detectClusterDisplay(c);
-        addInfoText(c, hCard, "副屏仪表检测：" + (cd != null ? ("✓ " + cd.name + " (ID=" + cd.displayId + ")") : "未检测到 xdja/fission 仪表投射面"), light, sheet.px(6));
+        addInfoText(c, hCard, "副屏仪表检测：" + (cd != null ? (cd.name + " (ID=" + cd.displayId + ")") : "未检测到 xdja/fission 仪表投射面"), light, sheet.px(8));
         LinearLayout hr = new LinearLayout(c);
-        addToggleBtn(c, hr, hudOn ? "W-HUD 同步：开" : "W-HUD 同步：关", hudOn, light, sheet.px(42), 0, new View.OnClickListener() {
+        addToggleBtn(c, hr, hudOn ? "W-HUD 同步：开" : "W-HUD 同步：关", hudOn, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) {
                 BydClusterHudBridge.setHudSyncEnabled(c, !hudOn);
                 BydHal.OpResult r = BydClusterHudBridge.setHudMasterSwitch(c, !hudOn);
@@ -864,19 +1048,19 @@ public final class HanSystemSheets {
                 if (refresh != null) refresh.run();
             }
         });
-        addNavChip(c, hr, "P 挡测试 W-HUD", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, hr, "P 挡测试 W-HUD", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 BydHal.OpResult r = BydClusterHudBridge.testHudInPark(c, BydHal.readSnapshot(c));
                 toast(c, r.message);
             }
         });
-        addNavChip(c, hr, "投射高德到仪表", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, hr, "投射高德到仪表", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 toast(c, BydClusterHudBridge.projectAppToCluster(c, "com.autonavi.amapauto").message);
             }
         });
         LinearLayout.LayoutParams hrlp = new LinearLayout.LayoutParams(-1, -2);
-        hrlp.topMargin = sheet.px(8);
+        hrlp.topMargin = sheet.px(10);
         hCard.addView(hr, hrlp);
         sheet.addSection(hCard, 0);
 
@@ -884,32 +1068,32 @@ public final class HanSystemSheets {
         final boolean bsAvm = BydBlindSpotController.isAutoAvmEnabled(c);
         LinearLayout bCard = sheet.sectionCard("打转向灯盲区辅助（1200ms 闪烁防抖）");
         LinearLayout br = new LinearLayout(c);
-        addToggleBtn(c, br, bsOn ? "盲区提示卡：开" : "盲区提示卡：关", bsOn, light, sheet.px(42), 0, new View.OnClickListener() {
+        addToggleBtn(c, br, bsOn ? "盲区提示卡：开" : "盲区提示卡：关", bsOn, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) {
                 BydBlindSpotController.setEnabled(c, !bsOn);
                 if (refresh != null) refresh.run();
             }
         });
-        addToggleBtn(c, br, bsAvm ? "自动调360侧视：开" : "自动调360侧视：关", bsAvm, light, sheet.px(42), sheet.px(8), new View.OnClickListener() {
+        addToggleBtn(c, br, bsAvm ? "自动调360侧视：开" : "自动调360侧视：关", bsAvm, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) {
                 BydBlindSpotController.setAutoAvmEnabled(c, !bsAvm);
                 if (refresh != null) refresh.run();
             }
         });
         LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(-1, -2);
-        brlp.topMargin = sheet.px(8);
+        brlp.topMargin = sheet.px(10);
         bCard.addView(br, brlp);
         LinearLayout pr = new LinearLayout(c);
-        addNavChip(c, pr, "预览左转向卡片", 0, sheet.px(38), light, new View.OnClickListener() {
+        addNavChip(c, pr, "预览左转向卡片", 0, sheet.px(44), light, new View.OnClickListener() {
             public void onClick(View v) { BydBlindSpotController.preview(c, BydBlindSpotController.SIDE_LEFT); }
         });
-        addNavChip(c, pr, "预览右转向卡片", sheet.px(8), sheet.px(38), light, new View.OnClickListener() {
+        addNavChip(c, pr, "预览右转向卡片", sheet.px(8), sheet.px(44), light, new View.OnClickListener() {
             public void onClick(View v) { BydBlindSpotController.preview(c, BydBlindSpotController.SIDE_RIGHT); }
         });
         LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(-1, -2);
         prlp.topMargin = sheet.px(8);
         bCard.addView(pr, prlp);
-        sheet.addSection(bCard, 10);
+        sheet.addSection(bCard, 12);
     }
 
     private static void buildAutomationTab(final Context c, HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
@@ -918,17 +1102,17 @@ public final class HanSystemSheets {
 
         LinearLayout topCard = sheet.sectionCard("WHEN → THEN 自动化引擎（安全限速门控）");
         LinearLayout tr = new LinearLayout(c);
-        addNavChip(c, tr, "+ 新建规则", 0, sheet.px(40), light, new View.OnClickListener() {
-            public void onClick(View v) { openNewRuleDialog(c, eng, refresh); }
+        addIconBtn(c, tr, HanDockIcons.IconKind.PLUS, "新建规则", true, light, sheet.px(46), 0, new View.OnClickListener() {
+            public void onClick(View v) { openNewRuleSheet(c, light, eng, refresh); }
         });
-        addToggleBtn(c, tr, volPause ? "音量旋钮改暂停：开" : "音量旋钮改暂停：关", volPause, light, sheet.px(40), sheet.px(8), new View.OnClickListener() {
+        addToggleBtn(c, tr, volPause ? "音量旋钮改暂停：开" : "音量旋钮改暂停：关", volPause, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) {
                 BydAutomationEngine.setVolumeKnobPauseEnabled(c, !volPause);
                 if (refresh != null) refresh.run();
             }
         });
         LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(-1, -2);
-        trlp.topMargin = sheet.px(8);
+        trlp.topMargin = sheet.px(10);
         topCard.addView(tr, trlp);
         sheet.addSection(topCard, 0);
 
@@ -936,31 +1120,31 @@ public final class HanSystemSheets {
         for (int i = 0; i < rules.size(); i++) {
             final BydAutomationEngine.Rule r = rules.get(i);
             LinearLayout rc = sheet.sectionCard(r.name + (r.fireCount > 0 ? " · 已触发 " + r.fireCount + " 次" : ""));
-            addInfoText(c, rc, r.describeSummary(), light, sheet.px(4));
+            addInfoText(c, rc, r.describeSummary(), light, sheet.px(6));
             LinearLayout actions = new LinearLayout(c);
-            addToggleBtn(c, actions, r.enabled ? "已启用" : "已停用", r.enabled, light, sheet.px(36), 0, new View.OnClickListener() {
+            addToggleBtn(c, actions, r.enabled ? "已启用" : "已停用", r.enabled, light, sheet.px(42), 0, new View.OnClickListener() {
                 public void onClick(View v) {
                     eng.toggleRule(c, r.id, !r.enabled);
                     if (refresh != null) refresh.run();
                 }
             });
-            addNavChip(c, actions, "试运行", sheet.px(8), sheet.px(36), light, new View.OnClickListener() {
+            addNavChip(c, actions, "试运行", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
                 public void onClick(View v) {
                     toast(c, eng.dryRun(c, r));
                     if (act != null) act.onRefreshTelemetry();
                     if (refresh != null) refresh.run();
                 }
             });
-            addNavChip(c, actions, "删除", sheet.px(8), sheet.px(36), light, new View.OnClickListener() {
+            addNavChip(c, actions, "删除", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
                 public void onClick(View v) {
                     eng.deleteRule(c, r.id);
                     if (refresh != null) refresh.run();
                 }
             });
             LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
-            alp.topMargin = sheet.px(6);
+            alp.topMargin = sheet.px(8);
             rc.addView(actions, alp);
-            sheet.addSection(rc, 8);
+            sheet.addSection(rc, 10);
         }
 
         List<String> logs = eng.getLogs();
@@ -971,12 +1155,14 @@ public final class HanSystemSheets {
                 if (i > 0) sb.append('\n');
                 sb.append(logs.get(i));
             }
-            addInfoText(c, lc, sb.toString(), light, sheet.px(6));
-            sheet.addSection(lc, 10);
+            addInfoText(c, lc, sb.toString(), light, sheet.px(8));
+            sheet.addSection(lc, 12);
         }
     }
 
-    private static void openNewRuleDialog(final Context c, final BydAutomationEngine eng, final Runnable refresh) {
+    /** Native HanModalSheet replacing legacy AlertDialog rule creator. */
+    private static void openNewRuleSheet(final Context c, final boolean light, final BydAutomationEngine eng, final Runnable refresh) {
+        final HanModalSheet sheet = new HanModalSheet(c, "新建自动化规则", "选择触发条件、阈值与执行动作", light, 0.72f, 0.80f);
         final String[] trgs = {
             BydAutomationEngine.TRG_SOC_LT, BydAutomationEngine.TRG_OUT_TEMP_GT,
             BydAutomationEngine.TRG_OUT_TEMP_LT, BydAutomationEngine.TRG_PM25_GT,
@@ -991,59 +1177,106 @@ public final class HanSystemSheets {
         };
         final String[] actLabels = new String[acts.length];
         for (int i = 0; i < acts.length; i++) actLabels[i] = BydAutomationEngine.actionLabel(acts[i]);
-
         final int[] selT = {0}, selA = {0};
-        final LinearLayout box = new LinearLayout(c);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(36, 16, 36, 0);
+
         final EditText nameEt = new EditText(c);
-        nameEt.setHint("规则名称，例如：天热开通风");
-        box.addView(nameEt);
+        nameEt.setSingleLine(true);
+        nameEt.setHint("规则名称，例如：天热开通风（留空自动生成）");
+        nameEt.setTextColor(HanDesignTokens.textPrimary(light));
+        nameEt.setHintTextColor(HanDesignTokens.textMuted(light));
+        nameEt.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        nameEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+
         final EditText valEt = new EditText(c);
+        valEt.setSingleLine(true);
         valEt.setHint("阈值数字，例如：25");
         valEt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         valEt.setText("25");
-        box.addView(valEt);
-        final CheckBox askCb = new CheckBox(c);
-        askCb.setText("执行前弹出 15s 确认框");
-        box.addView(askCb);
+        valEt.setTextColor(HanDesignTokens.textPrimary(light));
+        valEt.setHintTextColor(HanDesignTokens.textMuted(light));
+        valEt.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        valEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
 
-        new AlertDialog.Builder(c)
-            .setTitle("新建规则 · 第1步：选择触发条件")
-            .setSingleChoiceItems(trgLabels, 0, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { selT[0] = w; }
-            })
-            .setPositiveButton("下一步", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
-                    new AlertDialog.Builder(c)
-                        .setTitle("第2步：选择执行动作与阈值")
-                        .setSingleChoiceItems(actLabels, 0, new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d2, int w2) { selA[0] = w2; }
-                        })
-                        .setView(box)
-                        .setPositiveButton("保存并启用", new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d2, int w2) {
-                                String nm = nameEt.getText().toString().trim();
-                                String vl = valEt.getText().toString().trim();
-                                if (nm.length() == 0) nm = trgLabels[selT[0]] + " " + vl + " → " + actLabels[selA[0]];
-                                eng.addRule(c, new BydAutomationEngine.Rule(null, nm, true, trgs[selT[0]], vl.length() > 0 ? vl : "20", acts[selA[0]], "", 300, askCb.isChecked()));
-                                if (refresh != null) refresh.run();
-                            }
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
+        final CheckBox askCb = new CheckBox(c);
+        askCb.setText("执行前弹出 15 秒安全确认框");
+        askCb.setTextColor(HanDesignTokens.textPrimary(light));
+
+        final Runnable[] renderRef = new Runnable[1];
+        final Runnable render = new Runnable() {
+            public void run() {
+                sheet.getBody().removeAllViews();
+                LinearLayout tCard = sheet.sectionCard("1. 触发条件");
+                for (int i = 0; i < trgLabels.length; i += 3) {
+                    LinearLayout row = new LinearLayout(c);
+                    for (int j = 0; j < 3 && (i + j) < trgLabels.length; j++) {
+                        final int idx = i + j;
+                        addToggleBtn(c, row, trgLabels[idx], selT[0] == idx, light, sheet.px(42), j == 0 ? 0 : sheet.px(6), new View.OnClickListener() {
+                            public void onClick(View v) { selT[0] = idx; renderRef[0].run(); }
+                        });
+                    }
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.topMargin = sheet.px(8);
+                    tCard.addView(row, rlp);
                 }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+                sheet.addSection(tCard, 0);
+
+                LinearLayout aCard = sheet.sectionCard("2. 执行动作");
+                for (int i = 0; i < actLabels.length; i += 2) {
+                    LinearLayout row = new LinearLayout(c);
+                    for (int j = 0; j < 2 && (i + j) < actLabels.length; j++) {
+                        final int idx = i + j;
+                        addToggleBtn(c, row, actLabels[idx], selA[0] == idx, light, sheet.px(42), j == 0 ? 0 : sheet.px(6), new View.OnClickListener() {
+                            public void onClick(View v) { selA[0] = idx; renderRef[0].run(); }
+                        });
+                    }
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.topMargin = sheet.px(8);
+                    aCard.addView(row, rlp);
+                }
+                sheet.addSection(aCard, 12);
+
+                LinearLayout pCard = sheet.sectionCard("3. 名称与阈值");
+                if (nameEt.getParent() instanceof LinearLayout) ((LinearLayout) nameEt.getParent()).removeView(nameEt);
+                if (valEt.getParent() instanceof LinearLayout) ((LinearLayout) valEt.getParent()).removeView(valEt);
+                if (askCb.getParent() instanceof LinearLayout) ((LinearLayout) askCb.getParent()).removeView(askCb);
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, sheet.px(44));
+                nlp.topMargin = sheet.px(8);
+                pCard.addView(nameEt, nlp);
+                LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, sheet.px(44));
+                vlp.topMargin = sheet.px(8);
+                pCard.addView(valEt, vlp);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+                clp.topMargin = sheet.px(8);
+                pCard.addView(askCb, clp);
+                sheet.addSection(pCard, 12);
+
+                TextView saveBtn = HanModalSheet.pill(c, "保存并启用规则", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+                saveBtn.setMinimumHeight(sheet.px(48));
+                saveBtn.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String nm = nameEt.getText().toString().trim();
+                        String vl = valEt.getText().toString().trim();
+                        if (nm.length() == 0) nm = trgLabels[selT[0]] + " " + vl + " → " + actLabels[selA[0]];
+                        eng.addRule(c, new BydAutomationEngine.Rule(null, nm, true, trgs[selT[0]], vl.length() > 0 ? vl : "20", acts[selA[0]], "", 300, askCb.isChecked()));
+                        sheet.dismiss();
+                        if (refresh != null) refresh.run();
+                    }
+                });
+                sheet.addSection(saveBtn, 14);
+            }
+        };
+        renderRef[0] = render;
+        render.run();
+        sheet.show();
     }
 
     private static void buildUiCapsuleTab(final Context c, HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
         final boolean capOn = HanFloatingCapsuleService.isEnabled(c);
-        LinearLayout cCard = sheet.sectionCard("全局 7 字段悬浮车况胶囊（后台自动显示）");
-        addInfoText(c, cCard, "切到原生高德、视频等其他应用时，顶层显示挡位/车速、SOC%、EV/燃油续航、内外温度、12V电压与通道状态。", light, sheet.px(6));
+        final String curFloatMode = HanFloatingCapsuleService.getDisplayMode(c);
+        LinearLayout cCard = sheet.sectionCard("全局灵动悬浮引擎（R 挡倒车自动隐藏 · 绝不遮挡 360° 影像）");
+        addInfoText(c, cCard, "切到原生高德、视频或其他应用时自动浮现；支持三形态一键切换，长按悬浮窗亦可随时切换形态。", light, sheet.px(8));
         LinearLayout cr = new LinearLayout(c);
-        addToggleBtn(c, cr, capOn ? "悬浮胶囊：已启用" : "悬浮胶囊：已关闭", capOn, light, sheet.px(42), 0, new View.OnClickListener() {
+        addToggleBtn(c, cr, capOn ? "悬浮引擎：已启用" : "悬浮引擎：已关闭", capOn, light, sheet.px(46), 0, new View.OnClickListener() {
             public void onClick(View v) {
                 if (!capOn && !HanFloatingCapsuleService.canDrawOverlay(c)) {
                     toast(c, "请先授予「显示在其他应用上层」悬浮窗权限");
@@ -1053,32 +1286,65 @@ public final class HanSystemSheets {
                     return;
                 }
                 HanFloatingCapsuleService.setEnabled(c, !capOn);
+                if (act != null) act.onRefreshTelemetry();
                 if (refresh != null) refresh.run();
             }
         });
-        addNavChip(c, cr, "切换背景(地图/壁纸)", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
-            public void onClick(View v) { if (act != null) act.onToggleMapBackdrop(); }
-        });
-        addNavChip(c, cr, "壁纸选择器", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addIconBtn(c, cr, HanDockIcons.IconKind.PALETTE, "主题 · 壁纸 · 性能", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
             public void onClick(View v) { if (act != null) act.onOpenWallpaperPicker(); }
         });
+        addIconBtn(c, cr, HanDockIcons.IconKind.TOOLBOX, "车主工具箱", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
+            public void onClick(View v) { if (act != null) act.onOpenToolbox(); }
+        });
         LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(-1, -2);
-        crlp.topMargin = sheet.px(8);
+        crlp.topMargin = sheet.px(10);
         cCard.addView(cr, crlp);
+
+        LinearLayout mr = new LinearLayout(c);
+        final String[] fModes = {
+            HanFloatingCapsuleService.MODE_CAPSULE,
+            HanFloatingCapsuleService.MODE_LYRICS_BAR,
+            HanFloatingCapsuleService.MODE_ASSISTIVE_BALL
+        };
+        final HanDockIcons.IconKind[] fIcons = {
+            HanDockIcons.IconKind.CAR,
+            HanDockIcons.IconKind.LYRICS,
+            HanDockIcons.IconKind.FLOAT_BALL
+        };
+        final String[] fLabels = {"车况+歌词胶囊", "悬浮歌词条", "全局小白点"};
+        for (int i = 0; i < fModes.length; i++) {
+            final String fm = fModes[i];
+            addIconBtn(c, mr, fIcons[i], fLabels[i], fm.equals(curFloatMode), light, sheet.px(44), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
+                public void onClick(View v) {
+                    HanFloatingCapsuleService.setDisplayMode(c, fm);
+                    toast(c, "悬浮形态已切至：" + HanFloatingCapsuleService.modeLabel(fm));
+                    if (act != null) act.onRefreshTelemetry();
+                    if (refresh != null) refresh.run();
+                }
+            });
+        }
+        LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(-1, -2);
+        mrlp.topMargin = sheet.px(8);
+        cCard.addView(mr, mrlp);
         sheet.addSection(cCard, 0);
 
-        LinearLayout lCard = sheet.sectionCard("座舱布局与自适应");
+        LinearLayout lCard = sheet.sectionCard("座舱布局 DIY、龙颜车模与防丢行程开机延时");
+        addInfoText(c, lCard, "性能档位：" + HanThemeWorkshop.perfModeLabel(HanThemeWorkshop.getPerfMode(c))
+            + " · DiLink 开机安全延时：" + HanThemeWorkshop.getBootDelaySec(c) + " 秒", light, sheet.px(8));
         LinearLayout lr = new LinearLayout(c);
-        addNavChip(c, lr, "6 套布局预设", 0, sheet.px(42), light, new View.OnClickListener() {
+        addNavChip(c, lr, "7 套布局预设", 0, sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) { openPresetSheet(c, light, act); }
         });
-        addNavChip(c, lr, "切换 P/D 智适应布局", sheet.px(8), sheet.px(42), light, new View.OnClickListener() {
+        addIconBtn(c, lr, HanDockIcons.IconKind.LAYERS, "卡片自由工坊", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
+            public void onClick(View v) { if (act != null) act.onOpenCardStudio(); }
+        });
+        addNavChip(c, lr, "切换 P/D 智适应", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) { if (act != null) act.onToggleAutoDriveLayout(); }
         });
         LinearLayout.LayoutParams lrlp = new LinearLayout.LayoutParams(-1, -2);
-        lrlp.topMargin = sheet.px(8);
+        lrlp.topMargin = sheet.px(10);
         lCard.addView(lr, lrlp);
-        sheet.addSection(lCard, 10);
+        sheet.addSection(lCard, 12);
     }
 
     private static void buildLedgerDiagTab(final Context c, HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
@@ -1094,38 +1360,39 @@ public final class HanSystemSheets {
             if (i > 0) isb.append('\n');
             isb.append("• ").append(insights.get(i));
         }
-        addInfoText(c, insCard, isb.toString(), light, sheet.px(6));
+        addInfoText(c, insCard, isb.toString(), light, sheet.px(8));
 
         LinearLayout prRow = new LinearLayout(c);
-        addNavChip(c, prRow, "同步 BMS energydata", 0, sheet.px(40), light, new View.OnClickListener() {
+        addNavChip(c, prRow, "同步 BMS energydata", 0, sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
                 BydEnergyDataSync.SyncResult r = BydEnergyDataSync.syncNow(c);
                 toast(c, r.message);
                 if (refresh != null) refresh.run();
             }
         });
-        addNavChip(c, prRow, String.format(Locale.US, "电价 ¥%.2f / 油价 ¥%.2f", ePrice, fPrice), sheet.px(8), sheet.px(40), light, new View.OnClickListener() {
-            public void onClick(View v) { openTariffDialog(c, refresh); }
+        addNavChip(c, prRow, String.format(Locale.US, "电价 ¥%.2f / 油价 ¥%.2f", ePrice, fPrice), sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+            public void onClick(View v) { openTariffSheet(c, light, refresh); }
         });
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-        plp.topMargin = sheet.px(8);
+        plp.topMargin = sheet.px(10);
         insCard.addView(prRow, plp);
         sheet.addSection(insCard, 0);
 
-        // P-gear manual-only diagnostics
         LinearLayout dCard = sheet.sectionCard("P 挡只读全车模块诊断（仅手动触发）");
         BydDiagnosticsManager.ScanReport rep = BydDiagnosticsManager.getLastReport();
         if (rep == null) {
-            addInfoText(c, dCard, "点击下方按钮在 P 挡静止状态扫描 11 个车辆模块健康度、电芯压差、12V 电瓶与胎压。", light, sheet.px(6));
+            addInfoText(c, dCard, "点击下方按钮在 P 挡静止状态扫描 11 个车辆模块健康度、电芯压差、12V 电瓶与胎压。", light, sheet.px(8));
         } else {
             StringBuilder dsb = new StringBuilder();
             dsb.append("上次扫描：").append(rep.timestampText).append(" · 响应 ")
                 .append(rep.respondingCount).append("/").append(rep.totalCount);
             if (rep.maintenanceSummary.length() > 0) dsb.append('\n').append(rep.maintenanceSummary);
             for (int i = 0; i < rep.alerts.size(); i++) dsb.append("\n• ").append(rep.alerts.get(i));
-            addInfoText(c, dCard, dsb.toString(), light, sheet.px(6));
+            addInfoText(c, dCard, dsb.toString(), light, sheet.px(8));
         }
-        TextView scanBtn = HanModalSheet.pill(c, "🔍 执行 P 挡只读模块扫描", 0xFF0A84FF, 0xFFFFFFFF, 13);
+        LinearLayout scanBtn = HanModalSheet.iconPill(c, HanDockIcons.IconKind.SEARCH, "执行 P 挡只读模块扫描",
+            HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 0, 13.5f);
+        scanBtn.setMinimumHeight(sheet.px(48));
         scanBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 BydDiagnosticsManager.ScanReport r = BydDiagnosticsManager.runManualScan(c);
@@ -1133,47 +1400,65 @@ public final class HanSystemSheets {
                 if (refresh != null) refresh.run();
             }
         });
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, sheet.px(42));
-        sblp.topMargin = sheet.px(8);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-1, sheet.px(48));
+        sblp.topMargin = sheet.px(10);
         dCard.addView(scanBtn, sblp);
-        sheet.addSection(dCard, 10);
+        sheet.addSection(dCard, 12);
     }
 
-    private static void openTariffDialog(final Context c, final Runnable refresh) {
-        LinearLayout box = new LinearLayout(c);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(36, 16, 36, 0);
+    /** Native HanModalSheet replacing legacy AlertDialog tariff editor. */
+    private static void openTariffSheet(final Context c, boolean light, final Runnable refresh) {
+        final HanModalSheet sheet = new HanModalSheet(c, "设置电价与油价", "用于 DM-i 本地能耗费用核算", light, 0.50f, 0.50f);
+        LinearLayout card = sheet.sectionCard("能源单价");
+        card.addView(HanModalSheet.tv(c, "电价（元 / kWh）", 12f, HanDesignTokens.textSecondary(light), false));
         final EditText eEt = new EditText(c);
-        eEt.setHint("电价（元/kWh）");
+        eEt.setSingleLine(true);
         eEt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         eEt.setText(String.format(Locale.US, "%.2f", BydEnergyDataSync.getElecPrice(c)));
-        box.addView(eEt);
+        eEt.setTextColor(HanDesignTokens.textPrimary(light));
+        eEt.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        eEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, sheet.px(46));
+        elp.topMargin = sheet.px(6);
+        card.addView(eEt, elp);
+
+        TextView fl = HanModalSheet.tv(c, "油价（元 / L）", 12f, HanDesignTokens.textSecondary(light), false);
+        LinearLayout.LayoutParams fllp = new LinearLayout.LayoutParams(-1, -2);
+        fllp.topMargin = sheet.px(12);
+        card.addView(fl, fllp);
         final EditText fEt = new EditText(c);
-        fEt.setHint("油价（元/L）");
+        fEt.setSingleLine(true);
         fEt.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         fEt.setText(String.format(Locale.US, "%.2f", BydEnergyDataSync.getFuelPrice(c)));
-        box.addView(fEt);
-        new AlertDialog.Builder(c)
-            .setTitle("设置电价与油价")
-            .setView(box)
-            .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
-                    try {
-                        BydEnergyDataSync.savePrices(c, Float.parseFloat(eEt.getText().toString()), Float.parseFloat(fEt.getText().toString()));
-                        toast(c, "已更新油电单价");
-                        if (refresh != null) refresh.run();
-                    } catch (Throwable ignored) { toast(c, "请输入有效数字"); }
-                }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+        fEt.setTextColor(HanDesignTokens.textPrimary(light));
+        fEt.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        fEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, sheet.px(46));
+        flp.topMargin = sheet.px(6);
+        card.addView(fEt, flp);
+        sheet.addSection(card, 0);
+
+        TextView save = HanModalSheet.pill(c, "保存单价", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+        save.setMinimumHeight(sheet.px(48));
+        save.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    BydEnergyDataSync.savePrices(c, Float.parseFloat(eEt.getText().toString()), Float.parseFloat(fEt.getText().toString()));
+                    toast(c, "已更新油电单价");
+                    sheet.dismiss();
+                    if (refresh != null) refresh.run();
+                } catch (Throwable ignored) { toast(c, "请输入有效数字"); }
+            }
+        });
+        sheet.addSection(save, 14);
+        sheet.show();
     }
 
     private static String channelStatusText(Context c) {
-        if (BydHal.isDemoMode(c)) return "当前通道：演示沙盒模式（模拟汉 DM-i 数据）";
-        if (BydAutoServiceClient.isConnected()) return "当前通道：✓ Shizuku autoservice 直连（UID 2000）";
-        if (BydShizukuBridge.isReady(c)) return "当前通道：Shizuku 已授权，点击按钮将自动建立直连";
-        return "当前通道：受限只读（请连接并授权 Shizuku 以控制实车空调/车身）";
+        if (BydHal.isDemoMode(c)) return "当前通道 · 演示沙盒模式（模拟汉 DM-i 数据）";
+        if (BydAutoServiceClient.isConnected()) return "当前通道 · Shizuku autoservice 直连（UID 2000）";
+        if (BydShizukuBridge.isReady(c)) return "当前通道 · Shizuku 已授权，点击按钮将自动建立直连";
+        return "当前通道 · 受限只读（请授权 Shizuku 以控制实车空调与车身）";
     }
 
     private static String seatLabel(int lv) {
@@ -1181,8 +1466,8 @@ public final class HanSystemSheets {
     }
 
     private static void addInfoText(Context c, LinearLayout parent, String text, boolean light, int topPx) {
-        TextView t = HanModalSheet.tv(c, text, 12, light ? 0xFF28466E : 0xCCDFEFFF, false);
-        t.setLineSpacing(4f, 1.05f);
+        TextView t = HanModalSheet.tv(c, text, 12.5f, HanDesignTokens.textSecondary(light), false);
+        t.setLineSpacing(5f, 1.06f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = topPx;
         parent.addView(t, lp);
@@ -1191,8 +1476,19 @@ public final class HanSystemSheets {
     private static void addToggleBtn(Context c, LinearLayout row, String label, boolean active,
                                      boolean light, int hPx, int leftMarginPx, View.OnClickListener l) {
         TextView b = HanModalSheet.pill(c, label,
-            active ? 0xFF0A84FF : (light ? 0x160F235E : 0x22FFFFFF),
-            active ? 0xFFFFFFFF : (light ? 0xFF0E1D3B : 0xFFEAF4FF), 12);
+            active ? HanDesignTokens.ACCENT_PRIMARY : HanDesignTokens.surfaceControl(light),
+            active ? 0xFFFFFFFF : HanDesignTokens.textPrimary(light), 12.5f);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, hPx, 1f);
+        lp.leftMargin = leftMarginPx;
+        row.addView(b, lp);
+    }
+
+    private static void addIconBtn(Context c, LinearLayout row, HanDockIcons.IconKind icon, String label,
+                                   boolean active, boolean light, int hPx, int leftMarginPx, View.OnClickListener l) {
+        LinearLayout b = HanModalSheet.iconPill(c, icon, label,
+            active ? HanDesignTokens.ACCENT_PRIMARY : HanDesignTokens.surfaceControl(light),
+            active ? 0xFFFFFFFF : HanDesignTokens.textPrimary(light), 0, 12.5f);
         b.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, hPx, 1f);
         lp.leftMargin = leftMarginPx;
@@ -1202,8 +1498,8 @@ public final class HanSystemSheets {
     private static void addNavChip(Context c, LinearLayout row, String label, int leftMarginPx,
                                    int hPx, boolean light, View.OnClickListener l) {
         TextView b = HanModalSheet.pill(c, label,
-            light ? 0x160F235E : 0x22FFFFFF,
-            light ? 0xFF0E1D3B : 0xFFFFFFFF, 12);
+            HanDesignTokens.surfaceControl(light),
+            HanDesignTokens.textPrimary(light), 12.5f);
         b.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, hPx, 1f);
         lp.leftMargin = leftMarginPx;

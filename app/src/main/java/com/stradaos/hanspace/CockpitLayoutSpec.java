@@ -33,6 +33,7 @@ public final class CockpitLayoutSpec {
     public static final String PRESET_MUSIC_THEATER = "music_theater";
     public static final String PRESET_EV_GEEK = "ev_geek";
     public static final String PRESET_PARKED_LOUNGE = "parked_lounge";
+    public static final String PRESET_CAR_STAGE = "car_stage";
 
     public static final String[] PRESET_IDS = {
         PRESET_DEFAULT,
@@ -40,7 +41,8 @@ public final class CockpitLayoutSpec {
         PRESET_PILOT_COMPANION,
         PRESET_MUSIC_THEATER,
         PRESET_EV_GEEK,
-        PRESET_PARKED_LOUNGE
+        PRESET_PARKED_LOUNGE,
+        PRESET_CAR_STAGE
     };
 
     public static final String[] ALLOWED_WIDGETS = {
@@ -54,7 +56,8 @@ public final class CockpitLayoutSpec {
         "weather_lunar",
         "quick_apps",
         "custom_card",
-        "spacer"
+        "spacer",
+        "han_car_model"
     };
 
     public static final String[] WALLPAPER_MODES = {
@@ -239,6 +242,14 @@ public final class CockpitLayoutSpec {
             return new CockpitLayoutSpec(SCHEMA_VERSION, PRESET_PARKED_LOUNGE, cols,
                     new ThemeSpec("#38BDF8", 0.60f, 24, "live_ocean", true), false, "");
         }
+        if (PRESET_CAR_STAGE.equals(id)) {
+            List<ColumnSpec> cols = new ArrayList<ColumnSpec>();
+            cols.add(col(0.27f, w("ai_pilot")));
+            cols.add(col(0.46f, w("han_car_model")));
+            cols.add(col(0.27f, w("music_lyrics")));
+            return new CockpitLayoutSpec(SCHEMA_VERSION, PRESET_CAR_STAGE, cols,
+                    new ThemeSpec("#38BDF8", 0.72f, 26, "live_ocean", true), false, "");
+        }
         return defaultThreeColumn(true, "未知预设：" + presetId + "，已回退至默认三栏布局。");
     }
 
@@ -269,7 +280,8 @@ public final class CockpitLayoutSpec {
             {PRESET_PILOT_COMPANION, "大肥鱼伴驾"},
             {PRESET_MUSIC_THEATER, "音乐剧场"},
             {PRESET_EV_GEEK, "极客三电"},
-            {PRESET_PARKED_LOUNGE, "驻车休憩（壁纸+大肥鱼）"}
+            {PRESET_PARKED_LOUNGE, "驻车休憩（壁纸+大肥鱼）"},
+            {PRESET_CAR_STAGE, "龙颜车模舞台（比亚迪汉交互车模）"}
         };
         for (String[] row : meta) {
             JSONObject o = new JSONObject();

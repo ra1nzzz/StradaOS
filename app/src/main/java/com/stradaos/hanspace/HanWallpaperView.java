@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -24,9 +23,10 @@ import android.widget.ImageView;
 import java.io.File;
 
 /**
- * HanSpace 2.1 unified wallpaper engine supporting 3 modes (minSdk 16 safe):
- * 1. Procedural 60fps live wallpapers (live_ocean, live_starlight, live_rain_neon, live_dawn)
- *    smoothly tinted by album ambient color and auto-paused on detach/hidden.
+ * HanSpace 3.2 unified wallpaper engine (minSdk 16 safe):
+ * 1. Truly zero-allocation procedural live wallpapers (live_ocean, live_starlight, live_rain_neon, live_dawn)
+ *    using cached unit RadialGradients + Matrix transforms (eliminates per-frame GC pauses on DiLink 4.0)
+ *    governed by {@link HanThemeWorkshop} performance modes (60fps / 30fps / static lite).
  * 2. Static HD Mirage wallpapers (mirage:<id>, incl. mirage:own via Mirage.ownFile()).
  * 3. Muted looping local video live wallpaper (video via TextureView + MediaPlayer,
  *    center-crop transform matrix, automatic fallback to live_ocean on error).
@@ -126,6 +126,10 @@ public class HanWallpaperView extends FrameLayout {
 
     public String getMode() {
         return mode;
+    }
+
+    public void reloadPerfMode() {
+        liveView.reloadPerfMode();
     }
 
     public void setLightMode(boolean light) {
@@ -248,7 +252,6 @@ public class HanWallpaperView extends FrameLayout {
                         if (result != null && !result.isRecycled()) {
                             staticView.setImageBitmap(result);
                         } else {
-                            // Graceful fallback to procedural deep-ocean aurora
                             setMode(MODE_LIVE_OCEAN);
                         }
                     }
@@ -366,12 +369,19 @@ public class HanWallpaperView extends FrameLayout {
         }
     }
 
-    /** Zero-allocation procedural 60fps live wallpaper canvas. */
+    /** Truly zero-allocation procedural live wallpaper canvas using cached unit RadialGradients + Matrix. */
     private static final class LiveCanvasView extends View {
         private static final int STAR_COUNT = 54;
         private static final int RAIN_COUNT = 44;
+        private static final int ORB_SLOTS = 3;
 
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Matrix orbMatrix = new Matrix();
+        private final RadialGradient[] orbShaders = new RadialGradient[ORB_SLOTS];
+        private final int[] orbColorKeys = new int[ORB_SLOTS];
+        private final float[] orbStops = {0f, 0.55f, 1f};
+        private final int[] orbTmpColors = new int[3];
+
         private final float[] sx = new float[STAR_COUNT];
         private final float[] sy = new float[STAR_COUNT];
         private final float[] sr = new float[STAR_COUNT];
@@ -386,8 +396,8 @@ public class HanWallpaperView extends FrameLayout {
         private boolean light = false;
         private int ambient = HanSpace.CYAN;
         private boolean running = false;
+        private long frameIntervalMs = 16L;
         private long startMs = SystemClock.uptimeMillis();
-        private long lastTickMs = 0L;
         private int lastShaderW = -1, lastShaderH = -1, lastBgKey = -1;
         private LinearGradient bgGrad;
         private final int[] gradColors = new int[3];
@@ -397,12 +407,15 @@ public class HanWallpaperView extends FrameLayout {
             public void run() {
                 if (!running) return;
                 invalidate();
-                postDelayed(this, 16L);
+                if (frameIntervalMs > 0L) {
+                    postDelayed(this, frameIntervalMs);
+                }
             }
         };
 
         LiveCanvasView(Context c) {
             super(c);
+            frameIntervalMs = HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.getPerfMode(c));
             long seed = 20220410L;
             for (int i = 0; i < STAR_COUNT; i++) {
                 seed = seed * 6364136223846793005L + 1L;
@@ -419,6 +432,15 @@ public class HanWallpaperView extends FrameLayout {
                 ry[i] = ((seed >>> 16) & 0xFFFF) / 65535f;
                 rl[i] = 0.05f + (i % 6) * 0.015f;
                 rs[i] = 0.28f + (i % 5) * 0.09f;
+            }
+        }
+
+        void reloadPerfMode() {
+            frameIntervalMs = HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.getPerfMode(getContext()));
+            removeCallbacks(tick);
+            invalidate();
+            if (running && frameIntervalMs > 0L) {
+                postDelayed(tick, frameIntervalMs);
             }
         }
 
@@ -444,8 +466,11 @@ public class HanWallpaperView extends FrameLayout {
             this.running = on;
             removeCallbacks(tick);
             if (on) {
-                lastTickMs = SystemClock.uptimeMillis();
-                postDelayed(tick, 16L);
+                frameIntervalMs = HanThemeWorkshop.frameIntervalMsForPerf(HanThemeWorkshop.getPerfMode(getContext()));
+                invalidate();
+                if (frameIntervalMs > 0L) {
+                    postDelayed(tick, frameIntervalMs);
+                }
             }
         }
 
@@ -453,23 +478,20 @@ public class HanWallpaperView extends FrameLayout {
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            long now = SystemClock.uptimeMillis();
-            float t = (now - startMs) * 0.001f;
-            float dt = lastTickMs > 0L ? Math.min(0.1f, (now - lastTickMs) * 0.001f) : 0.016f;
-            lastTickMs = now;
+            float t = frameIntervalMs > 0L ? (SystemClock.uptimeMillis() - startMs) * 0.001f : 2.4f;
 
             ensureBg(w, h);
             p.setShader(bgGrad);
             c.drawRect(0, 0, w, h, p);
 
             if (MODE_LIVE_STARLIGHT.equals(mode)) {
-                drawStarlight(c, w, h, t, dt);
+                drawStarlight(c, w, h, t);
             } else if (MODE_LIVE_RAIN_NEON.equals(mode)) {
-                drawRainNeon(c, w, h, t, dt);
+                drawRainNeon(c, w, h, t);
             } else if (MODE_LIVE_DAWN.equals(mode)) {
                 drawDawn(c, w, h, t);
             } else {
-                drawOceanAurora(c, w, h, t, dt);
+                drawOceanAurora(c, w, h, t);
             }
             p.setShader(null);
         }
@@ -500,21 +522,21 @@ public class HanWallpaperView extends FrameLayout {
             bgGrad = new LinearGradient(0, 0, 0, h, gradColors, gradPos, Shader.TileMode.CLAMP);
         }
 
-        private void drawOceanAurora(Canvas c, int w, int h, float t, float dt) {
+        private void drawOceanAurora(Canvas c, int w, int h, float t) {
             float big = Math.max(w, h);
             float cx1 = w * (0.28f + 0.12f * (float) Math.sin(t * 0.23f));
             float cy1 = h * (0.34f + 0.08f * (float) Math.cos(t * 0.19f));
-            drawOrb(c, w, h, cx1, cy1, big * 0.50f, HanSpace.COBALT, light ? 0.22f : 0.36f);
+            drawOrb(c, 0, w, h, cx1, cy1, big * 0.50f, HanSpace.COBALT, light ? 0.22f : 0.36f);
 
             float cx2 = w * (0.72f + 0.11f * (float) Math.cos(t * 0.17f));
             float cy2 = h * (0.52f + 0.10f * (float) Math.sin(t * 0.21f));
-            drawOrb(c, w, h, cx2, cy2, big * 0.46f, ambient, light ? 0.18f : 0.28f);
+            drawOrb(c, 1, w, h, cx2, cy2, big * 0.46f, ambient, light ? 0.18f : 0.28f);
 
             float cx3 = w * (0.50f + 0.16f * (float) Math.sin(t * 0.13f + 1.4f));
             float cy3 = h * (0.85f + 0.06f * (float) Math.cos(t * 0.25f));
-            drawOrb(c, w, h, cx3, cy3, big * 0.44f, 0xFF1D4ED8, light ? 0.12f : 0.30f);
+            drawOrb(c, 2, w, h, cx3, cy3, big * 0.44f, 0xFF1D4ED8, light ? 0.12f : 0.30f);
 
-            // Drifting translucent ocean plankton / rising bubbles
+            if (frameIntervalMs == 0L) return;
             p.setShader(null);
             int bubbleRgb = light ? 0x2563EB : 0x93E5FF;
             for (int i = 0; i < 24; i++) {
@@ -527,10 +549,10 @@ public class HanWallpaperView extends FrameLayout {
             }
         }
 
-        private void drawStarlight(Canvas c, int w, int h, float t, float dt) {
+        private void drawStarlight(Canvas c, int w, int h, float t) {
             float big = Math.max(w, h);
-            drawOrb(c, w, h, w * 0.50f, h * 0.42f, big * 0.55f, 0xFF3B82F6, light ? 0.16f : 0.24f);
-            drawOrb(c, w, h, w * 0.78f, h * 0.25f, big * 0.36f, ambient, light ? 0.12f : 0.22f);
+            drawOrb(c, 0, w, h, w * 0.50f, h * 0.42f, big * 0.55f, 0xFF3B82F6, light ? 0.16f : 0.24f);
+            drawOrb(c, 1, w, h, w * 0.78f, h * 0.25f, big * 0.36f, ambient, light ? 0.12f : 0.22f);
             p.setShader(null);
             int rgb = light ? 0x1E3A8A : 0xE6F4FF;
             for (int i = 0; i < STAR_COUNT; i++) {
@@ -543,11 +565,12 @@ public class HanWallpaperView extends FrameLayout {
             }
         }
 
-        private void drawRainNeon(Canvas c, int w, int h, float t, float dt) {
+        private void drawRainNeon(Canvas c, int w, int h, float t) {
             float big = Math.max(w, h);
-            drawOrb(c, w, h, w * 0.24f, h * 0.70f, big * 0.44f, 0xFFEC4899, light ? 0.14f : 0.26f);
-            drawOrb(c, w, h, w * 0.76f, h * 0.65f, big * 0.46f, 0xFF06B6D4, light ? 0.14f : 0.26f);
-            drawOrb(c, w, h, w * 0.52f, h * 0.30f, big * 0.38f, ambient, light ? 0.10f : 0.18f);
+            drawOrb(c, 0, w, h, w * 0.24f, h * 0.70f, big * 0.44f, 0xFFEC4899, light ? 0.14f : 0.26f);
+            drawOrb(c, 1, w, h, w * 0.76f, h * 0.65f, big * 0.46f, 0xFF06B6D4, light ? 0.14f : 0.26f);
+            drawOrb(c, 2, w, h, w * 0.52f, h * 0.30f, big * 0.38f, ambient, light ? 0.10f : 0.18f);
+            if (frameIntervalMs == 0L) return;
             p.setShader(null);
             p.setStrokeCap(Paint.Cap.ROUND);
             for (int i = 0; i < RAIN_COUNT; i++) {
@@ -566,15 +589,29 @@ public class HanWallpaperView extends FrameLayout {
         private void drawDawn(Canvas c, int w, int h, float t) {
             float big = Math.max(w, h);
             float sx1 = w * (0.50f + 0.10f * (float) Math.sin(t * 0.15f));
-            drawOrb(c, w, h, sx1, h * 0.72f, big * 0.55f, 0xFFF59E0B, light ? 0.24f : 0.30f);
-            drawOrb(c, w, h, w * 0.28f, h * 0.42f, big * 0.45f, 0xFFEC4899, light ? 0.16f : 0.24f);
-            drawOrb(c, w, h, w * 0.76f, h * 0.32f, big * 0.42f, 0xFF60A5FA, light ? 0.18f : 0.22f);
+            drawOrb(c, 0, w, h, sx1, h * 0.72f, big * 0.55f, 0xFFF59E0B, light ? 0.24f : 0.30f);
+            drawOrb(c, 1, w, h, w * 0.28f, h * 0.42f, big * 0.45f, 0xFFEC4899, light ? 0.16f : 0.24f);
+            drawOrb(c, 2, w, h, w * 0.76f, h * 0.32f, big * 0.42f, 0xFF60A5FA, light ? 0.18f : 0.22f);
         }
 
-        private void drawOrb(Canvas c, int w, int h, float cx, float cy, float r, int color, float alpha) {
-            p.setShader(new RadialGradient(cx, cy, r,
-                new int[]{Aurora.a(color, alpha), Aurora.a(color, alpha * 0.32f), 0},
-                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        /** Zero-allocation cached unit RadialGradient scaled & translated via reusable Matrix. */
+        private void drawOrb(Canvas c, int slot, int w, int h, float cx, float cy, float r, int color, float alpha) {
+            int aKey = Math.round(alpha * 255f);
+            int key = ((color & 0x00FFFFFF) << 8) | (aKey & 0xFF);
+            RadialGradient rg = orbShaders[slot];
+            if (rg == null || orbColorKeys[slot] != key) {
+                orbTmpColors[0] = Aurora.a(color, alpha);
+                orbTmpColors[1] = Aurora.a(color, alpha * 0.32f);
+                orbTmpColors[2] = 0;
+                rg = new RadialGradient(0f, 0f, 1f, orbTmpColors, orbStops, Shader.TileMode.CLAMP);
+                orbShaders[slot] = rg;
+                orbColorKeys[slot] = key;
+            }
+            orbMatrix.reset();
+            orbMatrix.setScale(Math.max(1f, r), Math.max(1f, r));
+            orbMatrix.postTranslate(cx, cy);
+            rg.setLocalMatrix(orbMatrix);
+            p.setShader(rg);
             c.drawRect(0, 0, w, h, p);
         }
     }

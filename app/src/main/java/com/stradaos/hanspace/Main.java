@@ -827,6 +827,15 @@ public class Main extends Activity {
             appCache.forget(null);
             try { loadApps(); } catch (Throwable ignored) { }
         }
+        // 比亚迪汉 15.6" 旋转屏横竖屏实时自适应（1920x1080 <-> 1080x1920）
+        try {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+                boolean nextVert = dm.heightPixels > dm.widthPixels;
+                if (hanSpaceView != null) hanSpaceView.setPortrait(nextVert);
+                if (bydCockpitPanel != null) bydCockpitPanel.resize(dm.widthPixels, dm.heightPixels);
+            }
+        } catch (Throwable ignored) { }
         try {
             if (prefs == null || root == null || !themeUses("system")) return;
             int was = themeKey();
@@ -1745,7 +1754,7 @@ public class Main extends Activity {
         // 2.21.1 (PR #26 de wsx79): «Ocultar la barra del sistema» esconde también la barra de navegación (abajo o
         // al costado, como la del Ottocast P3), igual que Waze a pantalla completa; deslizando desde el borde vuelve
         // un momento. Solo desde Android 4.4: antes no existe el modo inmersivo y la barra volvería encima al tocar.
-        int nav = SDK >= 19 && prefs != null && prefs.getBoolean("hide_navbar", false)
+        int nav = SDK >= 19 && prefs != null && prefs.getBoolean("hide_navbar", Prem.hanspace())
                 ? View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION : 0;
         try {
             getWindow().getDecorView().setSystemUiVisibility(
@@ -16536,7 +16545,7 @@ public class Main extends Activity {
                     String dist = state.segRemainDisM > 0 ? (state.segRemainDisM >= 1000
                         ? String.format(java.util.Locale.US, "%.1f km", state.segRemainDisM / 1000f)
                         : state.segRemainDisM + " m") : "";
-                    hanSpaceView.updateNavHud(state.maneuverArrow, dist, state.nextRoadName, state.etaText, state.limitedSpeedKmh);
+                    hanSpaceView.updateNavHudRich(state, state.maneuverArrow, dist, state.nextRoadName, state.etaText, state.limitedSpeedKmh);
                 }
             }});
         }
