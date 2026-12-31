@@ -15,13 +15,13 @@ updated_at: 2026-12-31
 
 1. **禁止同版本重复打包**：凡代码、资源、UI 或打包配置发生变化后重新发布 APK，**必须递增** `versionName`（严格遵循 `MAJOR.MINOR.PATCH[-prerelease][+build]`）并**单调递增** `versionCode`。
 2. **版本语义定义**：
-   - `MAJOR`：破坏性包名/存储/架构不兼容变更（如 `3.0.0` 迁移至 `com.stradaos.hanspace`）。
+   - `MAJOR`：破坏性包名/存储/架构不兼容变更（如 `3.0.0` 迁移至 `com.stradaos.hanspace`、`4.0.0` 彻底剥离 `-Phome`/`-Pplay`/非汉主题/OBD 并启用独立 `HanSpaceActivity`）。
    - `MINOR`：向后兼容的新增能力、重大架构治理里程碑或模块重构（如 `3.3.0`、`3.4.0`）。
    - `PATCH`：缺陷修复、实机仿真微调或文档同步打包（如 `3.3.1`）。
 3. **CI 字面量契约**：`app/build.gradle` 中必须保持直接字面量格式：
    - `versionCode <整数>`
    - `versionName '<X.Y.Z>'`
-   因为 `.github/workflows/release.yml` 与 `.github/workflows/play.yml` 直接正则提取该字面量。
+   因为 `.github/workflows/release.yml` 直接正则提取该字面量。
 
 ## 二、标准发版步骤
 
@@ -47,4 +47,5 @@ updated_at: 2026-12-31
 | :--- | ---: | :--- | :--- | :--- |
 | `3.2.0` | 99 | `6d90654e4478` / tree `7674be86fd07` | `HanSpace-3.2.0.apk` | `origin/main` 方案 A 1:1 视觉保真基线 |
 | `3.3.1` | 101 | `f513dc8ab649` / tree `92871e5553bb` | `HanSpace-3.3.1.apk` | API 29 11 项仿真修复 + SemVer 2.0 引入；本地工作区已验证 |
-| `3.4.0` | 102 | `refactor/arch-governance`（基于 `6337803` + `bumpSemver`） | `HanSpace-3.4.0.apk`（3.77 MB） | 40/40 JUnit（含 `ArchitectureGovernanceTest`）、`i18n_check` 0 错、`audit_knowledge_base` 0 issues、`aapt2` `HAS_CATEGORY_HOME=False`、API 29 五屏仿真零崩溃已验证（实车 DiLink 4.0 待车主实测） |
+| `3.4.0` | 102 | `fde5821` | `HanSpace-3.4.0.apk`（3.77 MB） | 40/40 JUnit（含 `ArchitectureGovernanceTest`）、`i18n_check` 0 错、`audit_knowledge_base` 0 issues、`aapt2` 与 API 29 五屏仿真零崩溃已验证 |
+| `4.0.0` | 103 | `refactor/arch-governance`（`0709083` → `ebdcfe3` → `70326f2`） | `HanSpace-4.0.0.apk`（2.98 MB / 3,126,815 bytes） | DEC-01 独立 `HanSpaceActivity` + DEC-02 纯汉专版剥离（净删 77 类 / 55,051 行，APK 瘦身 20.9%）+ DEC-03 兼容快照模糊开关；42/42 JUnit（含 10 项架构守卫）、对抗性复审 13 项清零、`i18n_check` 0 错、`audit_knowledge_base` 34 文件 / 20 ID / 0 issues、`aapt2` `HAS_CATEGORY_HOME=False`、API 29 五屏仿真（首页/车控舱/设置+DEC-03/大模型API配置/竖屏旋转）零崩溃已验证（实车 DiLink 4.0 待车主实测） |
