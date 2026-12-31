@@ -515,11 +515,11 @@ public final class BydHal {
         }
         if (c != null) {
             saveSummary(c, s);
-            for (int i = 0; i < SNAPSHOT_OBSERVERS.size(); i++) {
-                try {
-                    SNAPSHOT_OBSERVERS.get(i).onSnapshot(c, s);
-                } catch (Throwable ignored) { }
-            }
+        }
+        for (int i = 0; i < SNAPSHOT_OBSERVERS.size(); i++) {
+            try {
+                SNAPSHOT_OBSERVERS.get(i).onSnapshot(c, s);
+            } catch (Throwable ignored) { }
         }
         lastSnapshot = s;
         return s;
