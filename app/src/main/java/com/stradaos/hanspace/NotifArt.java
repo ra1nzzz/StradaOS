@@ -83,7 +83,8 @@ public class NotifArt extends AccessibilityService {
     }
 
     static boolean guardOn(android.content.Context c) {
-        return HanPrefs.open(c).getBoolean("home_guard", false);
+        android.content.SharedPreferences sp = HanPrefs.open(c);
+        return sp != null && sp.getBoolean("home_guard", false);
     }
 
     /** Vuelve a leer el ajuste: con la vuelta activa escucha también las ventanas que se abren (de todas las apps). */

@@ -52,6 +52,7 @@ public class HanFloatingCapsuleService extends Service
     private static final String ACTION_REFRESH = "com.stradaos.hanspace.CAPSULE_REFRESH";
     private static final String PREF_X = "capsule_pos_x";
     private static final String PREF_Y = "capsule_pos_y";
+    private static volatile boolean serviceRunning = false;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private WindowManager wm;
@@ -159,7 +160,7 @@ public class HanFloatingCapsuleService extends Service
     }
 
     public static void hide(Context c) {
-        if (c == null) return;
+        if (c == null || !serviceRunning) return;
         try {
             Intent i = new Intent(c, HanFloatingCapsuleService.class);
             i.setAction(ACTION_HIDE);
@@ -183,6 +184,7 @@ public class HanFloatingCapsuleService extends Service
         String action = intent != null ? intent.getAction() : ACTION_SHOW;
         if (ACTION_HIDE.equals(action) || !isEnabled(this) || !canDrawOverlay(this)) {
             detach();
+            serviceRunning = false;
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -191,12 +193,14 @@ public class HanFloatingCapsuleService extends Service
             detach();
         }
         activeMode = desiredMode;
+        serviceRunning = true;
         attach();
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        serviceRunning = false;
         detach();
         super.onDestroy();
     }

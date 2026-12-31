@@ -23,7 +23,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -62,7 +61,6 @@ public class HanSpaceActivity extends Activity {
     private static final int REQ_AUDIO_PERM = 93;
     private static final int REQ_AVATAR_IMAGE = 94;
     private static final int REQ_WALL_IMAGE = 95;
-    private static final int REQ_LOC_PERM = 96;
 
     // BYD Han default seed coordinates (Shenzhen) when GPS has no initial fix
     private static final double DEFAULT_LAT = 22.5431;
@@ -71,6 +69,9 @@ public class HanSpaceActivity extends Activity {
 
     private static final String[] CHINA_NAV_PKGS = {
         "com.autonavi.amapauto",
+        "com.byd.automap",
+        "com.byd.launchermap",
+        "com.byd.naviauto",
         "com.autonavi.minimap",
         "com.baidu.BaiduMap.auto",
         "com.baidu.BaiduMap",
@@ -78,6 +79,7 @@ public class HanSpaceActivity extends Activity {
     };
 
     private static final String[] CHINA_MUSIC_PKGS = {
+        "com.luna.music.car",
         "com.luna.music",
         "cn.kuwo.kwmusiccar",
         "com.tencent.qqmusiccar",
@@ -166,10 +168,17 @@ public class HanSpaceActivity extends Activity {
         getWindow().setBackgroundDrawable(new ColorDrawable(HanDesignTokens.bgCanvas(lightMode)));
 
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+        LiveMapView.speedSrc = new LiveMapView.Speed() {
+            public float kmh() {
+                BydHal.Snapshot snap = BydHal.lastSnapshot();
+                if (snap != null && snap.speedKmh != null) return snap.speedKmh.floatValue();
+                return lastGpsOk ? lastSpeedKmh : Float.NaN;
+            }
+        };
         LiveMapView.headingUp = prefs.getBoolean("map_heading", false);
         LiveMapView.carLow = prefs.getInt("map_car_pos", 0) == 1;
         LiveMapView.tilt3d = prefs.getBoolean("map_tilt", true);
-        if ("internal".equals(prefs.getString("nav_app", null)) && Nav.restore(this)) {
+        if (Nav.restore(this)) {
             LiveMapView.headingUp = true;
         }
 
@@ -237,6 +246,7 @@ public class HanSpaceActivity extends Activity {
             timeReceiverRegistered = false;
         }
         NotifArt.listener = null;
+        LiveMapView.speedSrc = null;
         if (mediaWatcher != null) {
             try { mediaWatcher.stop(); } catch (Throwable ignored) { }
             mediaWatcher = null;
@@ -273,19 +283,8 @@ public class HanSpaceActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
-            boolean nextPort = dm.heightPixels >= dm.widthPixels * 1.05f;
-            float nextScale = computeScale(dm.widthPixels, dm.heightPixels, nextPort);
-            if (nextPort != portrait || Math.abs(nextScale - scale) > 0.01f) {
-                portrait = nextPort;
-                scale = nextScale;
-                if (hanSpaceView != null) hanSpaceView.setPortrait(portrait);
-                if (bydCockpitPanel != null) {
-                    bydCockpitPanel.resize(dm.widthPixels / scale, dm.heightPixels / scale);
-                }
-            }
-        }
+        // Orientation / screen-size changes are handled deterministically once root.onSizeChanged fires;
+        // handle system dark/light theme changes immediately here.
         if ("system".equals(prefs.getString("theme_mode", "dark"))) {
             boolean wasLight = lightMode;
             syncVisualRuntimeState();
@@ -343,12 +342,6 @@ public class HanSpaceActivity extends Activity {
         if (requestCode == REQ_AUDIO_PERM) {
             toast(granted ? "已授予权限，语音待命与定位已刷新" : "未授予所需权限，可在权限向导中重试");
             if (granted && hanSpaceView != null) hanSpaceView.reloadWakeConfig();
-            if (granted) {
-                stopGps();
-                startGps();
-                seedLastLocation();
-            }
-        } else if (requestCode == REQ_LOC_PERM) {
             if (granted) {
                 stopGps();
                 startGps();
@@ -461,7 +454,10 @@ public class HanSpaceActivity extends Activity {
             try { dshGoPanel.destroy(); } catch (Throwable ignored) { }
             dshGoPanel = null;
         }
-        bydCockpitPanel = null;
+        if (bydCockpitPanel != null) {
+            try { bydCockpitPanel.closeNow(); } catch (Throwable ignored) { }
+            bydCockpitPanel = null;
+        }
         screenOffOverlay = null;
         root.removeAllViews();
         root.setBackgroundColor(HanDesignTokens.bgCanvas(lightMode));
@@ -482,8 +478,7 @@ public class HanSpaceActivity extends Activity {
             };
             liveMap.setOnLongClickListener(new View.OnLongClickListener() {
                 public boolean onLongClick(View v) {
-                    double[] p = "internal".equals(prefs.getString("nav_app", null)) && liveMap != null
-                        ? liveMap.pressedLatLon() : null;
+                    double[] p = liveMap != null ? liveMap.pressedLatLon() : null;
                     if (p != null) showNavHereSheet(p[0], p[1]);
                     else showMapDiagSheet();
                     return true;
@@ -504,6 +499,7 @@ public class HanSpaceActivity extends Activity {
         hanSpaceView.updateClock(new Date());
         if (weatherNow != null) hanSpaceView.updateWeather(weatherNow);
         hanSpaceView.updateSpeedKmh(lastGpsOk ? lastSpeedKmh : 0f);
+        maybeRefreshWeather(false);
         renderTrack();
         updateNavHud();
     }
@@ -542,6 +538,10 @@ public class HanSpaceActivity extends Activity {
             public void onOpenSetupWizard() { showBydPermissionWizard(); }
             public void onReturnFactoryHome() { openFactoryLauncher(); }
             public void onRunInternalSearch(String query) { runInternalMapSearch(query); }
+            public void onThemeLightModeChanged(boolean preferLight) {
+                prefs.edit().putString("theme_mode", preferLight ? "light" : "dark").apply();
+                if (builtW > 0 && builtH > 0) rebuildStage(builtW, builtH);
+            }
         };
     }
 
@@ -561,12 +561,16 @@ public class HanSpaceActivity extends Activity {
         public void onHudUpdate(final ChinaCarNav.HudState state) {
             ui.post(new Runnable() {
                 public void run() {
-                    if (hanSpaceView != null && state != null && state.navigating) {
+                    if (hanSpaceView == null) return;
+                    if (state != null && state.navigating) {
                         String dist = state.segRemainDisM > 0 ? (state.segRemainDisM >= 1000
                             ? String.format(Locale.US, "%.1f km", state.segRemainDisM / 1000f)
                             : state.segRemainDisM + " m") : "";
                         hanSpaceView.updateNavHudRich(state, state.maneuverArrow, dist,
                             state.nextRoadName, state.etaText, state.limitedSpeedKmh);
+                    } else {
+                        hanSpaceView.updateNavHud("", "", "", "", 0);
+                        BydClusterHudBridge.clearHud(HanSpaceActivity.this);
                     }
                 }
             });
@@ -592,10 +596,11 @@ public class HanSpaceActivity extends Activity {
     private void openBydCockpit() {
         if (dshGoPanel != null && dshGoPanel.isOpen()) dshGoPanel.closeNow();
         if (root == null || root.getWidth() <= 0 || scale <= 0f) return;
-        float bw = root.getWidth() / scale;
-        float bh = root.getHeight() / scale;
+        // BydCockpitPanel expects raw pixel dimensions for boardW/boardH (P1 #3)
+        float bwPx = root.getWidth();
+        float bhPx = root.getHeight();
         if (bydCockpitPanel == null) {
-            bydCockpitPanel = new BydCockpitPanel(this, scale, bw, bh, true, new BydCockpitPanel.Host() {
+            bydCockpitPanel = new BydCockpitPanel(this, scale, bwPx, bhPx, true, new BydCockpitPanel.Host() {
                 public View backdrop() { return root; }
                 public void onClosed() {
                     if (hanSpaceView != null) hanSpaceView.refreshAll();
@@ -603,7 +608,7 @@ public class HanSpaceActivity extends Activity {
             });
             root.addView(bydCockpitPanel, BydCockpitPanel.match());
         } else {
-            bydCockpitPanel.resize(bw, bh);
+            bydCockpitPanel.resize(bwPx, bhPx);
         }
         bydCockpitPanel.refresh();
         bydCockpitPanel.open();
@@ -700,12 +705,17 @@ public class HanSpaceActivity extends Activity {
     private void startGps() {
         ui.removeCallbacks(gpsStopDelayed);
         if (gpsOn || lm == null) return;
-        gpsOn = true;
+        boolean startedAny = false;
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsListener);
-            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 10000L, 0f, netListener); }
-            catch (Throwable ignored) { }
-        } catch (Throwable ignored) {
+            startedAny = true;
+        } catch (Throwable ignored) { }
+        try {
+            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 10000L, 0f, netListener);
+            startedAny = true;
+        } catch (Throwable ignored) { }
+        gpsOn = startedAny;
+        if (!startedAny) {
             lastGpsOk = false;
             lastSpeedKmh = 0f;
             if (hanSpaceView != null) hanSpaceView.updateSpeedKmh(0f);
@@ -729,6 +739,7 @@ public class HanSpaceActivity extends Activity {
         float kmh = l.hasSpeed() ? l.getSpeed() * 3.6f : 0f;
         lastGpsOk = true;
         lastSpeedKmh = kmh;
+        DshGoCarBinder.updateEnvironment(wLat, wLon, weatherNow != null ? weatherNow.temp : Double.NaN);
         if (hanSpaceView != null) hanSpaceView.updateSpeedKmh(kmh);
         feedMap(l);
         maybeRefreshWeather(false);
@@ -756,9 +767,9 @@ public class HanSpaceActivity extends Activity {
             wLat = lat;
             wLon = lon;
         }
+        DshGoCarBinder.updateEnvironment(wLat, wLon, weatherNow != null ? weatherNow.temp : Double.NaN);
         if (liveMap != null && !liveMap.hasFix()) {
             liveMap.setPosition(lat, lon, Float.NaN, 0f);
-            liveMap.setVisibility(View.VISIBLE);
         }
     }
 
@@ -787,7 +798,23 @@ public class HanSpaceActivity extends Activity {
         liveMap.setPosition(l.getLatitude(), l.getLongitude(), br, kmh);
         if (LiveMapView.roadLabel) RoadName.update(this, l.getLatitude(), l.getLongitude(), br);
         CrossNames.update(l.getLatitude(), l.getLongitude(), l.hasBearing() && kmh > 4f ? l.getBearing() : Float.NaN, kmh);
-        liveMap.setVisibility(View.VISIBLE);
+        // Never mutate liveMap visibility here; HanSpaceView.syncBackdropVisibility() is SSOT (P0 #1).
+    }
+
+    /** Pure mapper from internal Nav.Step.icon (0..9) to arrow glyph (P0 #2 safety fix). */
+    static String mapInternalNavIconToArrow(int icon) {
+        switch (icon) {
+            case 1: return "↗";
+            case 2: return "→";
+            case 3: return "↘";
+            case 4: return "↶";
+            case 5: return "↙";
+            case 6: return "←";
+            case 7: return "↖";
+            case 8: return "⟳";
+            case 9: return "⚑";
+            default: return "↑";
+        }
     }
 
     private void updateNavHud() {
@@ -798,7 +825,7 @@ public class HanSpaceActivity extends Activity {
             return;
         }
         Nav.Step st = Nav.currentStep();
-        String arrow = st != null ? ChinaCarNav.mapAutoNaviIconToArrow(st.icon) : "↑";
+        String arrow = st != null ? mapInternalNavIconToArrow(st.icon) : "↑";
         String dist = Nav.rerouting ? "重新规划中…"
             : Nav.offlineOffRoute ? Nav.fmtStepDist(Nav.offRouteM, false)
             : Nav.fmtStepDist(Nav.distToStepM, false);
@@ -920,6 +947,7 @@ public class HanSpaceActivity extends Activity {
                 ui.post(new Runnable() {
                     public void run() {
                         weatherNow = n;
+                        DshGoCarBinder.updateEnvironment(wLat, wLon, n.temp);
                         if (hanSpaceView != null) hanSpaceView.updateWeather(n);
                     }
                 });
@@ -1094,9 +1122,18 @@ public class HanSpaceActivity extends Activity {
 
     private void pickImage(int reqCode, String title) {
         try {
-            Intent i = new Intent(SDK >= 19 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("image/*");
+            Intent i = null;
+            if (SDK >= 19) {
+                Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                doc.addCategory(Intent.CATEGORY_OPENABLE);
+                doc.setType("image/*");
+                if (doc.resolveActivity(getPackageManager()) != null) i = doc;
+            }
+            if (i == null) {
+                i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("image/*");
+            }
             startActivityForResult(Intent.createChooser(i, title), reqCode);
         } catch (Throwable e) {
             toast("无法打开图片选择器");
@@ -1105,11 +1142,18 @@ public class HanSpaceActivity extends Activity {
 
     private void pickVideo() {
         try {
-            Intent i = new Intent(SDK >= 19 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("video/*");
+            Intent i = null;
             if (SDK >= 19) {
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                doc.addCategory(Intent.CATEGORY_OPENABLE);
+                doc.setType("video/*");
+                doc.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                if (doc.resolveActivity(getPackageManager()) != null) i = doc;
+            }
+            if (i == null) {
+                i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("video/*");
             }
             startActivityForResult(Intent.createChooser(i, "选择本地视频壁纸"), REQ_WALL_VIDEO);
         } catch (Throwable e) {
@@ -1195,15 +1239,12 @@ public class HanSpaceActivity extends Activity {
         if ("screen_brightness".equals(action)) {
             BydCarActions.adjustScreenBrightness(this, this, value, true);
         } else if ("screen_rotate".equals(action)) {
-            int cur = getRequestedOrientation();
             if ("portrait".equalsIgnoreCase(orientation)) {
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                BydCarActions.setLandscape(this, false);
             } else if ("landscape".equalsIgnoreCase(orientation)) {
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                BydCarActions.setLandscape(this, true);
             } else {
-                setRequestedOrientation(cur == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                BydCarActions.setLandscape(this, portrait);
             }
         } else if ("screen_off".equals(action)) {
             if (screenOffOverlay == null && root != null) {
@@ -1403,7 +1444,14 @@ public class HanSpaceActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         if (locSavedAt != 0L && now - locSavedAt < 120000L) return;
         locSavedAt = now;
-        prefs.edit().putFloat("last_lat", (float) l.getLatitude()).putFloat("last_lon", (float) l.getLongitude()).apply();
+        float lat = (float) l.getLatitude();
+        float lon = (float) l.getLongitude();
+        prefs.edit()
+            .putFloat("last_lat", lat)
+            .putFloat("last_lon", lon)
+            .putFloat("sun_lat", lat)
+            .putFloat("sun_lon", lon)
+            .apply();
     }
 
     private Location loadSavedLocation() {

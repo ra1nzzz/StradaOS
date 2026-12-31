@@ -1654,10 +1654,20 @@ public class BydChinaDshGoTest {
 
     @Test
     public void testDec01Dec02Dec03PureHanSpaceAndCompatBlur() throws Exception {
-        // DEC-01: Dedicated HanSpaceActivity pure bearing smoother & L0 HanDesignTokens runtime state
+        // DEC-01: Dedicated HanSpaceActivity pure bearing smoother, internal Nav arrow mapper & L0 runtime state
         assertEquals(90f, HanSpaceActivity.smoothBearing(90f, 91f, 30f), 0.01f); // < 1.5 deg jitter suppressed
         assertEquals(135f, HanSpaceActivity.smoothBearing(90f, 135f, 30f), 0.01f); // >= 12 deg turn snaps immediately
         assertEquals(90f, HanSpaceActivity.smoothBearing(90f, 180f, 2f), 0.01f); // <= 4 km/h holds previous heading
+        assertEquals("↑", HanSpaceActivity.mapInternalNavIconToArrow(0));
+        assertEquals("↗", HanSpaceActivity.mapInternalNavIconToArrow(1));
+        assertEquals("→", HanSpaceActivity.mapInternalNavIconToArrow(2));
+        assertEquals("↘", HanSpaceActivity.mapInternalNavIconToArrow(3));
+        assertEquals("↶", HanSpaceActivity.mapInternalNavIconToArrow(4));
+        assertEquals("↙", HanSpaceActivity.mapInternalNavIconToArrow(5));
+        assertEquals("←", HanSpaceActivity.mapInternalNavIconToArrow(6));
+        assertEquals("↖", HanSpaceActivity.mapInternalNavIconToArrow(7));
+        assertEquals("⟳", HanSpaceActivity.mapInternalNavIconToArrow(8));
+        assertEquals("⚑", HanSpaceActivity.mapInternalNavIconToArrow(9));
 
         boolean prevLight = HanDesignTokens.isLight();
         boolean prevMapLight = HanDesignTokens.isMapLight();
@@ -1708,6 +1718,7 @@ public class BydChinaDshGoTest {
             assertTrue("Demo P-gear native BYD diagnostics scan must succeed", scanRes.optBoolean("ok"));
             assertEquals("byd_dilink_native", scanRes.optString("backend"));
             assertTrue("Native scan must report responding BYD modules", scanRes.optInt("total_modules") > 0);
+            assertTrue("Healthy demo scan must report normal summary", scanRes.optString("message").contains("体检正常"));
         } finally {
             BydHal.setDemoMode(false);
         }

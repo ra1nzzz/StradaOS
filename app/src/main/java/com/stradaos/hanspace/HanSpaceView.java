@@ -58,6 +58,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         void onOpenSetupWizard();
         void onReturnFactoryHome();
         void onRunInternalSearch(String query);
+        void onThemeLightModeChanged(boolean preferLight);
     }
 
     private static final long MANUAL_OVERRIDE_GRACE_MS = 90_000L;
@@ -164,6 +165,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         public void run() {
             if (released || !exploringMap) return;
             exploringMap = false;
+            if (liveMapRef instanceof LiveMapView) ((LiveMapView) liveMapRef).follow();
             applyMapExploreRetract(false);
         }
     };
@@ -202,6 +204,11 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         wallpaperView = new HanWallpaperView(c);
         wallpaperView.setLightMode(light);
         wallpaperView.setAmbientColor(ambientColor);
+        wallpaperView.setOnBackdropUpdatedListener(new Runnable() {
+            public void run() {
+                if (!released) glassStage.invalidateBackdrop();
+            }
+        });
         glassStage.addView(wallpaperView, new LayoutParams(-1, -1));
 
         // ── Layer 0.5: Concept A Deep Midnight-Navy Horizon & Bottom Dock Vignette ──
@@ -531,12 +538,24 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     public void applyThemePack(HanThemeWorkshop.ThemePack pack) {
         if (released || pack == null) return;
         this.accent = pack.accentColor | 0xFF000000;
+        HanDesignTokens.setRuntimeAccent(this.accent);
         applyAmbientColor(this.accent);
+        aiCard.setAmbientAccent(this.accent);
+        mapCard.setAccentColor(this.accent);
+        if (voiceOrb != null) voiceOrb.setAccentColor(this.accent);
+        stage.setAccentColor(this.accent);
+
         HanWallpaperView.saveMode(getContext(), pack.wallpaperMode);
         wallpaperView.setMode(pack.wallpaperMode);
         mapBackdrop = false;
-        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
-            .edit().putBoolean(PREF_MAP_BACKDROP, false).apply();
+        SharedPreferences.Editor ed = HanPrefs.edit(getContext());
+        if (ed != null) {
+            ed.putBoolean(PREF_MAP_BACKDROP, false);
+            ed.putBoolean("hanspace_custom_accent", true);
+            ed.putInt("accent_color", this.accent);
+            ed.putString("theme_mode", pack.preferLight ? "light" : "dark");
+            ed.apply();
+        }
         JSONObject patch = new JSONObject();
         try {
             patch.put("accent", pack.accentHex);
@@ -545,8 +564,13 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             patch.put("wallpaper_mode", pack.wallpaperMode);
         } catch (Throwable ignored) { }
         store.applyPatch(patch);
+        if (pack.preferLight != this.light && host != null) {
+            host.onThemeLightModeChanged(pack.preferLight);
+            return;
+        }
         applyPalette();
         syncBackdropVisibility();
+        glassStage.invalidateBackdrop();
         refreshAll();
     }
 
@@ -627,6 +651,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             liveMapRef.setVisibility(showMap ? VISIBLE : GONE);
         }
         wallpaperView.setVisibility(showMap ? GONE : VISIBLE);
+        glassStage.invalidateBackdrop();
     }
 
     public void wakeFromHardwareButton() {

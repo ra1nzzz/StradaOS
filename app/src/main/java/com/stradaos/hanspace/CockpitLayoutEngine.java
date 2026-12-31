@@ -283,7 +283,13 @@ public class CockpitLayoutEngine extends FrameLayout {
             return raw;
         }
         if (glassStage != null) {
-            Cristal.Glass g = new Cristal.Glass(getContext(), k, 24f, light, HanSpace.glassVeil(light), glassStage).softRim();
+            float radDp = radiusDp >= 8 && radiusDp <= 36 ? radiusDp : 24f;
+            float clampedAlpha = gAlpha >= 0.35f && gAlpha <= 0.95f ? gAlpha : 0.78f;
+            int baseVeil = HanSpace.glassVeil(light);
+            int defaultA = (baseVeil >>> 24) & 0xFF;
+            int scaledA = Math.max(72, Math.min(238, Math.round(defaultA * (clampedAlpha / 0.78f))));
+            int veil = (scaledA << 24) | (baseVeil & 0x00FFFFFF);
+            Cristal.Glass g = new Cristal.Glass(getContext(), k, radDp, light, veil, glassStage).softRim();
             g.setClickable(true);
             g.addView(raw, new FrameLayout.LayoutParams(-1, -1));
             return g;

@@ -586,7 +586,7 @@ public class HanMusicLyricsView extends LinearLayout {
         lyricsMetaTv.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!demoActive && !MediaWatcher.hasNotificationAccess(getContext())) {
+                if (!demoActive && Build.VERSION.SDK_INT >= 21 && !MediaWatcher.hasNotificationAccess(getContext())) {
                     openNotificationListenerSettings();
                 } else {
                     toggleDemoPreview();
@@ -786,7 +786,7 @@ public class HanMusicLyricsView extends LinearLayout {
             lyricsMetaTv.setTextColor(lightMode ? 0xFF6A81A2 : 0x99CFE6FA);
             return;
         }
-        if (!MediaWatcher.hasNotificationAccess(getContext())) {
+        if (Build.VERSION.SDK_INT >= 21 && !MediaWatcher.hasNotificationAccess(getContext())) {
             lyricsMetaTv.setText("开启媒体同步 ▸");
             lyricsMetaTv.setTextColor(HanSpace.SAPPHIRE);
             return;
@@ -1137,7 +1137,7 @@ public class HanMusicLyricsView extends LinearLayout {
                         demoAnchorElapsed = SystemClock.elapsedRealtime();
                         lyricsCanvas.kickAnimation();
                     } else {
-                        MediaWatcher.seekActiveTo(targetMs);
+                        if (Build.VERSION.SDK_INT >= 21) MediaWatcher.seekActiveTo(targetMs);
                         realPosMs = targetMs;
                         realPosAnchorElapsed = SystemClock.elapsedRealtime();
                     }

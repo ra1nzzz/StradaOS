@@ -446,9 +446,14 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
 
         BydDiagnosticsManager.ScanReport rep = BydDiagnosticsManager.runManualScan(app);
         JSONArray alertsArr = new JSONArray();
+        List<String> warningAlerts = new ArrayList<String>();
         if (rep != null && rep.alerts != null) {
             for (int i = 0; i < rep.alerts.size(); i++) {
-                alertsArr.put(rep.alerts.get(i));
+                String a = rep.alerts.get(i);
+                alertsArr.put(a);
+                if (a != null && !a.contains("正常")) {
+                    warningAlerts.add(a);
+                }
             }
         }
         put(o, "ok", rep != null && rep.ok);
@@ -463,11 +468,11 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             if (!rep.ok) {
                 put(o, "message", rep.blockedReason != null && rep.blockedReason.length() > 0
                     ? rep.blockedReason : "当前非 P 挡驻车状态，无法执行全车只读模块体检。");
-            } else if (alertsArr.length() == 0) {
+            } else if (warningAlerts.isEmpty()) {
                 put(o, "message", "比亚迪原车体检正常：" + rep.respondingCount + "/" + rep.totalCount + " 个模块响应正常，未发现异常告警。");
             } else {
-                put(o, "message", "比亚迪原车体检发现 " + alertsArr.length() + " 项关注提醒（"
-                    + rep.respondingCount + "/" + rep.totalCount + " 模块在线）：" + rep.alerts.get(0));
+                put(o, "message", "比亚迪原车体检发现 " + warningAlerts.size() + " 项关注提醒（"
+                    + rep.respondingCount + "/" + rep.totalCount + " 模块在线）：" + warningAlerts.get(0));
             }
         } else {
             put(o, "message", "车辆诊断模块未就绪。");

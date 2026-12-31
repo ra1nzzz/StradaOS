@@ -701,7 +701,10 @@ public final class HanSystemSheets {
                                 sheet.dismiss();
                                 try {
                                     Intent li = pm.getLaunchIntentForPackage(pkg);
-                                    if (li != null) c.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                                    if (li != null) {
+                                        NotifArt.noteLaunch(li);
+                                        c.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                                    }
                                 } catch (Throwable ignored) { toast(c, "无法启动 " + label); }
                             }
                         });
@@ -773,7 +776,10 @@ public final class HanSystemSheets {
                     if (w == 0) {
                         try {
                             Intent li = c.getPackageManager().getLaunchIntentForPackage(pkg);
-                            if (li != null) c.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            if (li != null) {
+                                NotifArt.noteLaunch(li);
+                                c.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            }
                         } catch (Throwable ignored) { }
                     } else if (w == 1) {
                         boolean nowFav = HanThemeWorkshop.toggleFavoriteApp(c, pkg);
@@ -1023,16 +1029,159 @@ public final class HanSystemSheets {
                 if (act != null) act.onOpenAvatarMenu();
             }
         });
-        addNavChip(c, r2, "完整对话 / API 设置", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
+        addNavChip(c, r2, "大模型与语音 API 配置", sheet.px(8), sheet.px(46), light, new View.OnClickListener() {
             public void onClick(View v) {
-                sheet.dismiss();
-                if (act != null) act.onOpenDshGoPanel();
+                openAiApiConfigSheet(c, light, act, refresh);
             }
         });
         LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(-1, -2);
         r2lp.topMargin = sheet.px(8);
         vCard.addView(r2, r2lp);
+
+        LinearLayout r3 = new LinearLayout(c);
+        addNavChip(c, r3, "打开 DSHGO 对话面板", 0, sheet.px(44), light, new View.OnClickListener() {
+            public void onClick(View v) {
+                sheet.dismiss();
+                if (act != null) act.onOpenDshGoPanel();
+            }
+        });
+        LinearLayout.LayoutParams r3lp = new LinearLayout.LayoutParams(-1, -2);
+        r3lp.topMargin = sheet.px(8);
+        vCard.addView(r3, r3lp);
         sheet.addSection(vCard, 0);
+    }
+
+    /** Native HanModalSheet for configuring LLM provider, API key, StepAudio 3 key & voice (P1 #7). */
+    private static void openAiApiConfigSheet(final Context c, final boolean light, final Actions act, final Runnable refresh) {
+        final HanModalSheet sheet = new HanModalSheet(c, "大模型与 StepAudio 3 配置",
+            "配置对话模型渠道、API Key 与实时语音音色", light, 0.78f, 0.84f);
+        final DshGoProviders.Config cfg = DshGoProviders.loadConfig(c);
+        final String[] selMode = {cfg.mode != null ? cfg.mode : DshGoProviders.MODE_OFFLINE};
+        final String[] selProv = {cfg.providerId != null ? cfg.providerId : "deepseek"};
+        final String[] selVoice = {cfg.realtimeVoice != null && cfg.realtimeVoice.length() > 0
+            ? cfg.realtimeVoice : DshGoProviders.DEFAULT_REALTIME_VOICE};
+
+        final EditText baseEt = styledInput(c, sheet, light, "API Base URL（留空使用渠道默认）", cfg.baseUrl, false);
+        final EditText modelEt = styledInput(c, sheet, light, "模型名称（如 deepseek-chat / qwen-plus）", cfg.model, false);
+        final EditText keyEt = styledInput(c, sheet, light, "LLM API Key（sk-...）", cfg.apiKey, true);
+        final EditText rtKeyEt = styledInput(c, sheet, light, "StepAudio 3 Realtime API Key（可选）", cfg.realtimeApiKey, true);
+
+        final Runnable[] renderRef = new Runnable[1];
+        final Runnable render = new Runnable() {
+            public void run() {
+                sheet.getBody().removeAllViews();
+
+                LinearLayout mCard = sheet.sectionCard("1. 对话后端模式");
+                LinearLayout mRow = new LinearLayout(c);
+                final String[] mIds = {DshGoProviders.MODE_OFFLINE, DshGoProviders.MODE_EMBEDDED, DshGoProviders.MODE_REMOTE};
+                final String[] mLbls = {"离线快捷（免密钥）", "直连云端大模型", "远程 DSH-Go 主机"};
+                for (int i = 0; i < mIds.length; i++) {
+                    final String mid = mIds[i];
+                    addToggleBtn(c, mRow, mLbls[i], mid.equals(selMode[0]), light, sheet.px(44), i == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
+                        public void onClick(View v) { selMode[0] = mid; renderRef[0].run(); }
+                    });
+                }
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+                mlp.topMargin = sheet.px(8);
+                mCard.addView(mRow, mlp);
+                sheet.addSection(mCard, 0);
+
+                LinearLayout pCard = sheet.sectionCard("2. 大模型渠道预设");
+                int cols = 3;
+                for (int i = 0; i < DshGoProviders.PRESETS.length; i += cols) {
+                    LinearLayout row = new LinearLayout(c);
+                    for (int j = 0; j < cols; j++) {
+                        int idx = i + j;
+                        if (idx >= DshGoProviders.PRESETS.length) {
+                            row.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
+                            continue;
+                        }
+                        final String[] pr = DshGoProviders.PRESETS[idx];
+                        addToggleBtn(c, row, pr[1], pr[0].equals(selProv[0]), light, sheet.px(42), j == 0 ? 0 : sheet.px(6), new View.OnClickListener() {
+                            public void onClick(View v) {
+                                selProv[0] = pr[0];
+                                if (pr[2].length() > 0) baseEt.setText(pr[2]);
+                                if (pr[3].length() > 0) modelEt.setText(pr[3]);
+                                renderRef[0].run();
+                            }
+                        });
+                    }
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.topMargin = sheet.px(6);
+                    pCard.addView(row, rlp);
+                }
+                sheet.addSection(pCard, 12);
+
+                LinearLayout kCard = sheet.sectionCard("3. 接口地址、模型与密钥");
+                attachSingleParent(kCard, baseEt, sheet.px(44), sheet.px(8));
+                attachSingleParent(kCard, modelEt, sheet.px(44), sheet.px(8));
+                attachSingleParent(kCard, keyEt, sheet.px(44), sheet.px(8));
+                attachSingleParent(kCard, rtKeyEt, sheet.px(44), sheet.px(8));
+                sheet.addSection(kCard, 12);
+
+                LinearLayout vCard2 = sheet.sectionCard("4. StepAudio 3 实时语音音色");
+                for (int i = 0; i < DshGoProviders.STEPFUN_VOICES.length; i += 2) {
+                    LinearLayout row = new LinearLayout(c);
+                    for (int j = 0; j < 2 && (i + j) < DshGoProviders.STEPFUN_VOICES.length; j++) {
+                        final String[] vr = DshGoProviders.STEPFUN_VOICES[i + j];
+                        addToggleBtn(c, row, vr[1], vr[0].equals(selVoice[0]), light, sheet.px(42), j == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
+                            public void onClick(View v) { selVoice[0] = vr[0]; renderRef[0].run(); }
+                        });
+                    }
+                    LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+                    vlp.topMargin = sheet.px(6);
+                    vCard2.addView(row, vlp);
+                }
+                sheet.addSection(vCard2, 12);
+
+                TextView save = HanModalSheet.pill(c, "保存模型与语音配置", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+                save.setMinimumHeight(sheet.px(48));
+                save.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        DshGoProviders.Config nc = DshGoProviders.loadConfig(c);
+                        nc.mode = selMode[0];
+                        nc.providerId = selProv[0];
+                        nc.baseUrl = baseEt.getText().toString().trim();
+                        nc.model = modelEt.getText().toString().trim();
+                        nc.apiKey = keyEt.getText().toString().trim();
+                        nc.realtimeApiKey = rtKeyEt.getText().toString().trim();
+                        nc.realtimeVoice = selVoice[0];
+                        DshGoProviders.saveConfig(c, nc);
+                        DshGoService.reloadConfig(c);
+                        if (act != null) act.onReloadVoiceSettings();
+                        toast(c, "已保存模型与 StepAudio 3 语音配置");
+                        sheet.dismiss();
+                        if (refresh != null) refresh.run();
+                    }
+                });
+                sheet.addSection(save, 14);
+            }
+        };
+        renderRef[0] = render;
+        render.run();
+        sheet.show();
+    }
+
+    private static EditText styledInput(Context c, HanModalSheet sheet, boolean light, String hint, String value, boolean secret) {
+        EditText et = new EditText(c);
+        et.setSingleLine(true);
+        et.setHint(hint);
+        et.setHintTextColor(HanDesignTokens.textMuted(light));
+        et.setTextColor(HanDesignTokens.textPrimary(light));
+        if (secret) et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (value != null && value.length() > 0) et.setText(value);
+        et.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        et.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        return et;
+    }
+
+    private static void attachSingleParent(LinearLayout parent, View child, int heightPx, int topMarginPx) {
+        if (child.getParent() instanceof LinearLayout) {
+            ((LinearLayout) child.getParent()).removeView(child);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, heightPx);
+        lp.topMargin = topMarginPx;
+        parent.addView(child, lp);
     }
 
     private static void buildHudBlindSpotTab(final Context c, HanModalSheet sheet, final boolean light, final Actions act, final Runnable refresh) {
@@ -1427,6 +1576,79 @@ public final class HanSystemSheets {
         sblp.topMargin = sheet.px(10);
         dCard.addView(scanBtn, sblp);
         sheet.addSection(dCard, 12);
+
+        // Sentry Webhook configuration (replaces legacy Main settings entry)
+        SharedPreferences sp = HanPrefs.open(c);
+        String whUrl = sp != null ? sp.getString(BydSentryTelemetry.PREF_WEBHOOK_URL, "") : "";
+        String whType = sp != null ? sp.getString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, "wecom") : "wecom";
+        LinearLayout wCard = sheet.sectionCard("驻车哨兵与 12V 告警推送（Webhook）");
+        addInfoText(c, wCard, (whUrl != null && whUrl.length() > 0)
+            ? ("当前通道：" + whType + " · 已配置安全地址（公网仅允许 HTTPS）")
+            : "未配置 Webhook 地址（可推送企业微信 / 飞书 / 钉钉 / 局域网 Home Assistant）", light, sheet.px(8));
+        LinearLayout wr = new LinearLayout(c);
+        addNavChip(c, wr, "配置 Webhook 地址", 0, sheet.px(46), light, new View.OnClickListener() {
+            public void onClick(View v) { openWebhookSheet(c, light, refresh); }
+        });
+        LinearLayout.LayoutParams wrlp = new LinearLayout.LayoutParams(-1, -2);
+        wrlp.topMargin = sheet.px(10);
+        wCard.addView(wr, wrlp);
+        sheet.addSection(wCard, 12);
+    }
+
+    private static void openWebhookSheet(final Context c, final boolean light, final Runnable refresh) {
+        final HanModalSheet sheet = new HanModalSheet(c, "配置哨兵推送 Webhook",
+            "公网强制 HTTPS，HTTP 仅限 RFC1918 内网", light, 0.62f, 0.58f);
+        final SharedPreferences sp = HanPrefs.open(c);
+        String curUrl = sp != null ? sp.getString(BydSentryTelemetry.PREF_WEBHOOK_URL, "") : "";
+        final String[] selType = {sp != null ? sp.getString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, "wecom") : "wecom"};
+        final EditText urlEt = styledInput(c, sheet, light, "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...", curUrl, false);
+
+        final Runnable[] renderRef = new Runnable[1];
+        final Runnable render = new Runnable() {
+            public void run() {
+                sheet.getBody().removeAllViews();
+                LinearLayout tCard = sheet.sectionCard("推送平台类型");
+                LinearLayout tRow = new LinearLayout(c);
+                final String[] ids = {"wecom", "feishu", "dingtalk", "ha"};
+                final String[] lbls = {"企业微信", "飞书", "钉钉", "Home Assistant"};
+                for (int i = 0; i < ids.length; i++) {
+                    final String id = ids[i];
+                    addToggleBtn(c, tRow, lbls[i], id.equals(selType[0]), light, sheet.px(42), i == 0 ? 0 : sheet.px(6), new View.OnClickListener() {
+                        public void onClick(View v) { selType[0] = id; renderRef[0].run(); }
+                    });
+                }
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+                tlp.topMargin = sheet.px(8);
+                tCard.addView(tRow, tlp);
+                attachSingleParent(tCard, urlEt, sheet.px(46), sheet.px(10));
+                sheet.addSection(tCard, 0);
+
+                TextView save = HanModalSheet.pill(c, "校验并保存 Webhook", HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+                save.setMinimumHeight(sheet.px(48));
+                save.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String u = urlEt.getText().toString().trim();
+                        if (u.length() > 0 && !BydSentryTelemetry.isAllowedWebhookUrl(u)) {
+                            toast(c, "URL 未通过 SSRF 安全校验（公网须 HTTPS，禁止回环地址）");
+                            return;
+                        }
+                        SharedPreferences.Editor ed = HanPrefs.edit(c);
+                        if (ed != null) {
+                            ed.putString(BydSentryTelemetry.PREF_WEBHOOK_URL, u);
+                            ed.putString(BydSentryTelemetry.PREF_WEBHOOK_TYPE, selType[0]);
+                            ed.apply();
+                        }
+                        toast(c, u.length() > 0 ? "已保存哨兵 Webhook 配置" : "已清空 Webhook 配置");
+                        sheet.dismiss();
+                        if (refresh != null) refresh.run();
+                    }
+                });
+                sheet.addSection(save, 14);
+            }
+        };
+        renderRef[0] = render;
+        render.run();
+        sheet.show();
     }
 
     /** Native HanModalSheet replacing legacy AlertDialog tariff editor. */

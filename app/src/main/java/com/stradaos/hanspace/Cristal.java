@@ -76,6 +76,7 @@ final class Cristal {
         private final float s;
         private final int fallback;
         private int seq = -1;
+        private int backdropVersion = 0;
         private long cost = 8;
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
@@ -110,7 +111,23 @@ final class Cristal {
             }
         }
 
-        void add(Glass g) { if (!glasses.contains(g)) glasses.add(g); }
+        void add(Glass g) { if (g != null && !glasses.contains(g)) glasses.add(g); }
+        void remove(Glass g) { glasses.remove(g); }
+
+        /** Notifies snapshot blur stage that wallpaper / theme / visibility backdrop changed (P1 #4). */
+        void invalidateBackdrop() {
+            backdropVersion++;
+            seq = -1;
+            if (!live && attached) {
+                post(new Runnable() {
+                    public void run() {
+                        try { if (!live && attached && isShown()) take(true); }
+                        catch (Throwable ignored) { }
+                    }
+                });
+            }
+            invalidate();
+        }
 
         void kids(Canvas c) { super.dispatchDraw(c); }
 
@@ -129,8 +146,8 @@ final class Cristal {
                     }
                     return;
                 } catch (Throwable e) {
-                    Guard.log("Cristal: live blur fallback: " + e);
-                    node = null;
+                    Guard.log("Cristal: live blur fallback to snapshot: " + e);
+                    setLiveBlur(false);
                 }
             }
             super.dispatchDraw(c);
@@ -169,8 +186,10 @@ final class Cristal {
                 if (getChildAt(i) instanceof LiveMapView) map = (LiveMapView) getChildAt(i);
             }
             boolean seen = map != null && map.getVisibility() == VISIBLE;
-            int now = seen ? map.drawSeq : -2;
-            if (!force && photo != null && now == seq) return;
+            // When wallpaper is visible (map GONE), track backdropVersion AND allow periodic refresh for live animated wallpapers
+            int now = seen ? map.drawSeq : (-1000 - backdropVersion);
+            boolean wallpaperDynamic = !seen && isWallpaperAnimated();
+            if (!force && !wallpaperDynamic && photo != null && now == seq) return;
             long t0 = SystemClock.uptimeMillis();
             int bw = Math.max(16, w / Q), bh = Math.max(16, h / Q);
             Bitmap raw = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
@@ -193,6 +212,17 @@ final class Cristal {
             long dt = SystemClock.uptimeMillis() - t0;
             cost = (cost * 3 + dt) / 4;
             for (int i = 0; i < glasses.size(); i++) glasses.get(i).invalidate();
+        }
+
+        private boolean isWallpaperAnimated() {
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v instanceof HanWallpaperView && v.getVisibility() == VISIBLE) {
+                    String m = ((HanWallpaperView) v).getMode();
+                    return m != null && !m.startsWith("mirage:");
+                }
+            }
+            return false;
         }
 
         String info() { return live ? "RenderEffect 实时" : "快照模糊 每 " + every() + " ms (" + cost + " ms)"; }
@@ -248,6 +278,19 @@ final class Cristal {
             node = null;
             shaderOf = null;
             pBack.setShader(null);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (stage != null) stage.add(this);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (stage != null) stage.remove(this);
+            resetBlurCache();
+            super.onDetachedFromWindow();
         }
 
         Glass flat() { shadow = false; return this; }
@@ -328,15 +371,17 @@ final class Cristal {
             float dx = lb[0] - la[0], dy = lb[1] - la[1];
             if (stage.isLiveBlur() && c.isHardwareAccelerated()) {
                 if (stage.node() == null) return false;
+                c.save();
                 try {
-                    c.save();
                     c.clipPath(clip);
                     node = CristalLive.glass(c, node, stage.node(), dx, dy, w, h, k, s, light);
-                    c.restore();
                     return true;
                 } catch (Throwable e) {
                     Guard.log("Cristal: glass live blur fallback: " + e);
+                    stage.setLiveBlur(false);
                     return false;
+                } finally {
+                    c.restore();
                 }
             }
             Bitmap b = stage.photo();

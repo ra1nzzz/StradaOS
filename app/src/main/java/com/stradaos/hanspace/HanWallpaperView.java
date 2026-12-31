@@ -53,6 +53,15 @@ public class HanWallpaperView extends FrameLayout {
     private int ambientColor = HanSpace.CYAN;
     private boolean released = false;
     private int lastW = 0, lastH = 0;
+    private Runnable onBackdropUpdated;
+
+    public void setOnBackdropUpdatedListener(Runnable listener) {
+        this.onBackdropUpdated = listener;
+    }
+
+    private void notifyBackdropUpdated() {
+        if (onBackdropUpdated != null && !released) onBackdropUpdated.run();
+    }
 
     public HanWallpaperView(Context c) {
         super(c);
@@ -251,6 +260,7 @@ public class HanWallpaperView extends FrameLayout {
                         if (released || !("mirage:" + id).equals(mode)) return;
                         if (result != null && !result.isRecycled()) {
                             staticView.setImageBitmap(result);
+                            notifyBackdropUpdated();
                         } else {
                             setMode(MODE_LIVE_OCEAN);
                         }

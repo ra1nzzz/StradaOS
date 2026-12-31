@@ -27,6 +27,7 @@ public class MediaWatcher {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private MediaSessionManager msm;
     private MediaController current;
+    private volatile boolean stopped;
     private final List<MediaController> all = new ArrayList<MediaController>();
     private final List<MediaController.Callback> allCb = new ArrayList<MediaController.Callback>();
 
@@ -64,6 +65,7 @@ public class MediaWatcher {
     }
 
     public boolean start() {
+        stopped = false;
         try {
             msm = (MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
             if (msm == null) return false;
@@ -78,6 +80,8 @@ public class MediaWatcher {
     }
 
     public void stop() {
+        stopped = true;
+        ui.removeCallbacksAndMessages(null);
         try { if (msm != null) msm.removeOnActiveSessionsChangedListener(sessions); } catch (Throwable ignored) { }
         if (current != null) try { current.unregisterCallback(cb); } catch (Throwable ignored) { }
         current = null;
@@ -162,6 +166,7 @@ public class MediaWatcher {
         };
 
     private void pick(List<MediaController> list) {
+        if (stopped) return;
         watchAll(list);
         MediaController best = null;
         if (list != null) {
@@ -180,12 +185,13 @@ public class MediaWatcher {
     }
 
     private final MediaController.Callback cb = new MediaController.Callback() {
-        @Override public void onMetadataChanged(MediaMetadata m) { emit(); }
-        @Override public void onPlaybackStateChanged(PlaybackState s) { emit(); }
-        @Override public void onSessionDestroyed() { start(); }
+        @Override public void onMetadataChanged(MediaMetadata m) { if (!stopped) emit(); }
+        @Override public void onPlaybackStateChanged(PlaybackState s) { if (!stopped) emit(); }
+        @Override public void onSessionDestroyed() { if (!stopped) start(); }
     };
 
     private void emit() {
+        if (stopped) return;
         final NowPlaying.Track t = new NowPlaying.Track();
         t.origin = "ms";
         if (current == null) {
