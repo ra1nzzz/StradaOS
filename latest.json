@@ -1,0 +1,19 @@
+{
+  "versionCode": 106,
+  "versionName": "4.3.0",
+  "publishedAt": "2026-12-31T12:19:00Z",
+  "apkName": "HanSpace-4.3.0.apk",
+  "apkUrl": "https://raw.githubusercontent.com/ra1nzzz/StradaOS/release-assets/HanSpace-4.3.0.apk",
+  "jsdelivrUrl": "https://fastly.jsdelivr.net/gh/ra1nzzz/StradaOS@release-assets/HanSpace-4.3.0.apk",
+  "sizeBytes": 3221837,
+  "sha256": "7a350dd3470ef9f922afd94e7b987f8024c1bf7dd65370e3902b2ffdd3348d01",
+  "changelog": [
+    "修复 HOME 键在布丁桌面（com.sfcar.launcher）与比亚迪原厂桌面并存时不返回汉Space（双通道 homekey 广播 + 全包窗口识别 + Android 10/Shizuku 兜底）",
+    "修复高德/比亚迪地图导航后 TBT 信息不回传桌面（保留外部 HUD、onResume 主动发 10030 拉取、自动合成剩余里程与时间、新增通知栏导航兜底）",
+    "修复比亚迪汉 DM-i DiLink 4.0 空调调温汇报 OK 实际未生效（动态反射原车固件 FeatureIds + 写入前确认开空调 + 实车读回校验）",
+    "修复「播放/下一首」失败与网易云音乐歌名/歌词不同步（4 层媒体键链路 + NotificationListener + dumpsys 兜底 + 在线歌词检索）",
+    "修复关闭实时语音后「你好大肥鱼」无法唤醒（DiLink 无 GMS 环境下启用本地 VAD + StepAudio 2.5 ASR 唤醒待命）",
+    "修复 StepAudio 3 实时语音 no ongoing 报错、多重回复与车机外放自问自答回声（严格播报防回声闭麦 + 文本回声过滤）",
+    "新增「车机功能 + DSHGO」统一模式与 24 号远程 DSH-Go 委派工具、免重输加密配置保险库、内置 10 套 GitHub 镜像加速 OTA 更新"
+  ]
+}
