@@ -426,29 +426,51 @@ public class WhaleGirlAvatarView extends View {
         }
     }
 
+    private final Path waistClipPath = new Path();
+    private final Paint bokehPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     private void drawTranslucentAura(Canvas c, int w, int h, WhaleAvatarEngine.FrameState fs) {
-        if (auraShader == null || auraShaderAccent != ambientAccent || auraShaderW != w || auraShaderH != h) {
-            auraShaderAccent = ambientAccent;
+        int coolAccent = HanSpace.SAPPHIRE;
+        if (auraShader == null || auraShaderAccent != coolAccent || auraShaderW != w || auraShaderH != h) {
+            auraShaderAccent = coolAccent;
             auraShaderW = w;
             auraShaderH = h;
             float cx = w * 0.5f;
-            float cy = h * 0.44f;
-            float rad = Math.min(w, h) * 0.56f;
+            float cy = h * 0.48f;
+            float rad = Math.max(w, h) * 0.58f;
             auraShader = new RadialGradient(
                 cx, cy, Math.max(1f, rad),
-                new int[]{withAlpha(ambientAccent, 0x3D), withAlpha(0xFF7CE0FF, 0x1C), 0x00000000},
+                new int[]{withAlpha(coolAccent, 0x38), withAlpha(0xFF7CE0FF, 0x1A), 0x00000000},
                 new float[]{0.0f, 0.55f, 1.0f},
                 Shader.TileMode.CLAMP
             );
         }
-        float scale = 0.94f + fs.auraPulse * 0.08f + fs.voiceEnergy * 0.16f;
-        int alpha = Math.round(255f * clamp(0.65f + fs.voiceEnergy * 0.35f, 0.5f, 1.0f));
+        float scale = 0.96f + fs.auraPulse * 0.06f + fs.voiceEnergy * 0.14f;
+        int alpha = Math.round(255f * clamp(0.70f + fs.voiceEnergy * 0.30f, 0.55f, 1.0f));
         auraPaint.setShader(auraShader);
         auraPaint.setAlpha(alpha);
         c.save();
-        c.scale(scale, scale, w * 0.5f, h * 0.44f);
+        c.scale(scale, scale, w * 0.5f, h * 0.48f);
         c.drawRect(0f, 0f, w, h, auraPaint);
         c.restore();
+
+        // Dreamy out-of-focus blue bokeh lights behind the whale-girl (Concept A depth-of-field)
+        float t = fs.timeSec;
+        drawBokehOrb(c, w * 0.14f, h * 0.44f + (float) Math.sin(t * 0.8) * h * 0.015f, w * 0.11f, 0xFF6CD8FF, 0.20f);
+        drawBokehOrb(c, w * 0.86f, h * 0.48f + (float) Math.cos(t * 0.7) * h * 0.018f, w * 0.13f, 0xFF4CA8FF, 0.22f);
+        drawBokehOrb(c, w * 0.20f, h * 0.68f + (float) Math.cos(t * 0.9 + 1.0) * h * 0.012f, w * 0.08f, 0xFF9CEEFF, 0.18f);
+        drawBokehOrb(c, w * 0.82f, h * 0.72f + (float) Math.sin(t * 0.6 + 2.0) * h * 0.012f, w * 0.09f, 0xFF56C8FF, 0.20f);
+        drawBokehOrb(c, w * 0.74f, h * 0.24f + (float) Math.sin(t * 0.5) * h * 0.010f, w * 0.06f, 0xFF8CE8FF, 0.14f);
+    }
+
+    private void drawBokehOrb(Canvas c, float cx, float cy, float r, int rgb, float alpha) {
+        if (r <= 1f) return;
+        int a = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
+        bokehPaint.setStyle(Paint.Style.FILL);
+        bokehPaint.setColor(withAlpha(rgb, a / 2));
+        c.drawCircle(cx, cy, r, bokehPaint);
+        bokehPaint.setColor(withAlpha(rgb, a));
+        c.drawCircle(cx, cy, r * 0.56f, bokehPaint);
     }
 
     // ───────────────────────── 模式 1：像素对齐立绘 + 网格形变 ─────────────────────────
@@ -467,43 +489,60 @@ public class WhaleGirlAvatarView extends View {
                                   WhaleAvatarEngine.FrameState fs) {
         float bw = Math.max(1f, base.getWidth());
         float bh = Math.max(1f, base.getHeight());
-        float scale = Math.min(w / bw, h / bh);
+        // Crop outer transparent padding so whale-girl fills ~96% card width like Concept A
+        float scale = Math.min((w * 1.08f) / bw, (h * 1.04f) / bh);
         float dstW = bw * scale;
         float dstH = bh * scale;
         float dstL = (w - dstW) * 0.5f;
-        // 底部齐平贴合波形边界，顶部留给呆毛和气泡
-        float dstT = h - dstH;
+        // Seat portrait flush into the bottom curved wave cradle
+        float dstT = h - dstH + h * 0.015f;
 
         WhaleMeshDeformer.buildDeformedVerts(meshVerts, dstL, dstT, dstW, dstH, fs, tapBounce);
+
+        int save = c.save();
+        if (Build.VERSION.SDK_INT >= 18) {
+            float bow = Math.max(8f, h * 0.095f);
+            float rimY = h - bow;
+            waistClipPath.reset();
+            waistClipPath.moveTo(0f, 0f);
+            waistClipPath.lineTo(w, 0f);
+            waistClipPath.lineTo(w, rimY);
+            waistClipPath.quadTo(w * 0.5f, h + bow * 0.45f, 0f, rimY);
+            waistClipPath.close();
+            try {
+                c.clipPath(waistClipPath);
+            } catch (Throwable ignored) { }
+        }
 
         bmpPaint.setAlpha(255);
         c.drawBitmapMesh(base, WhaleMeshDeformer.MESH_COLS, WhaleMeshDeformer.MESH_ROWS,
             meshVerts, 0, null, 0, bmpPaint);
 
-        if (overlays == null) return;
+        if (overlays != null) {
+            // 1) 表情层（happy / shy）使用完全一致的网格顶点，锐利无重影
+            if (overlays.expression == WhaleAvatarEngine.ExpressionKind.SHY_TSUNDERE && isUsable(bmpShy)) {
+                int a = Math.round(255f * clamp(overlays.blush, 0.55f, 1.0f));
+                drawOverlayMesh(c, bmpShy, a);
+            } else if (overlays.expression == WhaleAvatarEngine.ExpressionKind.HAPPY && isUsable(bmpHappy)) {
+                drawOverlayMesh(c, bmpHappy, 255);
+            } else if (overlays.expression == WhaleAvatarEngine.ExpressionKind.SMILE && isUsable(bmpHappy)) {
+                int a = Math.round(255f * clamp(overlays.smile * 0.75f, 0.25f, 0.85f));
+                drawOverlayMesh(c, bmpHappy, a);
+            }
 
-        // 1) 表情层（happy / shy）使用完全一致的网格顶点，锐利无重影
-        if (overlays.expression == WhaleAvatarEngine.ExpressionKind.SHY_TSUNDERE && isUsable(bmpShy)) {
-            int a = Math.round(255f * clamp(overlays.blush, 0.55f, 1.0f));
-            drawOverlayMesh(c, bmpShy, a);
-        } else if (overlays.expression == WhaleAvatarEngine.ExpressionKind.HAPPY && isUsable(bmpHappy)) {
-            drawOverlayMesh(c, bmpHappy, 255);
-        } else if (overlays.expression == WhaleAvatarEngine.ExpressionKind.SMILE && isUsable(bmpHappy)) {
-            int a = Math.round(255f * clamp(overlays.smile * 0.75f, 0.25f, 0.85f));
-            drawOverlayMesh(c, bmpHappy, a);
-        }
+            // 2) 口型层（talk）：双唇闭合音 b/p/m 时强制压闭
+            if (overlays.mouthOpen > 0.08f && overlays.mouthPinch <= 0.45f && isUsable(bmpTalk)) {
+                int a = Math.round(255f * clamp((overlays.mouthOpen - 0.05f) * 1.45f, 0f, 1f));
+                drawOverlayMesh(c, bmpTalk, a);
+            }
 
-        // 2) 口型层（talk）：双唇闭合音 b/p/m 时强制压闭
-        if (overlays.mouthOpen > 0.08f && overlays.mouthPinch <= 0.45f && isUsable(bmpTalk)) {
-            int a = Math.round(255f * clamp((overlays.mouthOpen - 0.05f) * 1.45f, 0f, 1f));
-            drawOverlayMesh(c, bmpTalk, a);
+            // 3) 眨眼层（blink）
+            if (overlays.blinkClose > 0.12f && isUsable(bmpBlink)) {
+                int a = Math.round(255f * clamp(overlays.blinkClose, 0f, 1f));
+                drawOverlayMesh(c, bmpBlink, a);
+            }
         }
-
-        // 3) 眨眼层（blink）
-        if (overlays.blinkClose > 0.12f && isUsable(bmpBlink)) {
-            int a = Math.round(255f * clamp(overlays.blinkClose, 0f, 1f));
-            drawOverlayMesh(c, bmpBlink, a);
-        }
+        c.restoreToCount(save);
     }
 
     private void drawOverlayMesh(Canvas c, Bitmap overlay, int alpha) {

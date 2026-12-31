@@ -23,22 +23,25 @@ final class HanSpace {
     static final int SAPPHIRE = 0xFF38BDF8;
     static final int ORB_BLUE = 0xFF3B82F6;
     static final int INDIGO = 0xFF283593;
+    static final int AC_COOL = 0xFF55B4FF;
+    static final int AC_WARM = 0xFFFF7A7A;
 
-    static int base(boolean light) { return light ? 0xFFEEF4FC : 0xFF050A16; }
-    static int glass(boolean light) { return light ? 0xD8FFFFFF : 0xCC0D172C; }
-    static int glassVeil(boolean light) { return light ? 0xB8FFFFFF : 0xA60E1729; }
-    static int glassRim(boolean light) { return light ? 0x33102247 : 0x28FFFFFF; }
-    static int glassEdge(boolean light) { return light ? 0x220F235E : 0x3372C9FF; }
-    static int pill(boolean light) { return light ? 0xD8F2F7FF : 0xE60B1426; }
-    static int pillEdge(boolean light) { return light ? 0x302C5CE6 : 0x3360D5FF; }
-    static int pillIcon(boolean light) { return light ? 0xFF102247 : 0xFFE6F1FF; }
+    static int base(boolean light) { return light ? 0xFFEEF4FC : 0xFF0E1A2C; }
+    static int glass(boolean light) { return light ? 0xD8FFFFFF : 0xC4233246; }
+    static int glassVeil(boolean light) { return light ? 0xB8FFFFFF : 0xA4223246; }
+    static int dockVeil(boolean light) { return light ? 0xCCF4F8FF : 0xB8243548; }
+    static int glassRim(boolean light) { return light ? 0x33102247 : 0x429CC8F5; }
+    static int glassEdge(boolean light) { return light ? 0x220F235E : 0x4D88C8FF; }
+    static int pill(boolean light) { return light ? 0xD8F2F7FF : 0xCC18263A; }
+    static int pillEdge(boolean light) { return light ? 0x302C5CE6 : 0x4488C8FF; }
+    static int pillIcon(boolean light) { return light ? 0xFF102247 : 0xFFEAF3FF; }
     static int soft(boolean light) { return light ? 0x1815368A : 0x2460D5FF; }
     static float mapAlpha(boolean light) { return light ? 0.94f : 0.92f; }
     static boolean grain(boolean light) { return !light; }
 
-    static int textPrimary(boolean light) { return light ? 0xFF0E1D3B : 0xFFF2F7FF; }
-    static int textSecondary(boolean light) { return light ? 0xFF445980 : 0xFF9CB4D8; }
-    static int textMuted(boolean light) { return light ? 0xFF6F84A8 : 0xFF6D86AE; }
+    static int textPrimary(boolean light) { return light ? 0xFF0E1D3B : 0xFFF4F8FF; }
+    static int textSecondary(boolean light) { return light ? 0xFF445980 : 0xFFA4BCD8; }
+    static int textMuted(boolean light) { return light ? 0xFF6F84A8 : 0xFF7B94B8; }
 
     static void paint(Canvas c, int w, int h, boolean light, int accent) {
         if (c == null || w <= 0 || h <= 0) return;

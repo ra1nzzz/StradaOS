@@ -86,14 +86,9 @@ public class HanMapCard extends FrameLayout {
     private void buildOverlays(Cristal.Stage stage) {
         Context c = getContext();
 
-        // ── Top-Center Floating Turn HUD / Search Card + Quick Dest Pills ──
-        LinearLayout topStack = new LinearLayout(c);
-        topStack.setOrientation(LinearLayout.VERTICAL);
-        topStack.setGravity(Gravity.CENTER_HORIZONTAL);
-        topStack.setClickable(false);
-
+        // ── Top-Center Single Floating Turn HUD / Search Card (Concept A pure unobstructed corridor) ──
         hudCardWrap = stage != null
-            ? new Cristal.Glass(c, k, 24f, light, HanSpace.glassVeil(light), stage)
+            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage).softRim()
             : new FrameLayout(c);
         hudCardWrap.setClickable(true);
         hudCardWrap.setOnClickListener(new OnClickListener() {
@@ -105,11 +100,11 @@ public class HanMapCard extends FrameLayout {
         hudRow = new LinearLayout(c);
         hudRow.setOrientation(LinearLayout.HORIZONTAL);
         hudRow.setGravity(Gravity.CENTER_VERTICAL);
-        hudRow.setPadding(px(16), px(12), px(16), px(12));
+        hudRow.setPadding(px(18), px(12), px(18), px(12));
 
         hudArrowIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.ARROW_STRAIGHT, 0xFFFFFFFF);
-        hudArrowIc.setStrokeDp(2.4f);
-        hudRow.addView(hudArrowIc, new LinearLayout.LayoutParams(px(34), px(34)));
+        hudArrowIc.setStrokeDp(2.5f);
+        hudRow.addView(hudArrowIc, new LinearLayout.LayoutParams(px(36), px(36)));
 
         hudTextCol = new LinearLayout(c);
         hudTextCol.setOrientation(LinearLayout.VERTICAL);
@@ -118,14 +113,14 @@ public class HanMapCard extends FrameLayout {
         hudStreetTv = tv("", 13, 0xEEFFFFFF, true);
         hudStreetTv.setSingleLine(true);
         hudStreetTv.setEllipsize(TextUtils.TruncateAt.END);
-        hudEtaTv = tv("", 11, 0xCCBFD4F2, false);
+        hudEtaTv = tv("", 10.5f, 0xCCBFD4F2, false);
         hudEtaTv.setSingleLine(true);
         hudEtaTv.setEllipsize(TextUtils.TruncateAt.END);
         hudTextCol.addView(hudDistTv);
         hudTextCol.addView(hudStreetTv, topMargin(2));
         hudTextCol.addView(hudEtaTv, topMargin(2));
         LinearLayout.LayoutParams txLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        txLp.leftMargin = px(12);
+        txLp.leftMargin = px(14);
         hudRow.addView(hudTextCol, txLp);
 
         speedLimitTv = tv("", 13, 0xFF1A1A1A, true);
@@ -136,7 +131,7 @@ public class HanMapCard extends FrameLayout {
         limBg.setColor(0xFFFFFFFF);
         limBg.setStroke(Math.max(2, px(2.5f)), 0xFFE53935);
         speedLimitTv.setBackground(limBg);
-        LinearLayout.LayoutParams limLp = new LinearLayout.LayoutParams(px(36), px(36));
+        LinearLayout.LayoutParams limLp = new LinearLayout.LayoutParams(px(34), px(34));
         limLp.leftMargin = px(10);
         hudRow.addView(speedLimitTv, limLp);
         hudRow.setVisibility(GONE);
@@ -145,11 +140,11 @@ public class HanMapCard extends FrameLayout {
         idleSearchPill = new LinearLayout(c);
         idleSearchPill.setOrientation(LinearLayout.HORIZONTAL);
         idleSearchPill.setGravity(Gravity.CENTER);
-        idleSearchPill.setPadding(px(18), px(10), px(18), px(10));
+        idleSearchPill.setPadding(px(18), px(9), px(20), px(9));
         searchIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.SEARCH, HanSpace.textPrimary(light));
-        searchIc.setStrokeDp(1.8f);
-        idleSearchPill.addView(searchIc, new LinearLayout.LayoutParams(px(17), px(17)));
-        searchTv = tv("搜索目的地 · 高德导航", 13, HanSpace.textPrimary(light), true);
+        searchIc.setStrokeDp(1.75f);
+        idleSearchPill.addView(searchIc, new LinearLayout.LayoutParams(px(15), px(15)));
+        searchTv = tv("搜索目的地 · 高德导航", 12.5f, HanSpace.textPrimary(light), true);
         searchTv.setSingleLine(true);
         searchTv.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(-2, -2);
@@ -157,61 +152,18 @@ public class HanMapCard extends FrameLayout {
         idleSearchPill.addView(searchTv, sLp);
         hudCardWrap.addView(idleSearchPill, new LayoutParams(-2, -2, Gravity.CENTER));
 
-        topStack.addView(hudCardWrap, new LinearLayout.LayoutParams(-2, -2));
-
-        quickDestRow = new LinearLayout(c);
-        quickDestRow.setOrientation(LinearLayout.HORIZONTAL);
-        quickDestRow.setGravity(Gravity.CENTER);
-        String[] qLabels = {"🏠 回家", "🏢 公司", "⚡ 快充"};
-        quickDestBtns = new TextView[qLabels.length];
-        for (int i = 0; i < qLabels.length; i++) {
-            final int idx = i;
-            TextView qb = tv(qLabels[i], 11, HanSpace.textPrimary(light), true);
-            qb.setGravity(Gravity.CENTER);
-            qb.setSingleLine(true);
-            qb.setPadding(px(12), px(6), px(12), px(6));
-            qb.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) { handleQuickDest(idx); }
-            });
-            quickDestBtns[i] = qb;
-            LinearLayout.LayoutParams qblp = new LinearLayout.LayoutParams(-2, px(30));
-            if (i > 0) qblp.leftMargin = px(6);
-            quickDestRow.addView(qb, qblp);
-        }
-        LinearLayout.LayoutParams qrlp = new LinearLayout.LayoutParams(-2, -2);
-        qrlp.topMargin = px(6);
-        topStack.addView(quickDestRow, qrlp);
-
         LayoutParams topLp = new LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        topLp.topMargin = px(8);
-        addView(topStack, topLp);
+        topLp.topMargin = px(4);
+        addView(hudCardWrap, topLp);
 
-        // ── Slim Right-Edge Floating Map Controls ──
-        rightCtrlCol = new LinearLayout(c);
-        rightCtrlCol.setOrientation(LinearLayout.VERTICAL);
-        rightCtrlCol.setGravity(Gravity.CENTER_HORIZONTAL);
-        String[] rLabels = {"+", "−", "⌖", retractedMode ? "还原" : "全屏", "高德"};
-        rightCtrlBtns = new TextView[rLabels.length];
-        for (int i = 0; i < rLabels.length; i++) {
-            final int idx = i;
-            TextView rb = tv(rLabels[i], i >= 3 ? 10.5f : 15f, HanSpace.textPrimary(light), true);
-            rb.setGravity(Gravity.CENTER);
-            rb.setSingleLine(true);
-            rb.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) { handleRightCtrl(idx); }
-            });
-            rightCtrlBtns[i] = rb;
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(px(38), px(34));
-            if (i > 0) rlp.topMargin = px(4);
-            rightCtrlCol.addView(rb, rlp);
-        }
-        LayoutParams rcLp = new LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
-        rcLp.rightMargin = px(8);
-        addView(rightCtrlCol, rcLp);
+        quickDestRow = null;
+        quickDestBtns = null;
+        rightCtrlCol = null;
+        rightCtrlBtns = null;
 
-        // ── Retracted-Mode Floating Controls Capsule (hidden until side cards retract) ──
+        // ── Retracted-Mode Floating Controls Capsule (hidden until side cards retract during map pan) ──
         retractedWrap = stage != null
-            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage)
+            ? new Cristal.Glass(c, k, 22f, light, HanSpace.glassVeil(light), stage).softRim()
             : new FrameLayout(c);
         retractedWrap.setClickable(true);
         retractedWrap.setVisibility(GONE);
@@ -295,14 +247,14 @@ public class HanMapCard extends FrameLayout {
             hudRow.setVisibility(VISIBLE);
             idleSearchPill.setVisibility(GONE);
             if (quickDestRow != null) quickDestRow.setVisibility(GONE);
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) hudCardWrap.getLayoutParams();
-            lp.width = Math.min(px(330), Math.max(px(230), getWidth() > 0 ? getWidth() - px(24) : px(280)));
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hudCardWrap.getLayoutParams();
+            lp.width = Math.min(px(320), Math.max(px(230), getWidth() > 0 ? getWidth() - px(24) : px(270)));
             hudCardWrap.setLayoutParams(lp);
         } else {
             hudRow.setVisibility(GONE);
             idleSearchPill.setVisibility(VISIBLE);
             if (quickDestRow != null) quickDestRow.setVisibility(VISIBLE);
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) hudCardWrap.getLayoutParams();
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hudCardWrap.getLayoutParams();
             lp.width = -2;
             hudCardWrap.setLayoutParams(lp);
         }

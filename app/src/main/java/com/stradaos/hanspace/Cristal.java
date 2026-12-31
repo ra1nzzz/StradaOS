@@ -193,7 +193,7 @@ final class Cristal {
 
     static ColorMatrixColorFilter vivid() {
         ColorMatrix m = new ColorMatrix();
-        m.setSaturation(1.8f);
+        m.setSaturation(Prem.hanspace() ? 1.15f : 1.8f);
         return new ColorMatrixColorFilter(m);
     }
 
@@ -210,6 +210,7 @@ final class Cristal {
         private final Stage stage;
         private int veil;
         private boolean shadow = true;
+        private boolean softRim = false;
         private Object node;
         private Bitmap shade;
         private int shadeW, shadeH;
@@ -243,6 +244,16 @@ final class Cristal {
         }
 
         Glass flat() { shadow = false; return this; }
+        Glass softRim() {
+            softRim = true;
+            pRim.setStrokeWidth(Math.max(1f, 0.95f * s));
+            pLine.setStrokeWidth(Math.max(0.8f, 0.65f * s));
+            pLine.setColor(light ? 0x70FFFFFF : 0x18B8DCFF);
+            gw = -1;
+            rimAt = Float.NaN;
+            invalidate();
+            return this;
+        }
         void setVeil(int v) { if (v != veil) { veil = v; invalidate(); } }
 
         private float rad() { return Math.min(radius, Math.min(getWidth(), getHeight()) / 2f); }
@@ -272,7 +283,8 @@ final class Cristal {
                 gw = w; gh = h;
                 rimAt = Float.NaN;
                 // brillo que entra por arriba a la izquierda y se apaga antes de la mitad
-                pGlow.setShader(new LinearGradient(0, 0, Math.min(w, h) * 0.35f, h * 0.5f, light ? 0x59FFFFFF : 0x2EFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+                int glowTop = softRim ? (light ? 0x44FFFFFF : 0x1CD8EEFF) : (light ? 0x59FFFFFF : 0x2EFFFFFF);
+                pGlow.setShader(new LinearGradient(0, 0, Math.min(w, h) * 0.35f, h * 0.5f, glowTop, 0x00FFFFFF, Shader.TileMode.CLAMP));
             }
             c.drawRoundRect(r, k, k, pGlow);
             float e = pLine.getStrokeWidth() / 2 + pRim.getStrokeWidth() * 0.6f;
@@ -294,9 +306,11 @@ final class Cristal {
             double a = Math.toRadians(118 + 44 * Math.max(-0.2f, Math.min(1.2f, at)));   // 118° a la izquierda … 162° a la derecha
             float vx = (float) Math.sin(a), vy = (float) -Math.cos(a), len = Math.abs(w * vx) + Math.abs(h * vy);
             float x0 = w / 2 - vx * len / 2, y0 = h / 2 - vy * len / 2;
+            int[] cols = softRim
+                ? new int[]{light ? 0xCCFFFFFF : 0x62B8DCFF, light ? 0x66FFFFFF : 0x288EC4F5, light ? 0x30FFFFFF : 0x12FFFFFF, light ? 0xAAFFFFFF : 0x449CC8F5}
+                : new int[]{light ? 0xFFFFFFFF : 0xE6FFFFFF, light ? 0x80FFFFFF : 0x30FFFFFF, light ? 0x40FFFFFF : 0x08FFFFFF, light ? 0xE6FFFFFF : 0x80FFFFFF};
             pRim.setShader(new LinearGradient(x0, y0, x0 + vx * len, y0 + vy * len,
-                new int[]{light ? 0xFFFFFFFF : 0xE6FFFFFF, light ? 0x80FFFFFF : 0x30FFFFFF, light ? 0x40FFFFFF : 0x08FFFFFF, light ? 0xE6FFFFFF : 0x80FFFFFF},
-                new float[]{0f, 0.28f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+                cols, new float[]{0f, 0.28f, 0.6f, 1f}, Shader.TileMode.CLAMP));
         }
 
         /** El mapa desenfocado detrás de la pieza. false si todavía no hay mapa. */

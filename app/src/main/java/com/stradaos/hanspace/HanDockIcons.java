@@ -111,15 +111,13 @@ public final class HanDockIcons {
             int h = getHeight() - getPaddingTop() - getPaddingBottom();
             if (w <= 0 || h <= 0) return;
 
-            float density = getResources().getDisplayMetrics() != null
-                ? getResources().getDisplayMetrics().density : 1f;
             float size = Math.min(w, h);
             float ox = getPaddingLeft() + (w - size) * 0.5f;
             float oy = getPaddingTop() + (h - size) * 0.5f;
             float s = size / 24f;
 
             stroke.setColor(color);
-            stroke.setStrokeWidth(Math.max(1.2f, strokeDp * density) / Math.max(0.25f, s));
+            stroke.setStrokeWidth(Math.max(1.1f, strokeDp));
             fill.setColor(color);
 
             int save = c.save();
@@ -411,7 +409,7 @@ public final class HanDockIcons {
         }
     }
 
-    // ───────────────────────── 发光语音球（底栏 44dp 核心） ─────────────────────────
+    // ───────────────────────── 发光流体蓝宝石语音球（底栏 44dp 核心） ─────────────────────────
 
     public static final class VoiceOrbView extends View {
         private float energy = 0f;
@@ -423,10 +421,11 @@ public final class HanDockIcons {
 
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path glyphPath = new Path();
+        private final Path clipCircle = new Path();
         private final RectF tmpRect = new RectF();
         private Shader orbShader;
         private Shader glowShader;
+        private Shader specShader;
         private int lastSize = -1;
         private int lastColor = -1;
 
@@ -453,8 +452,10 @@ public final class HanDockIcons {
         }
 
         public void setAccentColor(int color) {
-            if (this.accentColor != color) {
-                this.accentColor = color;
+            // Keep Concept A sapphire-cyan identity; ignore default legacy StradaOS red
+            int eff = (color == 0xFFFE3211 || (color & 0x00FFFFFF) == 0) ? 0xFF38BDF8 : (color | 0xFF000000);
+            if (this.accentColor != eff) {
+                this.accentColor = eff;
                 lastColor = -1;
                 invalidateCompat();
             }
@@ -462,9 +463,9 @@ public final class HanDockIcons {
 
         private int activePrimary() {
             if ("error".equals(state)) return 0xFFFF5A6E;
-            if ("realtime".equals(state) || "speaking".equals(state)) return 0xFF56D8FF;
-            if ("listening".equals(state)) return 0xFF38BDF8;
-            if ("thinking".equals(state)) return 0xFF818CF8;
+            if ("realtime".equals(state) || "speaking".equals(state)) return 0xFF66E2FF;
+            if ("listening".equals(state)) return 0xFF42CAFF;
+            if ("thinking".equals(state)) return 0xFF7B96FF;
             return accentColor;
         }
 
@@ -510,57 +511,87 @@ public final class HanDockIcons {
             float cy = h * 0.5f;
             int minDim = Math.min(w, h);
             int pri = activePrimary();
+            float baseR = minDim * 0.40f;
             if (orbShader == null || lastSize != minDim || lastColor != pri) {
                 lastSize = minDim;
                 lastColor = pri;
-                float r = minDim * 0.36f;
-                glowShader = new RadialGradient(cx, cy, minDim * 0.50f,
-                    new int[]{withAlpha(pri, 0x99), withAlpha(pri, 0x26), 0x00000000},
+                glowShader = new RadialGradient(cx, cy, minDim * 0.52f,
+                    new int[]{withAlpha(pri, 0x7A), withAlpha(pri, 0x22), 0x00000000},
+                    new float[]{0.0f, 0.62f, 1.0f}, Shader.TileMode.CLAMP);
+                orbShader = new RadialGradient(cx - baseR * 0.24f, cy - baseR * 0.24f, baseR * 1.42f,
+                    new int[]{0xFFD6F9FF, pri, 0xFF285CE0, 0xFF1A3284},
+                    new float[]{0.0f, 0.42f, 0.78f, 1.0f}, Shader.TileMode.CLAMP);
+                specShader = new RadialGradient(cx - baseR * 0.30f, cy - baseR * 0.34f, baseR * 0.68f,
+                    new int[]{0xA8FFFFFF, 0x30C8F4FF, 0x00FFFFFF},
                     new float[]{0.0f, 0.55f, 1.0f}, Shader.TileMode.CLAMP);
-                orbShader = new RadialGradient(cx - r * 0.25f, cy - r * 0.28f, r * 1.35f,
-                    new int[]{0xFFE6FAFF, pri, 0xFF1442A8},
-                    new float[]{0.0f, 0.52f, 1.0f}, Shader.TileMode.CLAMP);
             }
 
             float t = (SystemClock.uptimeMillis() - startMs) / 1000f;
-            smoothedEnergy += (energy - smoothedEnergy) * 0.25f;
-            float pulse = (float) Math.sin(t * ("listening".equals(state) || "speaking".equals(state) || "realtime".equals(state) ? 4.2 : 1.8));
-            float scale = 1.0f + pulse * 0.045f + smoothedEnergy * 0.14f;
+            smoothedEnergy += (energy - smoothedEnergy) * 0.24f;
+            boolean liveVoice = "listening".equals(state) || "speaking".equals(state) || "realtime".equals(state);
+            float pulse = (float) Math.sin(t * (liveVoice ? 4.2 : 1.6));
+            float scale = 1.0f + pulse * 0.035f + smoothedEnergy * 0.11f;
+            float r = baseR * scale;
 
-            // 外层柔光晕
+            // 外层柔和蓝宝石光晕
             fill.setShader(glowShader);
-            c.drawCircle(cx, cy, minDim * (0.44f + smoothedEnergy * 0.06f + pulse * 0.02f), fill);
+            c.drawCircle(cx, cy, minDim * (0.47f + smoothedEnergy * 0.05f + pulse * 0.015f), fill);
 
-            // 玻璃光球主体
-            float r = minDim * 0.35f * scale;
+            // 流体玻璃球主体
             fill.setShader(orbShader);
             c.drawCircle(cx, cy, r, fill);
 
-            // 玻璃边缘高光环
-            stroke.setShader(null);
-            stroke.setColor(0xB8FFFFFF);
-            stroke.setStrokeWidth(Math.max(1.2f, minDim * 0.025f));
-            c.drawCircle(cx, cy, r, stroke);
-
-            // 居中细线麦克风/声波图标
-            float gs = r * 0.095f;
+            // 内部流光旋转波纹（Concept A 液态蓝宝石流体质感）
             int save = c.save();
-            c.translate(cx - 12f * gs, cy - 12f * gs);
-            c.scale(gs, gs);
-            stroke.setColor(0xFFFFFFFF);
-            stroke.setStrokeWidth(2.1f);
+            if (Build.VERSION.SDK_INT >= 18) {
+                clipCircle.reset();
+                clipCircle.addCircle(cx, cy, r, Path.Direction.CW);
+                try { c.clipPath(clipCircle); } catch (Throwable ignored) { }
+            }
             fill.setShader(null);
-            fill.setColor(0xFFFFFFFF);
-            if ("speaking".equals(state) || "realtime".equals(state)) {
-                float a = 2.5f + smoothedEnergy * 5.0f;
-                c.drawLine(6f, 12f - a * 0.6f, 6f, 12f + a * 0.6f, stroke);
-                c.drawLine(10f, 12f - a * 1.1f, 10f, 12f + a * 1.1f, stroke);
-                c.drawLine(14f, 12f - a * 0.9f, 14f, 12f + a * 0.9f, stroke);
-                c.drawLine(18f, 12f - a * 0.5f, 18f, 12f + a * 0.5f, stroke);
-            } else {
-                drawGlyph(c, IconKind.MIC, stroke, fill, glyphPath, tmpRect, false);
+            float ang1 = t * (liveVoice ? 75f : 26f);
+            c.save();
+            c.rotate(ang1, cx, cy);
+            fill.setColor(0x529CF4FF);
+            tmpRect.set(cx - r * 0.92f, cy - r * 0.18f, cx + r * 0.92f, cy + r * 0.88f);
+            c.drawOval(tmpRect, fill);
+            c.restore();
+
+            c.save();
+            c.rotate(-ang1 * 0.65f + 45f, cx, cy);
+            fill.setColor(0x467698FF);
+            tmpRect.set(cx - r * 0.82f, cy - r * 0.72f, cx + r * 0.82f, cy + r * 0.20f);
+            c.drawOval(tmpRect, fill);
+            c.restore();
+
+            // 顶部柔和高光折射
+            fill.setShader(specShader);
+            c.drawCircle(cx, cy, r, fill);
+            fill.setShader(null);
+
+            // 仅在语音聆听/播报/实时通话态浮现灵动声波条；待命态保持纯净流体光球
+            if (liveVoice || "thinking".equals(state)) {
+                stroke.setShader(null);
+                stroke.setColor(0xF0FFFFFF);
+                float barStroke = Math.max(1.8f, r * 0.10f);
+                stroke.setStrokeWidth(barStroke);
+                float step = r * 0.26f;
+                for (int i = -2; i <= 2; i++) {
+                    float dist = Math.abs(i) / 2.2f;
+                    float wave = 0.5f + 0.5f * (float) Math.sin(t * 7.0f + i * 1.15f);
+                    float amp = (0.18f + smoothedEnergy * 0.42f + wave * 0.26f) * (1.0f - dist * 0.55f);
+                    float hh = Math.max(r * 0.08f, r * amp);
+                    float bx = cx + i * step;
+                    c.drawLine(bx, cy - hh, bx, cy + hh, stroke);
+                }
             }
             c.restoreToCount(save);
+
+            // 极细冰蓝微光轮廓（告别生硬粗白框）
+            stroke.setShader(null);
+            stroke.setColor(0x66C4F4FF);
+            stroke.setStrokeWidth(Math.max(1f, minDim * 0.022f));
+            c.drawCircle(cx, cy, r, stroke);
 
             if (animating && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE) {
                 invalidateCompat();
@@ -568,10 +599,11 @@ public final class HanDockIcons {
         }
     }
 
-    // ───────────────────────── 流动青色水平声波（Concept A 立绘底部） ─────────────────────────
+    // ───────────────────────── 弯曲发光青色频谱光带（Concept A 立绘腰部托弧） ─────────────────────────
 
     public static final class VoiceWaveView extends View {
-        private static final int STEPS = 48;
+        private static final int STEPS = 44;
+        private static final int EQ_BARS = 19;
 
         private float energy = 0f;
         private float smoothed = 0f;
@@ -581,10 +613,14 @@ public final class HanDockIcons {
         private long startMs = SystemClock.uptimeMillis();
 
         private final Paint ribbonPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path wavePath = new Path();
+        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path arcPath = new Path();
+        private final RectF barRect = new RectF();
         private Shader glowShader;
         private Shader coreShader;
+        private Shader underBloomShader;
         private int lastW = -1;
+        private int lastH = -1;
         private int lastAccent = -1;
 
         public VoiceWaveView(Context context) {
@@ -592,6 +628,7 @@ public final class HanDockIcons {
             ribbonPaint.setStyle(Paint.Style.STROKE);
             ribbonPaint.setStrokeCap(Paint.Cap.ROUND);
             ribbonPaint.setStrokeJoin(Paint.Join.ROUND);
+            barPaint.setStyle(Paint.Style.FILL);
         }
 
         public void setEnergy(float rms) {
@@ -605,8 +642,9 @@ public final class HanDockIcons {
         }
 
         public void setAccentColor(int color) {
-            if (this.accentColor != color) {
-                this.accentColor = color;
+            int eff = (color == 0xFFFE3211 || (color & 0x00FFFFFF) == 0) ? 0xFF56D8FF : (color | 0xFF000000);
+            if (this.accentColor != eff) {
+                this.accentColor = eff;
                 lastAccent = -1;
                 invalidateCompat();
             }
@@ -650,54 +688,86 @@ public final class HanDockIcons {
             int h = getHeight();
             if (w <= 4 || h <= 4) return;
 
-            if (lastW != w || lastAccent != accentColor || coreShader == null) {
+            if (lastW != w || lastH != h || lastAccent != accentColor || coreShader == null) {
                 lastW = w;
+                lastH = h;
                 lastAccent = accentColor;
                 glowShader = new LinearGradient(0f, 0f, w, 0f,
-                    new int[]{0x00000000, withAlpha(accentColor, 0x70), 0xB89EEBFF, withAlpha(accentColor, 0x70), 0x00000000},
-                    new float[]{0f, 0.2f, 0.5f, 0.8f, 1f}, Shader.TileMode.CLAMP);
+                    new int[]{0x00000000, withAlpha(accentColor, 0x7A), 0xCCA8F4FF, withAlpha(accentColor, 0x7A), 0x00000000},
+                    new float[]{0f, 0.16f, 0.5f, 0.84f, 1f}, Shader.TileMode.CLAMP);
                 coreShader = new LinearGradient(0f, 0f, w, 0f,
-                    new int[]{0x00000000, withAlpha(accentColor, 0xD0), 0xFFF2FCFF, withAlpha(accentColor, 0xD0), 0x00000000},
-                    new float[]{0f, 0.22f, 0.5f, 0.78f, 1f}, Shader.TileMode.CLAMP);
+                    new int[]{0x00000000, withAlpha(accentColor, 0xD8), 0xFFF2FDFF, withAlpha(accentColor, 0xD8), 0x00000000},
+                    new float[]{0f, 0.18f, 0.5f, 0.82f, 1f}, Shader.TileMode.CLAMP);
+                underBloomShader = new RadialGradient(w * 0.5f, h * 0.56f, w * 0.44f,
+                    new int[]{withAlpha(accentColor, 0x56), withAlpha(accentColor, 0x1A), 0x00000000},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
             }
 
-            float target = active ? Math.max(0.28f, energy) : Math.max(0.08f, energy * 0.85f);
+            float target = active ? Math.max(0.45f, energy) : Math.max(0.24f, energy * 0.85f);
             smoothed += (target - smoothed) * 0.22f;
             float t = (SystemClock.uptimeMillis() - startMs) / 1000f;
-            float midY = h * 0.5f;
-            float maxAmp = h * 0.42f * smoothed;
 
-            // 外层宽光晕带
-            buildWavePath(wavePath, w, midY, maxAmp * 1.15f, t * 2.8f, 2.2f);
+            // 1. 底部青色柔光漫射（自然托起立绘腰部）
+            barPaint.setShader(underBloomShader);
+            c.drawRect(0f, 0f, w, h, barPaint);
+            barPaint.setShader(null);
+
+            // 2. 向下微弯的青色流光弧线（精准贴合立绘底弧）
+            float edgeY = h * 0.14f;
+            float dipY = h * 0.58f;
+            buildArcPath(arcPath, w, edgeY, dipY, 0f, 0f);
             ribbonPaint.setShader(glowShader);
-            ribbonPaint.setStrokeWidth(Math.max(4f, h * 0.16f));
-            c.drawPath(wavePath, ribbonPaint);
+            ribbonPaint.setStrokeWidth(Math.max(5.5f, h * 0.20f));
+            c.drawPath(arcPath, ribbonPaint);
 
-            // 中层交错副波
-            buildWavePath(wavePath, w, midY, -maxAmp * 0.72f, t * 3.6f + 1.4f, 3.1f);
+            // 副微动光带
+            buildArcPath(arcPath, w, edgeY, dipY, h * 0.06f * smoothed, t * 2.6f);
             ribbonPaint.setShader(glowShader);
-            ribbonPaint.setStrokeWidth(Math.max(2f, h * 0.08f));
-            c.drawPath(wavePath, ribbonPaint);
+            ribbonPaint.setStrokeWidth(Math.max(2.6f, h * 0.08f));
+            c.drawPath(arcPath, ribbonPaint);
 
-            // 核心高亮细波
-            buildWavePath(wavePath, w, midY, maxAmp * 0.90f, t * 3.2f + 0.5f, 2.6f);
+            // 核心冰白青弧线
+            buildArcPath(arcPath, w, edgeY, dipY, 0f, 0f);
             ribbonPaint.setShader(coreShader);
             ribbonPaint.setStrokeWidth(Math.max(1.8f, h * 0.055f));
-            c.drawPath(wavePath, ribbonPaint);
+            c.drawPath(arcPath, ribbonPaint);
+
+            // 3. 居中对称发光青白频谱竖条（Concept A 标志细节）
+            float spanW = w * 0.38f;
+            float barW = Math.max(1.8f, spanW / (EQ_BARS * 2.15f));
+            float step = spanW / Math.max(1, EQ_BARS - 1);
+            float startX = (w - spanW) * 0.5f;
+            float maxBarH = h * (active ? 0.72f : 0.52f);
+            for (int i = 0; i < EQ_BARS; i++) {
+                float u = i / (float) (EQ_BARS - 1);
+                float dist = Math.abs(u - 0.5f) * 2.0f; // 0 at center, 1 at edge
+                float bell = (float) Math.pow(Math.max(0f, 1f - dist), 1.45);
+                float osc = 0.55f + 0.45f * (float) Math.sin(t * (active ? 6.2f : 2.2f) + i * 0.85f);
+                float bh = Math.max(barW * 1.4f, maxBarH * bell * (0.48f + 0.52f * smoothed * osc));
+                float bx = startX + i * step;
+                float normX = bx / (float) w;
+                float cy = edgeY + (dipY - edgeY) * (4f * normX * (1f - normX));
+                int barAlpha = Math.round(255f * (0.35f + 0.65f * bell));
+                barPaint.setColor(withAlpha(dist < 0.35f ? 0xFFE6FBFF : 0xFF7CE8FF, barAlpha));
+                barRect.set(bx - barW * 0.5f, cy - bh * 0.5f, bx + barW * 0.5f, cy + bh * 0.5f);
+                c.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, barPaint);
+            }
 
             if (animating && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE) {
                 invalidateCompat();
             }
         }
 
-        private static void buildWavePath(Path out, int w, float midY, float amp, float phase, float cycles) {
+        private static void buildArcPath(Path out, int w, float edgeY, float dipY, float rippleAmp, float phase) {
             out.reset();
             for (int i = 0; i <= STEPS; i++) {
                 float u = i / (float) STEPS;
                 float x = u * w;
-                float env = (float) Math.sin(u * Math.PI);
-                env = env * env;
-                float y = midY + (float) Math.sin(u * Math.PI * 2.0 * cycles + phase) * amp * env;
+                float parabola = 4f * u * (1f - u); // 0 at edges, 1 at center
+                float y = edgeY + (dipY - edgeY) * parabola;
+                if (rippleAmp > 0.01f) {
+                    y += (float) Math.sin(u * Math.PI * 4.0 + phase) * rippleAmp * parabola;
+                }
                 if (i == 0) out.moveTo(x, y);
                 else out.lineTo(x, y);
             }

@@ -1603,8 +1603,8 @@ public class BydChinaDshGoTest {
         assertFalse("values-zh/strings.xml must not contain 桌面", zhXml.contains("桌面"));
 
         String gradle = readFileUtf8(buildGradle);
-        assertTrue(gradle.contains("versionCode 98"));
-        assertTrue(gradle.contains("versionName '3.1.0'"));
+        assertTrue(gradle.contains("versionCode 99"));
+        assertTrue(gradle.contains("versionName '3.2.0'"));
         assertTrue(gradle.contains("'com.stradaos.hanspace'"));
 
         // Pure mergeAccessibilityServiceList tests
@@ -1621,6 +1621,37 @@ public class BydChinaDshGoTest {
         public int setOk() { return 0; }
         public int setFail() { return -2147482648; }
         public int setDenied() { throw new SecurityException("requires BYDAUTO_AC_SET"); }
+    }
+
+    @Test
+    public void testHanSpace32ConceptAVisualParity() {
+        // 1. Weather.describeZh maps all WMO codes to concise Chinese (never Spanish Llovizna/Despejado)
+        assertEquals("晴", Weather.describeZh(0));
+        assertEquals("多云", Weather.describeZh(2));
+        assertEquals("阴", Weather.describeZh(3));
+        assertEquals("雾", Weather.describeZh(45));
+        assertEquals("小雨", Weather.describeZh(51));
+        assertEquals("小雨", Weather.describeZh(55));
+        assertEquals("中雨", Weather.describeZh(63));
+        assertEquals("雪", Weather.describeZh(73));
+        assertEquals("雷阵雨", Weather.describeZh(95));
+
+        // 2. Concept A palette integrity (Sapphire-Cyan, cool/warm AC chevrons, smoked slate glass)
+        assertEquals(0xFF38BDF8, HanSpace.SAPPHIRE);
+        assertEquals(0xFF55B4FF, HanSpace.AC_COOL);
+        assertEquals(0xFFFF7A7A, HanSpace.AC_WARM);
+        assertTrue((HanSpace.glassVeil(false) >>> 24) >= 0x90);
+        assertTrue((HanSpace.dockVeil(false) >>> 24) >= 0xA0);
+
+        // 3. MapStyle dark background adopts Concept A midnight navy when HanSpace is active
+        String prevStyle = Prem.style;
+        try {
+            Prem.style = HanSpace.ID;
+            assertEquals(0xFF101D30, MapStyle.background(false));
+            assertEquals(0xCC0D3B7A, MapStyle.routeEdge(false));
+        } finally {
+            Prem.style = prevStyle;
+        }
     }
 
     @Test

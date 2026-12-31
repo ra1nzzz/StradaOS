@@ -42,8 +42,8 @@ android {
         minSdk play ? 23 : 16
         // 28 a propósito: mantiene el comportamiento probado en pantallas viejas y nuevas (Play exige 36).
         targetSdk play ? 36 : 28
-        versionCode 98
-        versionName '3.1.0'
+        versionCode 99
+        versionName '3.2.0'
         manifestPlaceholders = [appLabel: (play || homeMode) ? 'StradaOS' : '汉Space']
     }
 

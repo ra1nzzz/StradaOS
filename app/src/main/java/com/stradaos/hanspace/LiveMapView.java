@@ -458,7 +458,7 @@ public class LiveMapView extends View {
             if (saved > 0 && saved < URLS.length) provider = saved;
         }
         loadFile(c);
-        tilt3d = sp.getBoolean("map_tilt", false);
+        tilt3d = sp.getBoolean("map_tilt", Prem.hanspace());
         speedZoom = sp.getInt("map_speed_zoom", 0);
         roadLabel = sp.getBoolean("map_road_name", true);
         crossLabels = sp.getBoolean("map_cross_names", true);
@@ -808,7 +808,7 @@ public class LiveMapView extends View {
         int style = (Main.MAP_LIGHT ? 4 : 0) | (bright & 3);
         // 2.50 (#100): el estilo del mapa en los bits 53-54 (el zoom usa solo 5 bits: 48-52)
         // PR #107: con los nombres al derecho, la tesela del .map va sin nombres (bit 63)
-        long up = layer == L_FILE && screenLabels ? 1L << 63 : 0L;
+        long up = (layer == L_FILE && screenLabels) || (layer == L_BASE && Prem.hanspace()) ? 1L << 63 : 0L;
         return up | ((long) layer << 61) | ((long) style << 58) | ((long) pv << 55) | ((long) MapStyle.now() << 53)
                 | ((long) z << 48) | ((long) x << 24) | (long) y;
     }
@@ -1708,6 +1708,10 @@ public class LiveMapView extends View {
                     : provider == 7 ? "© 高德地图 AutoNavi"
                     : provider == 5 ? "© Esri, HERE, Garmin, © OpenStreetMap" : provider == 4 ? "© OpenStreetMap, SRTM · © OpenTopoMap" : I18n.t("© colaboradores de OpenStreetMap");
             float ax = w - text.measureText(attr) - 10 * s, ay = (Nav.active != null ? 96 : 14) * s;
+            if (Prem.hanspace()) {
+                ax = w - text.measureText(attr) - 14 * s;
+                ay = h - 7 * s;
+            }
             if (attrY >= 0 && (Nav.active == null || attrCenter)) { ax = attrCenter ? attrX - text.measureText(attr) / 2f : attrX + leftInset; ay = attrY; }
             if (bd && fadeEdge == 1 && fadeLen > 0) {
                 // Cobalto: antes del difuminado (si no, queda detrás de la tarjeta del reproductor) y un poco más
@@ -1715,11 +1719,14 @@ public class LiveMapView extends View {
                 ax = Math.max(12 * s, w - fadeLen * 0.72f - text.measureText(attr));
                 if (Nav.active == null) ay = 13 * s;
             }
+            int savedAttrCol = text.getColor();
+            if (Prem.hanspace()) text.setColor(Main.MAP_LIGHT ? 0x55223654 : 0x4E9CB8DC);
             if (attrCenter && attrMaxW > 0 && attrY >= 0 && text.measureText(attr) > attrMaxW) drawAttrFit(c, attr, ay);
             else {
                 c.drawText(attr, ax, ay, text);
                 attrBox.set(ax - 2 * s, ay - text.getTextSize() - 2 * s, ax + text.measureText(attr) + 2 * s, ay + 4 * s);
             }
+            if (Prem.hanspace()) text.setColor(savedAttrCol);
             if (!attrCenter) attrBox.setEmpty();   // solo cuenta la centrada de Sport Cockpit (los demás temas, como siempre)
         }
         if (bd) c.drawPath(corners, back);
@@ -2266,27 +2273,71 @@ public class LiveMapView extends View {
     }
 
     private void drawMarker(Canvas c, float x, float y, boolean rotated) {
-        halo.setColor((Main.RED & 0x00FFFFFF) | 0x40000000);
+        boolean hs = Prem.hanspace();
         c.save();
         // 2.47.2 (#104): con la vista 3D la flecha y su halo se acuestan sobre la calle (se aplastan con la misma
         // inclinación del mapa) en vez de verse flotando; en 2D, todo igual que siempre
         float k = viewTilt && !markerInMap ? (float) Math.cos(Math.toRadians(tiltV)) : 1f;
         if (k < 0.999f) c.scale(1f, Math.max(0.5f, k), x, y);
-        c.drawCircle(x, y, 22 * s, halo);
-        c.rotate(rotated || Float.isNaN(dBr) ? 0 : dBr, x, y);
-        tri.reset();
-        tri.moveTo(x, y - 14 * s);
-        tri.lineTo(x + 10 * s, y + 11 * s);
-        tri.lineTo(x, y + 5 * s);
-        tri.lineTo(x - 10 * s, y + 11 * s);
-        tri.close();
-        arrow.setStyle(Paint.Style.FILL);
-        arrow.setColor(Main.RED);
-        c.drawPath(tri, arrow);
-        arrow.setStyle(Paint.Style.STROKE);
-        arrow.setStrokeWidth(2 * s);
-        arrow.setColor(0xFFFFFFFF);
-        c.drawPath(tri, arrow);
+        if (hs) {
+            // Concept A: glowing sapphire-cyan radial aura + trailing beam chevrons + luminous 3D cyan arrow
+            halo.setShader(new android.graphics.RadialGradient(x, y, 30 * s,
+                new int[]{0x7058D4FF, 0x2638BDF8, 0x0038BDF8},
+                new float[]{0f, 0.52f, 1f}, android.graphics.Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, 30 * s, halo);
+            halo.setShader(null);
+            c.rotate(rotated || Float.isNaN(dBr) ? 0 : dBr, x, y);
+            // Two subtle glowing forward-motion chevrons behind the main arrow (Concept A)
+            arrow.setStyle(Paint.Style.STROKE);
+            arrow.setStrokeCap(Paint.Cap.ROUND);
+            arrow.setStrokeJoin(Paint.Join.ROUND);
+            arrow.setStrokeWidth(2.2f * s);
+            arrow.setColor(0x888CEBFF);
+            tri.reset();
+            tri.moveTo(x - 6.5f * s, y + 17 * s);
+            tri.lineTo(x, y + 12 * s);
+            tri.lineTo(x + 6.5f * s, y + 17 * s);
+            c.drawPath(tri, arrow);
+            arrow.setColor(0x4866D8FF);
+            tri.reset();
+            tri.moveTo(x - 5.2f * s, y + 23 * s);
+            tri.lineTo(x, y + 18.5f * s);
+            tri.lineTo(x + 5.2f * s, y + 23 * s);
+            c.drawPath(tri, arrow);
+
+            tri.reset();
+            tri.moveTo(x, y - 16 * s);
+            tri.lineTo(x + 12.5f * s, y + 11 * s);
+            tri.lineTo(x, y + 5.2f * s);
+            tri.lineTo(x - 12.5f * s, y + 11 * s);
+            tri.close();
+            arrow.setStyle(Paint.Style.FILL);
+            arrow.setShader(new android.graphics.LinearGradient(x, y - 16 * s, x, y + 11 * s,
+                0xFF9AF0FF, 0xFF2882FF, android.graphics.Shader.TileMode.CLAMP));
+            c.drawPath(tri, arrow);
+            arrow.setShader(null);
+            arrow.setStyle(Paint.Style.STROKE);
+            arrow.setStrokeWidth(1.9f * s);
+            arrow.setColor(0xF0E6FBFF);
+            c.drawPath(tri, arrow);
+        } else {
+            halo.setColor((Main.RED & 0x00FFFFFF) | 0x40000000);
+            c.drawCircle(x, y, 22 * s, halo);
+            c.rotate(rotated || Float.isNaN(dBr) ? 0 : dBr, x, y);
+            tri.reset();
+            tri.moveTo(x, y - 14 * s);
+            tri.lineTo(x + 10 * s, y + 11 * s);
+            tri.lineTo(x, y + 5 * s);
+            tri.lineTo(x - 10 * s, y + 11 * s);
+            tri.close();
+            arrow.setStyle(Paint.Style.FILL);
+            arrow.setColor(Main.RED);
+            c.drawPath(tri, arrow);
+            arrow.setStyle(Paint.Style.STROKE);
+            arrow.setStrokeWidth(2 * s);
+            arrow.setColor(0xFFFFFFFF);
+            c.drawPath(tri, arrow);
+        }
         c.restore();
     }
 
@@ -2305,7 +2356,7 @@ public class LiveMapView extends View {
         rf.set(x - r, cy - r, x + r, cy + r);
         pinPath.arcTo(rf, 90 - a, -(360 - 2 * a), false);
         pinPath.close();
-        pinPaint.setColor(Main.RED);
+        pinPaint.setColor(Prem.hanspace() ? HanSpace.SAPPHIRE : Main.RED);
         c.drawPath(pinPath, pinPaint);
         pinPaint.setStyle(Paint.Style.STROKE);
         pinPaint.setStrokeWidth(2.5f * s);
@@ -2415,10 +2466,26 @@ public class LiveMapView extends View {
                 lastY = sy;
             }
         }
-        routeOut.setColor(MapStyle.routeEdge(Main.MAP_LIGHT));
-        routeIn.setColor(Main.RED);
-        c.drawPath(routePath, routeOut);
-        c.drawPath(routePath, routeIn);
+        if (Prem.hanspace()) {
+            float origOutW = routeOut.getStrokeWidth();
+            float origInW = routeIn.getStrokeWidth();
+            routeOut.setColor(0x4038BDF8);
+            routeOut.setStrokeWidth(16f * s * MapStyle.routeK());
+            c.drawPath(routePath, routeOut);
+            routeOut.setColor(0xCC1E6FE0);
+            routeOut.setStrokeWidth(9.5f * s * MapStyle.routeK());
+            c.drawPath(routePath, routeOut);
+            routeIn.setColor(0xFF7BE8FF);
+            routeIn.setStrokeWidth(5.2f * s * MapStyle.routeK());
+            c.drawPath(routePath, routeIn);
+            routeOut.setStrokeWidth(origOutW);
+            routeIn.setStrokeWidth(origInW);
+        } else {
+            routeOut.setColor(MapStyle.routeEdge(Main.MAP_LIGHT));
+            routeIn.setColor(Main.RED);
+            c.drawPath(routePath, routeOut);
+            c.drawPath(routePath, routeIn);
+        }
 
         // paradas intermedias
         if (!r.waypoints.isEmpty()) {

@@ -279,7 +279,7 @@ public class CockpitLayoutEngine extends FrameLayout {
             return raw;
         }
         if (glassStage != null) {
-            Cristal.Glass g = new Cristal.Glass(getContext(), k, 28f, light, HanSpace.glassVeil(light), glassStage);
+            Cristal.Glass g = new Cristal.Glass(getContext(), k, 24f, light, HanSpace.glassVeil(light), glassStage).softRim();
             g.setClickable(true);
             g.addView(raw, new FrameLayout.LayoutParams(-1, -1));
             return g;
@@ -400,7 +400,7 @@ public class CockpitLayoutEngine extends FrameLayout {
         if (wlTempTv != null) {
             if (wx != null) {
                 wlTempTv.setText(Math.round(wx.temp) + "°" + (wx.unit != null ? wx.unit : "C"));
-                wlDescTv.setText((wx.city != null && wx.city.length() > 0 ? wx.city + " · " : "") + Weather.describe(wx.code));
+                wlDescTv.setText((wx.city != null && wx.city.length() > 0 ? wx.city + " · " : "") + Weather.describeZh(wx.code));
                 wlAqiTv.setText(wx.aqi >= 0 ? "AQI " + wx.aqi + " " + (wx.aqiLabel != null ? wx.aqiLabel : "") : "AQI —");
             } else {
                 wlTempTv.setText("24°C");

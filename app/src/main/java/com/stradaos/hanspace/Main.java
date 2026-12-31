@@ -4126,7 +4126,7 @@ public class Main extends Activity {
         head.addView(big);
         LinearLayout hc = new LinearLayout(this);
         hc.setOrientation(LinearLayout.VERTICAL);
-        hc.addView(tv(Weather.describe(n.code), 17, TEXT, true));
+        hc.addView(tv(I18n.t(Weather.describe(n.code)), 17, TEXT, true));
         StringBuilder extra = new StringBuilder();
         if (!Double.isNaN(n.feels)) extra.append(I18n.t("Sensación " + deg(n.feels)));
         if (n.humidity >= 0) extra.append(extra.length() > 0 ? " · " : "").append(I18n.t("Humedad " + I18n.integer(n.humidity) + "%"));
@@ -5274,8 +5274,8 @@ public class Main extends Activity {
         carTv = tv(prefs.getString("car_name", "比亚迪汉 DM-i 2022"), 13, MUTED, true);
 
         if (prefs.getBoolean("map_live", true)) {
-            if (!prefs.contains("map_tilt")) LiveMapView.tilt3d = true;
             liveMap = new LiveMapView(this, s, 0);
+            if (!prefs.contains("map_tilt")) LiveMapView.tilt3d = true;
             liveMap.soft = false;
             liveMap.setOwnButtons(false);
             liveMap.setDragExplores(true);
@@ -5301,7 +5301,8 @@ public class Main extends Activity {
         if (!BydCarActions.hasHomeCategory(this) && !prefs.contains("boot_open")) {
             prefs.edit().putBoolean("boot_open", true).apply();
         }
-        hanSpaceView = new HanSpaceView(this, s, vertical, LIGHT, RED);
+        int hsAccent = prefs.getBoolean("hanspace_custom_accent", false) ? RED : HanSpace.SAPPHIRE;
+        hanSpaceView = new HanSpaceView(this, s, vertical, LIGHT, hsAccent);
         hanSpaceView.setHost(new HanSpaceView.Host() {
             public void onOpenSettings() {
                 if (hanSpaceView != null) hanSpaceView.openSettingsSheet(0);

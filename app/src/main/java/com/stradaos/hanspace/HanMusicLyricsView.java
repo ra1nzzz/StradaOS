@@ -60,6 +60,7 @@ public class HanMusicLyricsView extends LinearLayout {
 
     private Host host;
     private AmbientColorListener ambientListener;
+    private final float k;
 
     private boolean lightMode;
     private int accentColor = DEFAULT_ACCENT;
@@ -97,17 +98,13 @@ public class HanMusicLyricsView extends LinearLayout {
     private boolean heartOn;
     private boolean seekingDrag;
 
-    // UI views.
-    private TextView sourcePillTv;
-    private TextView permPillTv;
+    // UI views (Concept A clean vertical rhythm — zero bulky header pills, zero transport overflow).
     private CoverGlowView coverView;
     private TextView titleTv;
     private TextView artistTv;
     private SlimProgressView progressView;
     private TextView posTimeTv;
     private TextView durTimeTv;
-    private TextView volDownBtn;
-    private TextView volUpBtn;
     private VectorTransportButton prevBtn;
     private VectorTransportButton playBtn;
     private VectorTransportButton nextBtn;
@@ -123,13 +120,30 @@ public class HanMusicLyricsView extends LinearLayout {
     private long lastDurLabelSec = -1L;
 
     public HanMusicLyricsView(Context context) {
-        super(context);
-        init(context);
+        this(context, defaultScale(context));
     }
 
     public HanMusicLyricsView(Context context, AttributeSet attrs) {
         super(context, attrs);
+        this.k = defaultScale(context);
         init(context);
+    }
+
+    /** Concept A scale-aware constructor aligned to HanSpaceView's global Main.s scale factor. */
+    public HanMusicLyricsView(Context context, float scale) {
+        super(context);
+        this.k = scale > 0f ? scale : defaultScale(context);
+        init(context);
+    }
+
+    private static float defaultScale(Context ctx) {
+        return ctx != null && ctx.getResources() != null && ctx.getResources().getDisplayMetrics() != null
+            ? ctx.getResources().getDisplayMetrics().density : 1f;
+    }
+
+    /** Pure helper exposing the active UI scale factor (used by unit tests & diagnostics). */
+    public float getUiScale() {
+        return k;
     }
 
     /**
@@ -292,7 +306,7 @@ public class HanMusicLyricsView extends LinearLayout {
         demoPlaying = true;
         demoPosAnchorMs = 0L;
         demoAnchorElapsed = SystemClock.elapsedRealtime();
-        accentColor = 0xFF288CFF;
+        accentColor = 0xFF38BDF8;
         cachedGlowColor = 0;
         notifyAmbient(accentColor);
         refreshDisplayFromState();
@@ -311,15 +325,15 @@ public class HanMusicLyricsView extends LinearLayout {
         int w = getWidth();
         int h = getHeight();
         if (w > 0 && h > 0) {
-            int glowAlpha = lightMode ? 0x1E : 0x2A;
+            int glowAlpha = lightMode ? 0x1A : 0x22;
             if (cachedGlowW != w || cachedGlowH != h || cachedGlowColor != accentColor || cachedGlowLight != lightMode) {
                 cachedGlowW = w;
                 cachedGlowH = h;
                 cachedGlowColor = accentColor;
                 cachedGlowLight = lightMode;
                 float cx = w * 0.5f;
-                float cy = Math.min(h * 0.20f, dp(96));
-                float radius = Math.max(w, h) * 0.62f;
+                float cy = Math.min(h * 0.18f, dp(72));
+                float radius = Math.max(w, h) * 0.58f;
                 ambientPaint.setShader(new RadialGradient(cx, cy, radius,
                         new int[]{blendAlpha(accentColor, glowAlpha), blendAlpha(accentColor, glowAlpha / 3), 0x00000000},
                         new float[]{0.0f, 0.45f, 1.0f},
@@ -330,98 +344,79 @@ public class HanMusicLyricsView extends LinearLayout {
         super.onDraw(canvas);
     }
 
-    // ── Initialization & Concept A Fluid Glass layout ──
+    // ── Initialization & Concept A Fluid Glass layout (scaled strictly with k) ──
 
     private void init(Context ctx) {
         setOrientation(VERTICAL);
         setGravity(Gravity.CENTER_HORIZONTAL);
         setWillNotDraw(false);
-        setPadding(dp(16), dp(12), dp(16), dp(14));
+        setPadding(dp(16), dp(16), dp(16), dp(14));
 
-        // 0. Top music source switcher + conditional MediaListener permission banner
-        LinearLayout topSourceRow = new LinearLayout(ctx);
-        topSourceRow.setOrientation(HORIZONTAL);
-        topSourceRow.setGravity(Gravity.CENTER_VERTICAL);
-        sourcePillTv = new TextView(ctx);
-        sourcePillTv.setText("🎵 汽水音乐 ▾");
-        sourcePillTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        sourcePillTv.setTypeface(Typeface.DEFAULT_BOLD);
-        sourcePillTv.setSingleLine(true);
-        sourcePillTv.setEllipsize(TextUtils.TruncateAt.END);
-        sourcePillTv.setPadding(dp(10), dp(4), dp(10), dp(4));
-        sourcePillTv.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) { openMusicSourcePicker(); }
-        });
-        topSourceRow.addView(sourcePillTv, new LinearLayout.LayoutParams(-2, dp(26)));
-
-        topSourceRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1.0f));
-
-        permPillTv = new TextView(ctx);
-        permPillTv.setText("开启媒体同步");
-        permPillTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        permPillTv.setTypeface(Typeface.DEFAULT_BOLD);
-        permPillTv.setSingleLine(true);
-        permPillTv.setPadding(dp(9), dp(4), dp(9), dp(4));
-        permPillTv.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) { openNotificationListenerSettings(); }
-        });
-        topSourceRow.addView(permPillTv, new LinearLayout.LayoutParams(-2, dp(26)));
-
-        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tsLp.bottomMargin = dp(8);
-        addView(topSourceRow, tsLp);
-
-        // 1. Centered rounded-square album cover (92dp x 92dp, 16dp radius, subtle shadow)
-        int coverBox = dp(98);
+        // 1. Centered rounded-square album cover (94u x 94u, 14u radius, soft shadow)
+        int coverBox = dp(96);
         coverView = new CoverGlowView(ctx);
         coverView.setClickable(true);
         coverView.setContentDescription("打开音乐应用");
         coverView.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (host != null) host.onOpenMusicApp();
+                if (realTitle.length() == 0 && !demoActive) openMusicSourcePicker();
+                else if (host != null) host.onOpenMusicApp();
+            }
+        });
+        coverView.setOnLongClickListener(new OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                openMusicSourcePicker();
+                return true;
             }
         });
         LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(coverBox, coverBox);
         coverLp.gravity = Gravity.CENTER_HORIZONTAL;
-        coverLp.bottomMargin = dp(5);
+        coverLp.bottomMargin = dp(8);
         addView(coverView, coverLp);
 
-        // 2. Centered bold song title (17sp) + muted artist (11.5sp)
+        // 2. Centered bold song title (15.5sp) + muted artist/source (11.5sp, tap switches source)
         titleTv = new TextView(ctx);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(15.5f));
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setIncludeFontPadding(false);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         titleTv.setGravity(Gravity.CENTER);
         titleTv.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (host != null) host.onOpenMusicApp();
+                if (realTitle.length() == 0 && !demoActive) openMusicSourcePicker();
+                else if (host != null) host.onOpenMusicApp();
             }
         });
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        titleLp.bottomMargin = dp(2);
+        titleLp.bottomMargin = dp(3);
         addView(titleTv, titleLp);
 
         artistTv = new TextView(ctx);
-        artistTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        artistTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(11.5f));
+        artistTv.setIncludeFontPadding(false);
         artistTv.setSingleLine(true);
         artistTv.setEllipsize(TextUtils.TruncateAt.END);
         artistTv.setGravity(Gravity.CENTER);
+        artistTv.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openMusicSourcePicker();
+            }
+        });
         LinearLayout.LayoutParams artistLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         artistLp.bottomMargin = dp(10);
         addView(artistTv, artistLp);
 
-        // 3. Touch-seekable progress bar (22dp hit target) + tabular timestamps
+        // 3. Touch-seekable progress bar (18u hit target) + tabular timestamps
         progressView = new SlimProgressView(ctx);
         LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(22));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(18));
         addView(progressView, progLp);
 
         LinearLayout timeRow = new LinearLayout(ctx);
@@ -439,14 +434,10 @@ public class HanMusicLyricsView extends LinearLayout {
         timeLp.bottomMargin = dp(10);
         addView(timeRow, timeLp);
 
-        // 4. Playback control row flanked by compact Volume − / + buttons
+        // 4. Clean 5-icon Concept A transport row (Prev · Play/Pause · Next · Shuffle · Heart)
         LinearLayout ctrlRow = new LinearLayout(ctx);
         ctrlRow.setOrientation(HORIZONTAL);
         ctrlRow.setGravity(Gravity.CENTER);
-
-        volDownBtn = makeVolBtn(ctx, "−", AudioManager.ADJUST_LOWER);
-        volDownBtn.setContentDescription("减小音量");
-        ctrlRow.addView(volDownBtn, makeCtrlLp(32, 6));
 
         prevBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_PREV);
         prevBtn.setContentDescription("上一首");
@@ -456,7 +447,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
             }
         });
-        ctrlRow.addView(prevBtn, makeCtrlLp(32, 7));
+        ctrlRow.addView(prevBtn, makeCtrlLp(28, 12));
 
         playBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_PLAY_PAUSE);
         playBtn.setContentDescription("播放/暂停");
@@ -466,7 +457,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
             }
         });
-        ctrlRow.addView(playBtn, makeCtrlLp(42, 7));
+        ctrlRow.addView(playBtn, makeCtrlLp(38, 12));
 
         nextBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_NEXT);
         nextBtn.setContentDescription("下一首");
@@ -476,7 +467,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 onControlClick(KeyEvent.KEYCODE_MEDIA_NEXT);
             }
         });
-        ctrlRow.addView(nextBtn, makeCtrlLp(32, 6));
+        ctrlRow.addView(nextBtn, makeCtrlLp(28, 12));
 
         shuffleBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_SHUFFLE);
         shuffleBtn.setContentDescription("随机/循环");
@@ -490,7 +481,7 @@ public class HanMusicLyricsView extends LinearLayout {
                 } catch (Throwable ignored) { }
             }
         });
-        ctrlRow.addView(shuffleBtn, makeCtrlLp(28, 4));
+        ctrlRow.addView(shuffleBtn, makeCtrlLp(26, 10));
 
         heartBtn = new VectorTransportButton(ctx, VectorTransportButton.KIND_HEART);
         heartBtn.setContentDescription("喜欢");
@@ -504,59 +495,69 @@ public class HanMusicLyricsView extends LinearLayout {
                 } catch (Throwable ignored) { }
             }
         });
-        ctrlRow.addView(heartBtn, makeCtrlLp(28, 6));
-
-        volUpBtn = makeVolBtn(ctx, "+", AudioManager.ADJUST_RAISE);
-        volUpBtn.setContentDescription("增大音量");
-        ctrlRow.addView(volUpBtn, makeCtrlLp(32, 0));
+        ctrlRow.addView(heartBtn, makeCtrlLp(26, 0));
 
         LinearLayout.LayoutParams ctrlRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         ctrlRowLp.bottomMargin = dp(10);
         addView(ctrlRow, ctrlRowLp);
 
-        // 5. Thin hairline divider + clean "歌词" header (tap toggles demo preview cleanly)
+        // 5. Thin hairline divider + clean "歌词" header (right label doubles as subtle sync/demo trigger)
         dividerView = new View(ctx);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.8f)));
-        divLp.bottomMargin = dp(6);
+        divLp.bottomMargin = dp(8);
         addView(dividerView, divLp);
 
         lyricsHeaderRow = new LinearLayout(ctx);
         lyricsHeaderRow.setOrientation(HORIZONTAL);
         lyricsHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
-        lyricsHeaderRow.setPadding(0, dp(2), 0, dp(4));
-        lyricsHeaderRow.setClickable(true);
-        lyricsHeaderRow.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleDemoPreview();
-            }
-        });
+        lyricsHeaderRow.setPadding(0, dp(1), 0, dp(4));
 
         lyricsTitleTv = new TextView(ctx);
         lyricsTitleTv.setText("歌词");
-        lyricsTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lyricsTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(11f));
+        lyricsTitleTv.setIncludeFontPadding(false);
         lyricsTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        lyricsTitleTv.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) { toggleDemoPreview(); }
+        });
         lyricsHeaderRow.addView(lyricsTitleTv);
 
         lyricsHeaderRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1.0f));
 
         lyricsMetaTv = new TextView(ctx);
-        lyricsMetaTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        lyricsMetaTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(10.5f));
+        lyricsMetaTv.setIncludeFontPadding(false);
         lyricsMetaTv.setSingleLine(true);
         lyricsMetaTv.setEllipsize(TextUtils.TruncateAt.END);
         lyricsMetaTv.setGravity(Gravity.END);
+        lyricsMetaTv.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!demoActive && !MediaWatcher.hasNotificationAccess(getContext())) {
+                    openNotificationListenerSettings();
+                } else {
+                    toggleDemoPreview();
+                }
+            }
+        });
         lyricsHeaderRow.addView(lyricsMetaTv, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         addView(lyricsHeaderRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // 6. Spacious 5-line centered synced lyrics canvas (long-press toggles demo preview too)
+        // 6. Spacious 5-line centered synced lyrics canvas (occupies bottom ~42% of card like Concept A)
         lyricsCanvas = new SyncedLyricsCanvas(ctx);
-        lyricsCanvas.setMinimumHeight(dp(110));
         lyricsCanvas.setLongClickable(true);
+        lyricsCanvas.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (realTitle.length() == 0 && !demoActive) toggleDemoPreview();
+            }
+        });
         lyricsCanvas.setOnLongClickListener(new OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
@@ -574,25 +575,7 @@ public class HanMusicLyricsView extends LinearLayout {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
-        if (hasWindowFocus) updatePermissionBanner();
-    }
-
-    private TextView makeVolBtn(Context ctx, String label, final int direction) {
-        TextView b = new TextView(ctx);
-        b.setText(label);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-                    if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
-                } catch (Throwable ignored) { }
-            }
-        });
-        return b;
+        if (hasWindowFocus) updateLyricsMetaLabel();
     }
 
     private void openMusicSourcePicker() {
@@ -636,12 +619,6 @@ public class HanMusicLyricsView extends LinearLayout {
                 c.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (Throwable ignored2) { }
         }
-    }
-
-    private void updatePermissionBanner() {
-        if (permPillTv == null) return;
-        boolean show = !demoActive && !MediaWatcher.hasNotificationAccess(getContext());
-        permPillTv.setVisibility(show ? VISIBLE : GONE);
     }
 
     private void toggleDemoPreview() {
@@ -704,7 +681,6 @@ public class HanMusicLyricsView extends LinearLayout {
 
     private void refreshDisplayFromState() {
         if (demoActive) {
-            sourcePillTv.setText("🎵 演示试听 ▾");
             titleTv.setText(DEMO_TITLE);
             artistTv.setText(DEMO_ARTIST);
             coverView.setArtwork(null, true);
@@ -716,13 +692,10 @@ public class HanMusicLyricsView extends LinearLayout {
             updateTimeLabels(pos, DEMO_DURATION_MS);
             progressView.setProgress((float) pos / (float) DEMO_DURATION_MS, true);
             updateLyricsMetaLabel();
-            updatePermissionBanner();
             return;
         }
-        String srcLbl = realSource.length() > 0 ? formatSourceLabel(realSource) : "选择音源";
-        sourcePillTv.setText("🎵 " + srcLbl + " ▾");
-        titleTv.setText(realTitle.length() > 0 ? realTitle : "未在播放 · 轻点选择音源");
-        artistTv.setText(realArtist.length() > 0 ? realArtist : "支持汽水 / QQ / 网易云 / 酷我 / 蓝牙歌词同步");
+        titleTv.setText(realTitle.length() > 0 ? realTitle : "未在播放");
+        artistTv.setText(realArtist.length() > 0 ? realArtist : "轻点选择音源 · 汽水 / QQ / 网易云");
         coverView.setArtwork(realArt, false);
         coverView.setPlaying(realPlaying);
         playBtn.setPlaying(realPlaying);
@@ -732,24 +705,28 @@ public class HanMusicLyricsView extends LinearLayout {
         updateTimeLabels(pos, realDurMs);
         progressView.setProgress(realDurMs > 0L ? (float) pos / (float) realDurMs : 0f, realDurMs > 0L);
         updateLyricsMetaLabel();
-        updatePermissionBanner();
     }
 
     private void updateLyricsMetaLabel() {
         if (demoActive) {
-            lyricsMetaTv.setText(DEMO_SOURCE + " · 轻点关闭");
+            lyricsMetaTv.setText(DEMO_SOURCE + " · 关闭");
+            lyricsMetaTv.setTextColor(lightMode ? 0xFF6A81A2 : 0x99CFE6FA);
             return;
         }
-        if ("netease".equalsIgnoreCase(realLyricSource)) {
-            lyricsMetaTv.setText("网易云 · " + (realArtist.length() > 0 ? realArtist : "同步歌词"));
-        } else if ("lrclib".equalsIgnoreCase(realLyricSource)) {
-            lyricsMetaTv.setText("LRCLIB · " + (realArtist.length() > 0 ? realArtist : "同步歌词"));
+        if (!MediaWatcher.hasNotificationAccess(getContext())) {
+            lyricsMetaTv.setText("开启媒体同步 ▸");
+            lyricsMetaTv.setTextColor(HanSpace.SAPPHIRE);
+            return;
+        }
+        lyricsMetaTv.setTextColor(lightMode ? 0xFF6A81A2 : 0x99CFE6FA);
+        if ("netease".equalsIgnoreCase(realLyricSource) || "lrclib".equalsIgnoreCase(realLyricSource)) {
+            lyricsMetaTv.setText(realArtist.length() > 0 ? realArtist : formatSourceLabel(realSource));
         } else if ("cache".equalsIgnoreCase(realLyricSource)) {
-            lyricsMetaTv.setText(formatSourceLabel(realSource) + " · 已缓存");
+            lyricsMetaTv.setText(realArtist.length() > 0 ? realArtist : formatSourceLabel(realSource));
         } else if (realTitle.length() > 0) {
-            lyricsMetaTv.setText(formatSourceLabel(realSource) + " · 轻点演示");
+            lyricsMetaTv.setText(realArtist.length() > 0 ? realArtist : formatSourceLabel(realSource));
         } else {
-            lyricsMetaTv.setText("轻点演示");
+            lyricsMetaTv.setText("轻点试听");
         }
     }
 
@@ -766,14 +743,6 @@ public class HanMusicLyricsView extends LinearLayout {
         }
     }
 
-    private GradientDrawable pillDrawable(int bg, int radiusDp, int stroke) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(bg);
-        g.setCornerRadius(dp(radiusDp));
-        if ((stroke >>> 24) > 0) g.setStroke(Math.max(1, dp(1)), stroke);
-        return g;
-    }
-
     private void applyTheme() {
         // Transparent outer background: parent Cristal.Glass owns frosted blur & border.
         clearBackground();
@@ -781,26 +750,15 @@ public class HanMusicLyricsView extends LinearLayout {
         int primaryText = lightMode ? 0xFF0E2040 : 0xFFFFFFFF;
         int mutedText = lightMode ? 0xFF536C8F : 0xB8DDEEFF;
         int timeText = lightMode ? 0xFF6A81A2 : 0x99CFE6FA;
-        int dividerColor = lightMode ? 0x1F0E2040 : 0x26FFFFFF;
-        int pillBg = lightMode ? 0x160F235E : 0x24FFFFFF;
-        int pillStroke = lightMode ? 0x220F235E : 0x33FFFFFF;
-
-        sourcePillTv.setTextColor(primaryText);
-        sourcePillTv.setBackground(pillDrawable(pillBg, 13, pillStroke));
-        permPillTv.setTextColor(0xFFFFFFFF);
-        permPillTv.setBackground(pillDrawable(0xCC0A84FF, 13, 0));
-        volDownBtn.setTextColor(primaryText);
-        volDownBtn.setBackground(pillDrawable(pillBg, 16, pillStroke));
-        volUpBtn.setTextColor(primaryText);
-        volUpBtn.setBackground(pillDrawable(pillBg, 16, pillStroke));
+        int dividerColor = lightMode ? 0x1F0E2040 : 0x24B8DCFF;
 
         titleTv.setTextColor(primaryText);
         artistTv.setTextColor(mutedText);
         posTimeTv.setTextColor(timeText);
         durTimeTv.setTextColor(timeText);
         dividerView.setBackgroundColor(dividerColor);
-        lyricsTitleTv.setTextColor(demoActive ? mixColors(accentColor, 0xFF7CE0FF, 0.5f) : (lightMode ? 0xFF28426A : 0xCCFFFFFF));
-        lyricsMetaTv.setTextColor(timeText);
+        lyricsTitleTv.setTextColor(demoActive ? mixColors(accentColor, 0xFF7CE0FF, 0.5f) : (lightMode ? 0xFF28426A : 0xB8DCEEFF));
+        updateLyricsMetaLabel();
 
         coverView.setColors(accentColor, lightMode);
         progressView.setColors(accentColor, lightMode);
@@ -823,7 +781,8 @@ public class HanMusicLyricsView extends LinearLayout {
 
     private TextView makeTimeTextView(Context ctx) {
         TextView tv = new TextView(ctx);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, spPx(10f));
+        tv.setIncludeFontPadding(false);
         tv.setTypeface(Typeface.MONOSPACE);
         if (Build.VERSION.SDK_INT >= 21) {
             Api21.setTabular(tv);
@@ -843,8 +802,11 @@ public class HanMusicLyricsView extends LinearLayout {
     }
 
     private int dp(float v) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return Math.round(v * k);
+    }
+
+    private float spPx(float sp) {
+        return sp * k * Main.FONT;
     }
 
     private void clearBackground() {
@@ -1440,8 +1402,8 @@ public class HanMusicLyricsView extends LinearLayout {
 
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            float lineStep = Math.max(dp(26), Math.min(dp(38), h / 5.0f));
-            float maxTextW = w - dp(8);
+            float lineStep = Math.max(dp(22), Math.min(dp(34), h / 5.2f));
+            float maxTextW = w - dp(6);
 
             int baseIdx = Math.round(smoothIdx);
             int start = Math.max(0, baseIdx - 2);
@@ -1458,17 +1420,16 @@ public class HanMusicLyricsView extends LinearLayout {
 
                 float y = cy + delta * lineStep;
                 boolean isCenter = dist < 0.48f;
-                float sp = isCenter ? 15.0f : (dist < 1.4f ? 12.0f : 11.5f);
-                float pxSize = TypedValue.applyDimension(
-                        TypedValue.COMPLEX_UNIT_SP, sp, getResources().getDisplayMetrics());
+                float sp = isCenter ? 13.5f : (dist < 1.4f ? 11.2f : 10.5f);
+                float pxSize = spPx(sp);
 
                 int alpha;
                 if (dist < 0.5f) {
                     alpha = 255;
                 } else if (dist < 1.5f) {
-                    alpha = Math.round(255f - (dist - 0.5f) * 105f); // 255 -> 150
+                    alpha = Math.round(255f - (dist - 0.5f) * 110f); // 255 -> 145
                 } else {
-                    alpha = Math.round(150f - (dist - 1.5f) * 85f);  // 150 -> 65
+                    alpha = Math.round(145f - (dist - 1.5f) * 75f);  // 145 -> 70
                 }
                 if (alpha < 0) alpha = 0;
 
@@ -1494,20 +1455,20 @@ public class HanMusicLyricsView extends LinearLayout {
         }
 
         private void drawSpectrum(Canvas canvas, int w, int h) {
-            float sidePad = dp(18);
+            float sidePad = dp(20);
             float availW = w - sidePad * 2;
-            float gap = dp(6);
-            float barW = Math.max(dp(2.5f), Math.min(dp(4.0f), (availW - gap * (SPEC_BARS - 1)) / SPEC_BARS));
+            float gap = dp(5);
+            float barW = Math.max(dp(2.2f), Math.min(dp(3.4f), (availW - gap * (SPEC_BARS - 1)) / SPEC_BARS));
             float startX = (w - (barW * SPEC_BARS + gap * (SPEC_BARS - 1))) * 0.5f;
-            float maxBarH = h * 0.52f;
-            float minBarH = dp(5);
-            float midY = h * 0.44f;
+            float maxBarH = Math.min(dp(56), h * 0.42f);
+            float minBarH = dp(4.5f);
+            float midY = h * 0.42f;
 
             if (specGradH != h || specGradColor != accent || specGradLight != light) {
                 specGradH = h;
                 specGradColor = accent;
                 specGradLight = light;
-                int topCol = light ? mixColors(accent, 0xFF0E2040, 0.3f) : 0xFFFFFFFF;
+                int topCol = light ? mixColors(accent, 0xFF0E2040, 0.3f) : 0xFFE6FAFF;
                 int botCol = blendAlpha(mixColors(accent, 0xFF7CE0FF, 0.65f), light ? 0x99 : 0xB8);
                 barPaint.setShader(new LinearGradient(0, midY - maxBarH * 0.5f, 0, midY + maxBarH * 0.5f,
                         topCol, botCol, Shader.TileMode.CLAMP));
@@ -1520,19 +1481,18 @@ public class HanMusicLyricsView extends LinearLayout {
                 float wave = 0.5f + 0.5f * (float) Math.sin(phaseSec * (active ? 3.2f : 1.0f) + i * 0.68f)
                         * (0.65f + 0.35f * (float) Math.cos(phaseSec * (active ? 2.1f : 0.7f) - i * 0.42f));
                 float amp = active ? (0.16f + 0.84f * wave * (0.45f + 0.55f * normCenter))
-                                   : (0.10f + 0.08f * wave * (0.5f + 0.5f * normCenter));
+                                   : (0.14f + 0.14f * wave * (0.5f + 0.5f * normCenter));
                 float bh = Math.max(minBarH, maxBarH * amp);
                 float left = startX + i * (barW + gap);
                 barRect.set(left, midY - bh * 0.5f, left + barW, midY + bh * 0.5f);
                 canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, barPaint);
             }
 
-            textPaint.setTextSize(TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP, 11.5f, getResources().getDisplayMetrics()));
+            textPaint.setTextSize(spPx(10.5f));
             textPaint.setTypeface(Typeface.DEFAULT);
-            textPaint.setColor(light ? 0xFF567093 : 0xA8CFE6FA);
-            String hint = realTitle.length() > 0 ? "暂无同步歌词" : "轻点「歌词」试听滚动歌词";
-            canvas.drawText(hint, w * 0.5f, midY + maxBarH * 0.5f + dp(22), textPaint);
+            textPaint.setColor(light ? 0xFF567093 : 0x99CFE6FA);
+            String hint = realTitle.length() > 0 ? "暂无同步歌词" : "轻点试听滚动歌词";
+            canvas.drawText(hint, w * 0.5f, midY + maxBarH * 0.5f + dp(20), textPaint);
         }
 
         private String fitText(String raw, float maxW, float pxSize, boolean bold) {

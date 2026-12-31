@@ -45,6 +45,7 @@ final class MapStyle {
 
     /** Fondo del mapa mientras cargan las teselas (y el degradado del horizonte en 3D). */
     static int background(boolean light) {
+        if (!light && Prem.hanspace()) return 0xFF101D30;
         switch (now()) {
             case CLEAN: return 0xFFF4F4F2;
             case MIDNIGHT: return 0xFF111214;
@@ -81,6 +82,23 @@ final class MapStyle {
     }
 
     /**
+     * HanSpace Concept A midnight-navy obsidian palette for dark web map tiles (AutoNavi / OSM).
+     * Strongly desaturates bright orange highways and neon green parks into serene architectural
+     * steel-blue / midnight-navy tones matching the Fluid Glass cockpit mockup.
+     */
+    static ColorMatrix hanSpaceNightFilter(int bright) {
+        float lift = bright <= 0 ? 0f : bright == 1 ? 6f : 14f;
+        ColorMatrix m = nightBase();
+        m.postConcat(sat(0.10f));
+        m.postConcat(new ColorMatrix(new float[]{
+                0.54f, 0f, 0f, 0f, 11f + lift * 0.7f,
+                0f, 0.62f, 0f, 0f, 21f + lift * 0.85f,
+                0f, 0f, 0.76f, 0f, 38f + lift,
+                0f, 0f, 0f, 1f, 0f}));
+        return m;
+    }
+
+    /**
      * Filtro para una tesela de internet (OSM y parecidas) en el estilo y modo de ahora. null = se muestra tal cual
      * (Clásico de día). Brillo 0 bajo, 1 medio, 2 alto (solo en el mapa oscuro).
      */
@@ -101,6 +119,9 @@ final class MapStyle {
                 return m;
             }
             return null;
+        }
+        if (Prem.hanspace() && (st == CLASSIC || st == MIDNIGHT)) {
+            return hanSpaceNightFilter(bright);
         }
         float lift = bright <= 0 ? 14 : bright == 1 ? 40 : 64;
         if (st == MIDNIGHT) {
@@ -145,6 +166,7 @@ final class MapStyle {
 
     /** Fondo de la píldora y los botones del mapa. */
     static int panel(boolean light) {
+        if (!light && Prem.hanspace()) return 0xCC162438;
         switch (now()) {
             case MIDNIGHT: return 0xEB18191C;
             case CONTRAST: return light ? 0xFFFFFFFF : 0xF5000000;
@@ -157,6 +179,7 @@ final class MapStyle {
 
     /** Borde oscuro de la ruta. */
     static int routeEdge(boolean light) {
+        if (!light && Prem.hanspace()) return 0xCC0D3B7A;
         if (contrast()) return light ? 0xAA000000 : 0xFF000000;
         if (now() == CLEAN) return 0x55000000;
         return light ? 0x66000000 : 0xCC0D0E11;
