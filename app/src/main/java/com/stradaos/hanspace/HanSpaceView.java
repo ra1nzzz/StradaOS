@@ -62,7 +62,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
 
     private static final long MANUAL_OVERRIDE_GRACE_MS = 90_000L;
     private static final long MAP_EXPLORE_IDLE_EXPAND_MS = 15_000L;
-    private static final String PREF_MAP_BACKDROP = "hanspace_map_backdrop";
+    private static final String PREF_MAP_BACKDROP = HanPrefs.KEY_MAP_BACKDROP;
 
     private final float k;
     private final Handler ui = new Handler(Looper.getMainLooper());

@@ -20,7 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class BydHal {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_DEMO = "byd_demo";
     public static final String PREF_DEMO_STATE = "byd_demo_state";
     public static final String PREF_LAST_SUMMARY = "byd_last_summary";

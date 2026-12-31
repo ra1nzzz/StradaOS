@@ -122,7 +122,7 @@ public final class BydAdbKeeper {
 
         boolean applied = false;
         ContentResolver cr = ctx.getContentResolver();
-        SharedPreferences prefs = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE);
+        SharedPreferences prefs = HanPrefs.open(ctx);
 
         if (prefs.getBoolean(PREF_ADB_KEEPALIVE, true)) {
             try {

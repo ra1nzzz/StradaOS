@@ -35,11 +35,11 @@ public class HanWallpaperView extends FrameLayout {
 
     public static final String PREF_WALL_MODE = "hanspace_wall_mode";
     public static final String PREF_WALL_VIDEO = "hanspace_wall_video";
-    public static final String MODE_LIVE_OCEAN = "live_ocean";
-    public static final String MODE_LIVE_STARLIGHT = "live_starlight";
-    public static final String MODE_LIVE_RAIN_NEON = "live_rain_neon";
-    public static final String MODE_LIVE_DAWN = "live_dawn";
-    public static final String MODE_VIDEO = "video";
+    public static final String MODE_LIVE_OCEAN = HanPrefs.WALLPAPER_LIVE_OCEAN;
+    public static final String MODE_LIVE_STARLIGHT = HanPrefs.WALLPAPER_LIVE_STARLIGHT;
+    public static final String MODE_LIVE_RAIN_NEON = HanPrefs.WALLPAPER_LIVE_RAIN_NEON;
+    public static final String MODE_LIVE_DAWN = HanPrefs.WALLPAPER_LIVE_DAWN;
+    public static final String MODE_VIDEO = HanPrefs.WALLPAPER_VIDEO;
 
     private final LiveCanvasView liveView;
     private final ImageView staticView;

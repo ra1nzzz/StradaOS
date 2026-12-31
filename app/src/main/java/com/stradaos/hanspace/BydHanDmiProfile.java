@@ -16,7 +16,7 @@ import java.util.Set;
  */
 public final class BydHanDmiProfile {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_TRIM = "byd_trim";
     public static final String PREF_MAINT = "maint";
     public static final String PREF_ODO_BASE = "odo_base_km";

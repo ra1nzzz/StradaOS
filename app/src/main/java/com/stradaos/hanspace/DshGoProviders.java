@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  */
 public final class DshGoProviders {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_PROVIDER = "dshgo_provider";
     public static final String PREF_BASE_URL = "dshgo_base_url";
     public static final String PREF_MODEL = "dshgo_model";
@@ -52,7 +52,7 @@ public final class DshGoProviders {
     public static final String PREF_WAKE_ENABLED = "dshgo_wake_enabled";
     public static final String PREF_CONTINUOUS_DIALOG_SEC = "dshgo_continuous_dialog_sec";
     public static final String PREF_NOWAKE_QUICK = "dshgo_nowake_quick";
-    public static final String PREF_AUTO_DRIVE_LAYOUT = "byd_auto_drive_layout";
+    public static final String PREF_AUTO_DRIVE_LAYOUT = HanPrefs.KEY_AUTO_DRIVE_LAYOUT;
 
     public static final String DEFAULT_REALTIME_URL = "wss://api.stepfun.com/v1/realtime?model=stepaudio-3-realtime";
     public static final String DEFAULT_REALTIME_VOICE = "qingchunshaonv";

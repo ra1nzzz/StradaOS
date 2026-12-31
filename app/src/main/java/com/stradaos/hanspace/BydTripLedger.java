@@ -21,7 +21,7 @@ import java.util.TreeMap;
  */
 public final class BydTripLedger {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_KEY = "byd_trip_ledger_v1";
 
     public static final int MAX_TRIPS = 30;

@@ -12,7 +12,7 @@ import java.util.List;
  */
 public final class BydCabinAutomation {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_AUTO_SEAT_THERMAL = "byd_auto_seat_thermal";
     public static final String PREF_AUTO_PURIFIER_PM25 = "byd_auto_purifier_pm25";
     public static final String PREF_SW_VOICE_ASSIST = "byd_sw_voice";

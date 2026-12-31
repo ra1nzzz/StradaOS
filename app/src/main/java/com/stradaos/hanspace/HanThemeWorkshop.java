@@ -22,7 +22,7 @@ import java.util.Locale;
  */
 public final class HanThemeWorkshop {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_THEME_PACK = "hanspace_theme_pack";
     public static final String PREF_PERF_MODE = "hanspace_perf_mode";
     public static final String PREF_BOOT_DELAY_SEC = "byd_boot_delay_sec";

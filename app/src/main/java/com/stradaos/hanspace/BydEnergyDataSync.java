@@ -22,7 +22,7 @@ import java.util.Locale;
  */
 public final class BydEnergyDataSync {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_ELEC_PRICE = "byd_elec_price_yuan";
     public static final String PREF_FUEL_PRICE = "byd_fuel_price_yuan";
     public static final String PREF_ENERGY_CACHE = "byd_energydata_trips_json";

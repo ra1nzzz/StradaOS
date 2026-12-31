@@ -29,7 +29,7 @@ import java.util.UUID;
  */
 public final class BydAutomationEngine {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_RULES_JSON = "byd_auto_rules_v1";
     public static final String PREF_LOGS_JSON = "byd_auto_logs_v1";
     public static final String PREF_VOL_KNOB_PAUSE = "byd_vol_knob_pause";

@@ -43,7 +43,7 @@ public class WhaleGirlAvatarView extends View {
     public static final String MODE_CHIBI = "chibi";
     public static final String MODE_CUSTOM = "custom";
     public static final String PREF_AVATAR_STYLE = "hanspace_avatar_style";
-    private static final String PREF_FILE = "launcher";
+    private static final String PREF_FILE = HanPrefs.PREF_FILE;
     private static final String CUSTOM_AVATAR_NAME = "hanspace_custom_avatar.png";
     private static final long PET_BURST_MS = 3500L;
     private static final int MAX_CUSTOM_DIM = 1024;

@@ -1,0 +1,45 @@
+package com.stradaos.hanspace;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/**
+ * L0 Single Source of Truth for HanSpace SharedPreferences file name,
+ * cross-module preference keys, and canonical wallpaper mode identifiers.
+ *
+ * Layer contract: L0 foundation — MUST NOT import or reference any Han/Byd/DshGo/Main class.
+ * Pure Java 8 / minSdk 16 compatible.
+ */
+public final class HanPrefs {
+
+    /** Canonical SharedPreferences store shared across HanSpace, BYD HAL, and DSHGO modules. */
+    public static final String PREF_FILE = "launcher";
+
+    // ── Shared cross-module preference keys ──
+    public static final String KEY_LAYOUT_JSON = "hanspace_layout_json";
+    public static final String KEY_AUTO_DRIVE_LAYOUT = "byd_auto_drive_layout";
+    public static final String KEY_DRIVING_PRESET = "hanspace_driving_preset";
+    public static final String KEY_MAP_BACKDROP = "hanspace_map_backdrop";
+    public static final String KEY_HIDE_NAVBAR = "hide_navbar";
+
+    // ── Canonical live/video wallpaper mode identifiers ──
+    public static final String WALLPAPER_LIVE_OCEAN = "live_ocean";
+    public static final String WALLPAPER_LIVE_STARLIGHT = "live_starlight";
+    public static final String WALLPAPER_LIVE_RAIN_NEON = "live_rain_neon";
+    public static final String WALLPAPER_LIVE_DAWN = "live_dawn";
+    public static final String WALLPAPER_VIDEO = "video";
+
+    private HanPrefs() { }
+
+    /** Opens the canonical HanSpace SharedPreferences store (returns null if ctx is null). */
+    public static SharedPreferences open(Context ctx) {
+        if (ctx == null) return null;
+        return ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
+    }
+
+    /** Convenience editor opener (returns null if ctx is null). */
+    public static SharedPreferences.Editor edit(Context ctx) {
+        SharedPreferences sp = open(ctx);
+        return sp != null ? sp.edit() : null;
+    }
+}

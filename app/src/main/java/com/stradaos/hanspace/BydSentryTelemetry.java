@@ -21,7 +21,7 @@ import java.util.Locale;
  */
 public final class BydSentryTelemetry {
 
-    public static final String PREF_FILE = "launcher";
+    public static final String PREF_FILE = HanPrefs.PREF_FILE;
     public static final String PREF_ARMED = "byd_sentry_armed";
     public static final String PREF_STATE = "byd_sentry_state_v1";
     public static final String PREF_WEBHOOK_URL = "byd_webhook_url";

@@ -23,9 +23,9 @@ public final class CockpitLayoutSpec {
 
     public static final int SCHEMA_VERSION = 1;
     public static final int MAX_JSON_BYTES = 32768;
-    public static final String PREF_LAYOUT_JSON = "hanspace_layout_json";
-    public static final String PREF_AUTO_DRIVE_LAYOUT = "byd_auto_drive_layout";
-    public static final String PREF_DRIVING_PRESET = "hanspace_driving_preset";
+    public static final String PREF_LAYOUT_JSON = HanPrefs.KEY_LAYOUT_JSON;
+    public static final String PREF_AUTO_DRIVE_LAYOUT = HanPrefs.KEY_AUTO_DRIVE_LAYOUT;
+    public static final String PREF_DRIVING_PRESET = HanPrefs.KEY_DRIVING_PRESET;
 
     public static final String PRESET_DEFAULT = "default_three_col";
     public static final String PRESET_NAV_FOCUS = "nav_focus";
@@ -61,11 +61,11 @@ public final class CockpitLayoutSpec {
     };
 
     public static final String[] WALLPAPER_MODES = {
-        "live_ocean",
-        "live_starlight",
-        "live_rain_neon",
-        "live_dawn",
-        "video"
+        HanPrefs.WALLPAPER_LIVE_OCEAN,
+        HanPrefs.WALLPAPER_LIVE_STARLIGHT,
+        HanPrefs.WALLPAPER_LIVE_RAIN_NEON,
+        HanPrefs.WALLPAPER_LIVE_DAWN,
+        HanPrefs.WALLPAPER_VIDEO
     };
 
     private static final Set<String> WIDGET_SET = new HashSet<String>(Arrays.asList(ALLOWED_WIDGETS));
