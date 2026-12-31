@@ -20,14 +20,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * HanSpace 3.3 Obsidian-Graphite / Alabaster Automotive Modal Sheet.
+ * HanSpace 3.3+ Concept A Midnight-Slate / Alabaster Automotive Modal Sheet.
  *
- * Features:
- * - Neutral Obsidian-Graphite dark surface (#F212151C) / Alabaster light surface (#F7F8FAFD)
- * - Whisper-subtle hairline frame (replaces harsh glowing cyan borders)
+ * Single canonical modal dialog component across HanSpace / BYD / DSHGO UI:
+ * - Midnight-Slate frosted dark surface (#F0111D2E) / Alabaster light surface (#F7F6F9FE)
+ * - Delicate cool-ice softRim hairline frame matching Cristal.Glass.softRim()
  * - 44dp vector close icon button (replaces text "关闭")
  * - Optional Android expanded-width Left Navigation Rail on landscape screens (1920x1080)
- * - Tonal elevation section cards with >=48dp automotive touch-target factories
+ * - Reusable confirmation & monospace text-preview sheet factories (zero AlertDialog fallback)
  * Strict Java 8 / minSdk 16 compatible.
  */
 public final class HanModalSheet {
@@ -184,12 +184,106 @@ public final class HanModalSheet {
         subTv.setVisibility(text != null && text.length() > 0 ? View.VISIBLE : View.GONE);
     }
 
+    public boolean isShowing() {
+        try { return dialog.isShowing(); } catch (Throwable ignored) { return false; }
+    }
+
+    public void setCancelable(boolean cancelable) {
+        try { dialog.setCancelable(cancelable); } catch (Throwable ignored) { }
+    }
+
+    public void setOnDismissListener(android.content.DialogInterface.OnDismissListener listener) {
+        try { dialog.setOnDismissListener(listener); } catch (Throwable ignored) { }
+    }
+
     public void show() {
         try { dialog.show(); } catch (Throwable ignored) { }
     }
 
     public void dismiss() {
         try { dialog.dismiss(); } catch (Throwable ignored) { }
+    }
+
+    /** Canonical Midnight-Slate confirmation modal (replaces legacy AlertDialog.Builder). */
+    public static HanModalSheet showConfirm(Context c, boolean light, String title, String message,
+                                            String confirmLabel, String cancelLabel,
+                                            final Runnable onConfirm, final Runnable onCancel) {
+        final HanModalSheet sheet = new HanModalSheet(c, title, "", light, 0.46f, 0.42f);
+        final boolean[] decided = {false};
+        TextView msgTv = tv(c, message != null ? message : "", 13.5f, HanDesignTokens.textSecondary(light), false);
+        msgTv.setSingleLine(false);
+        msgTv.setLineSpacing(sheet.px(3), 1f);
+        sheet.addSection(msgTv, 0);
+
+        LinearLayout btnRow = new LinearLayout(c);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView neg = pill(c, cancelLabel != null ? cancelLabel : "取消",
+            HanDesignTokens.surfaceControl(light), HanDesignTokens.textPrimary(light), 13.5f);
+        neg.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                decided[0] = true;
+                sheet.dismiss();
+                if (onCancel != null) onCancel.run();
+            }
+        });
+        btnRow.addView(neg, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
+
+        TextView pos = pill(c, confirmLabel != null ? confirmLabel : "确认",
+            HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+        pos.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                decided[0] = true;
+                sheet.dismiss();
+                if (onConfirm != null) onConfirm.run();
+            }
+        });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
+        plp.leftMargin = sheet.px(10);
+        btnRow.addView(pos, plp);
+        sheet.addSection(btnRow, 18);
+
+        sheet.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            public void onDismiss(android.content.DialogInterface d) {
+                if (!decided[0] && onCancel != null) onCancel.run();
+            }
+        });
+        sheet.show();
+        return sheet;
+    }
+
+    /** Canonical selectable monospace preview modal with optional Copy CTA. */
+    public static HanModalSheet showTextPreview(Context c, boolean light, String title, String subtitle,
+                                                String bodyText, String copyLabel, final Runnable onCopy) {
+        final HanModalSheet sheet = new HanModalSheet(c, title, subtitle, light, 0.62f, 0.68f);
+        TextView msgTv = tv(c, bodyText != null ? bodyText : "", 11.5f, HanDesignTokens.textPrimary(light), false);
+        msgTv.setSingleLine(false);
+        msgTv.setTypeface(Typeface.MONOSPACE);
+        msgTv.setTextIsSelectable(true);
+        msgTv.setPadding(sheet.px(14), sheet.px(12), sheet.px(14), sheet.px(12));
+        msgTv.setBackground(roundBg(c, HanDesignTokens.surfaceCard(light), HanDesignTokens.RADIUS_CARD,
+            HanDesignTokens.hairline(light)));
+        sheet.addSection(msgTv, 0);
+
+        LinearLayout btnRow = new LinearLayout(c);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        if (onCopy != null) {
+            TextView cp = pill(c, copyLabel != null ? copyLabel : "一键复制",
+                HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+            cp.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { onCopy.run(); }
+            });
+            btnRow.addView(cp, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
+        }
+        TextView cls = pill(c, "关闭", HanDesignTokens.surfaceControl(light), HanDesignTokens.textPrimary(light), 13.5f);
+        cls.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { sheet.dismiss(); }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
+        if (onCopy != null) clp.leftMargin = sheet.px(10);
+        btnRow.addView(cls, clp);
+        sheet.addSection(btnRow, 14);
+        sheet.show();
+        return sheet;
     }
 
     public int px(float dp) {

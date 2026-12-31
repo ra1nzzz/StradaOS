@@ -5,7 +5,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -385,9 +384,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             int vis = getVisibility();
             if (b != this) setVisibility(INVISIBLE);
             try { b.draw(cv); } finally { setVisibility(vis); }
-            VehiclePanel.boxBlur(bm, 3);
-            VehiclePanel.boxBlur(bm, 3);
-            VehiclePanel.boxBlur(bm, 3);
+            Mirage.boxBlur(bm, 3, 3);
             if (shot != null) shot.recycle();
             shot = bm;
             blur.setImageBitmap(bm);
@@ -951,14 +948,7 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             toast("无法弹出确认框：当前非 Activity 上下文");
             return;
         }
-        new TB(act, Main.dlg()).raw()
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton(posLabel, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { onConfirm.run(); }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+        HanModalSheet.showConfirm(act, Main.LIGHT, title, message, posLabel, "取消", onConfirm, null);
     }
 
     private void showAdbCommandsDialog() {
@@ -975,22 +965,11 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
             copyToClipboard(cmdText);
             return;
         }
-        TextView msgTv = tv(cmdText, 11, Main.TEXT, false);
-        msgTv.setSingleLine(false);
-        msgTv.setTypeface(Typeface.MONOSPACE);
-        msgTv.setTextIsSelectable(true);
-        msgTv.setPadding(px(14), px(10), px(14), px(10));
-        ScrollView sv = new ScrollView(act);
-        sv.addView(msgTv);
-
-        new TB(act, Main.dlg()).raw().wide()
-            .setTitle("ADB 合法授权命令（需在电脑终端执行）")
-            .setView(sv)
-            .setPositiveButton("一键复制", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { copyToClipboard(cmdText); }
-            })
-            .setNegativeButton("关闭", null)
-            .show();
+        HanModalSheet.showTextPreview(act, Main.LIGHT,
+            "ADB 合法授权命令", "需在电脑终端通过 ADB 执行",
+            cmdText, "一键复制", new Runnable() {
+                public void run() { copyToClipboard(cmdText); }
+            });
     }
 
     // ───────────────────────── Tab 4: 行程哨兵与互联 ─────────────────────────
@@ -1184,14 +1163,11 @@ public class BydCockpitPanel extends FrameLayout implements BydHal.Listener {
                 else p = BydSentryTelemetry.buildWeComPayload(s, lJson, "座舱预览");
                 final String txt = p != null ? p.toString() : "{}";
                 try {
-                    new android.app.AlertDialog.Builder(ctx)
-                        .setTitle("遥测报文预览 (" + whType + ")")
-                        .setMessage(txt)
-                        .setPositiveButton("复制", new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int w) { copyToClipboard(txt); }
-                        })
-                        .setNegativeButton("关闭", null)
-                        .show();
+                    HanModalSheet.showTextPreview(ctx, Main.LIGHT,
+                        "遥测报文预览 (" + whType + ")", "脱敏 JSON 负载",
+                        txt, "复制", new Runnable() {
+                            public void run() { copyToClipboard(txt); }
+                        });
                 } catch (Throwable ignored) {
                     toast(txt.length() > 80 ? txt.substring(0, 80) + "…" : txt);
                 }

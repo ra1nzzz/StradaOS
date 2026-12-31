@@ -1,8 +1,6 @@
 package com.stradaos.hanspace;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -51,11 +49,6 @@ public class HanAiPilotCard extends LinearLayout {
         void onVoiceOrbUpdate(float rms, String state);
         void onOpenChannelSettings();
     }
-
-    private static final String[] QUICK_PROMPTS = {
-        "把空调调到22度", "导航去附近充电站", "把氛围灯调成冰蓝色",
-        "切换到驻车休憩模式", "恢复默认三栏布局", "大肥鱼你胖了"
-    };
 
     private static final String[][] CHIP_COMMANDS = {
         {"空调22°", "把空调调到22度"},
@@ -895,32 +888,29 @@ public class HanAiPilotCard extends LinearLayout {
                 public boolean approve(final String toolName, final JSONObject args, final String reason, final long timeoutMs) {
                     final boolean[] result = {false};
                     final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-                    final AlertDialog[] holder = new AlertDialog[1];
+                    final HanModalSheet[] holder = new HanModalSheet[1];
                     ui.post(new Runnable() {
                         public void run() {
                             try {
                                 String title = "高风险语音操作确认：" + shortToolLabel(toolName);
                                 String msg = (reason != null && reason.length() > 0 ? reason : "涉及车辆安全状态变更，请驾驶员确认执行。")
                                     + "\n\n（未操作将在 " + Math.max(10, timeoutMs / 1000L) + " 秒后自动取消）";
-                                AlertDialog dlg = new AlertDialog.Builder(getContext())
-                                    .setTitle(title)
-                                    .setMessage(msg)
-                                    .setCancelable(false)
-                                    .setPositiveButton("确认执行", new DialogInterface.OnClickListener() {
-                                        public void onClick(DialogInterface d, int w) {
+                                HanModalSheet sheet = HanModalSheet.showConfirm(
+                                    getContext(), light, title, msg, "确认执行", "取消",
+                                    new Runnable() {
+                                        public void run() {
                                             result[0] = true;
                                             latch.countDown();
                                         }
-                                    })
-                                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
-                                        public void onClick(DialogInterface d, int w) {
+                                    },
+                                    new Runnable() {
+                                        public void run() {
                                             result[0] = false;
                                             latch.countDown();
                                         }
-                                    })
-                                    .create();
-                                holder[0] = dlg;
-                                dlg.show();
+                                    });
+                                sheet.setCancelable(false);
+                                holder[0] = sheet;
                             } catch (Throwable ignored) {
                                 latch.countDown();
                             }
@@ -933,7 +923,7 @@ public class HanAiPilotCard extends LinearLayout {
                     ui.post(new Runnable() {
                         public void run() {
                             if (holder[0] != null && holder[0].isShowing()) {
-                                try { holder[0].dismiss(); } catch (Throwable ignored) { }
+                                holder[0].dismiss();
                             }
                         }
                     });
@@ -1039,113 +1029,124 @@ public class HanAiPilotCard extends LinearLayout {
     }
 
     private void openWakeSimulateDialog() {
-        final EditText et = new EditText(getContext());
+        final Context c = getContext();
+        final HanModalSheet sheet = new HanModalSheet(c, "模拟语音唤醒测试",
+            "输入唤醒短语体验一句话直达控制（长按左上角麦克风可自定义唤醒词）", light, 0.50f, 0.44f);
+        final EditText et = new EditText(c);
         et.setSingleLine(true);
         et.setText(firstWakeWord() + "，把空调调到22度");
-        FrameLayout wrap = new FrameLayout(getContext());
-        int pad = px(18);
-        wrap.setPadding(pad, px(10), pad, 0);
-        wrap.addView(et);
-        new AlertDialog.Builder(getContext())
-            .setTitle("模拟语音唤醒测试")
-            .setMessage("输入唤醒短语体验一句话直达控制（长按左上角麦克风图标可自定义唤醒词）。")
-            .setView(wrap)
-            .setPositiveButton("触发唤醒", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { triggerSimulatedWake(et.getText().toString()); }
-            })
-            .setNeutralButton("自定义唤醒词", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { openWakeCustomizerDialog(); }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+        et.setTextColor(HanDesignTokens.textPrimary(light));
+        et.setHintTextColor(HanDesignTokens.textMuted(light));
+        et.setPadding(sheet.px(14), sheet.px(12), sheet.px(14), sheet.px(12));
+        et.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 14, HanDesignTokens.hairline(light)));
+        sheet.addSection(et, 0);
+
+        LinearLayout btnRow = new LinearLayout(c);
+        btnRow.setOrientation(HORIZONTAL);
+        TextView customBtn = HanModalSheet.pill(c, "自定义唤醒词",
+            HanDesignTokens.surfaceControl(light), HanDesignTokens.textPrimary(light), 13.5f);
+        customBtn.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { sheet.dismiss(); openWakeCustomizerDialog(); }
+        });
+        btnRow.addView(customBtn, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
+
+        TextView fireBtn = HanModalSheet.pill(c, "触发唤醒",
+            HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+        fireBtn.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { sheet.dismiss(); triggerSimulatedWake(et.getText().toString()); }
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
+        flp.leftMargin = sheet.px(10);
+        btnRow.addView(fireBtn, flp);
+        sheet.addSection(btnRow, 16);
+        sheet.show();
     }
 
     public void openWakeCustomizerDialog() {
-        final LinearLayout box = new LinearLayout(getContext());
-        box.setOrientation(VERTICAL);
-        int pad = px(18);
-        box.setPadding(pad, px(10), pad, 0);
+        final Context c = getContext();
+        final HanModalSheet sheet = new HanModalSheet(c, "自定义唤醒词设置",
+            "配置离线唤醒词、免唤醒快捷控车与连续对话窗口", light, 0.54f, 0.62f);
+        LinearLayout card = sheet.sectionCard("唤醒参数");
 
-        box.addView(tv("唤醒词（逗号分隔，2–16 字）：", 12, HanSpace.textPrimary(false), true));
-        final EditText wordsEt = new EditText(getContext());
+        card.addView(HanModalSheet.tv(c, "唤醒词（逗号分隔，2–16 字）", 12f, HanDesignTokens.textSecondary(light), true));
+        final EditText wordsEt = new EditText(c);
         wordsEt.setSingleLine(true);
         wordsEt.setText(wakeWordCsv);
-        box.addView(wordsEt);
+        wordsEt.setTextColor(HanDesignTokens.textPrimary(light));
+        wordsEt.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        wordsEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2);
+        wlp.topMargin = sheet.px(6);
+        card.addView(wordsEt, wlp);
 
-        final android.widget.CheckBox cbEnabled = new android.widget.CheckBox(getContext());
+        final android.widget.CheckBox cbEnabled = new android.widget.CheckBox(c);
         cbEnabled.setText("开启语音唤醒待命");
+        cbEnabled.setTextColor(HanDesignTokens.textPrimary(light));
         cbEnabled.setChecked(wakeEnabled);
-        box.addView(cbEnabled);
+        LinearLayout.LayoutParams c1 = new LinearLayout.LayoutParams(-1, -2);
+        c1.topMargin = sheet.px(10);
+        card.addView(cbEnabled, c1);
 
-        final android.widget.CheckBox cbNoWake = new android.widget.CheckBox(getContext());
+        final android.widget.CheckBox cbNoWake = new android.widget.CheckBox(c);
         cbNoWake.setText("允许免唤醒快捷控车（仅限安全指令）");
+        cbNoWake.setTextColor(HanDesignTokens.textPrimary(light));
         cbNoWake.setChecked(allowNoWakeQuick);
-        box.addView(cbNoWake);
+        card.addView(cbNoWake);
 
-        box.addView(tv("连续对话窗口（5–30 秒）：", 12, HanSpace.textPrimary(false), true));
-        final EditText secEt = new EditText(getContext());
+        TextView secHdr = HanModalSheet.tv(c, "连续对话窗口（5–30 秒）", 12f, HanDesignTokens.textSecondary(light), true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.topMargin = sheet.px(10);
+        card.addView(secHdr, slp);
+        final EditText secEt = new EditText(c);
         secEt.setSingleLine(true);
         secEt.setInputType(InputType.TYPE_CLASS_NUMBER);
         secEt.setText(String.valueOf(continuousSec));
-        box.addView(secEt);
+        secEt.setTextColor(HanDesignTokens.textPrimary(light));
+        secEt.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        secEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        LinearLayout.LayoutParams selp = new LinearLayout.LayoutParams(-1, -2);
+        selp.topMargin = sheet.px(6);
+        card.addView(secEt, selp);
+        sheet.addSection(card, 0);
 
-        new AlertDialog.Builder(getContext())
-            .setTitle("自定义唤醒词设置")
-            .setView(box)
-            .setPositiveButton("保存", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) {
-                    String norm = DshGoWakeWordMatcher.normalizeWakeWordCsvString(wordsEt.getText().toString());
-                    int sec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
-                    try { sec = Integer.parseInt(secEt.getText().toString().trim()); } catch (Throwable ignored) { }
-                    if (sec < 5) sec = 5;
-                    if (sec > 30) sec = 30;
-                    getContext().getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE).edit()
-                        .putString(DshGoProviders.PREF_WAKE_WORD, norm)
-                        .putBoolean(DshGoProviders.PREF_WAKE_ENABLED, cbEnabled.isChecked())
-                        .putBoolean(DshGoProviders.PREF_NOWAKE_QUICK, cbNoWake.isChecked())
-                        .putInt(DshGoProviders.PREF_CONTINUOUS_DIALOG_SEC, sec)
-                        .apply();
-                    reloadWakeConfig();
-                    Toast.makeText(getContext(), "已保存唤醒词：" + norm, Toast.LENGTH_SHORT).show();
-                }
-            })
-            .setNeutralButton("测试唤醒", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { openWakeSimulateDialog(); }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+        LinearLayout btnRow = new LinearLayout(c);
+        btnRow.setOrientation(HORIZONTAL);
+        TextView testBtn = HanModalSheet.pill(c, "测试唤醒",
+            HanDesignTokens.surfaceControl(light), HanDesignTokens.textPrimary(light), 13.5f);
+        testBtn.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { sheet.dismiss(); openWakeSimulateDialog(); }
+        });
+        btnRow.addView(testBtn, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
+
+        TextView saveBtn = HanModalSheet.pill(c, "保存",
+            HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13.5f);
+        saveBtn.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) {
+                String norm = DshGoWakeWordMatcher.normalizeWakeWordCsvString(wordsEt.getText().toString());
+                int sec = DshGoWakeWordMatcher.DEFAULT_CONTINUOUS_SEC;
+                try { sec = Integer.parseInt(secEt.getText().toString().trim()); } catch (Throwable ignored) { }
+                if (sec < 5) sec = 5;
+                if (sec > 30) sec = 30;
+                c.getSharedPreferences(DshGoProviders.PREF_FILE, Context.MODE_PRIVATE).edit()
+                    .putString(DshGoProviders.PREF_WAKE_WORD, norm)
+                    .putBoolean(DshGoProviders.PREF_WAKE_ENABLED, cbEnabled.isChecked())
+                    .putBoolean(DshGoProviders.PREF_NOWAKE_QUICK, cbNoWake.isChecked())
+                    .putInt(DshGoProviders.PREF_CONTINUOUS_DIALOG_SEC, sec)
+                    .apply();
+                reloadWakeConfig();
+                sheet.dismiss();
+                Toast.makeText(c, "已保存唤醒词：" + norm, Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
+        svlp.leftMargin = sheet.px(10);
+        btnRow.addView(saveBtn, svlp);
+        sheet.addSection(btnRow, 14);
+        sheet.show();
     }
 
     private void openPromptDialog() {
-        final EditText et = new EditText(getContext());
-        et.setSingleLine(true);
-        et.setInputType(InputType.TYPE_CLASS_TEXT);
-        et.setHint(whalePersona ? "和鲸鱼娘说点什么… 例如：把空调调到22度" : "输入指令…");
-        FrameLayout wrap = new FrameLayout(getContext());
-        int pad = px(18);
-        wrap.setPadding(pad, px(10), pad, 0);
-        wrap.addView(et);
-        new AlertDialog.Builder(getContext())
-            .setTitle(whalePersona ? "Hi, 大肥鱼" : "DSHGO 智能副驾")
-            .setView(wrap)
-            .setPositiveButton("发送", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { submitPrompt(et.getText().toString()); }
-            })
-            .setNeutralButton("快捷指令", new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int w) { openQuickPromptSheet(); }
-            })
-            .setNegativeButton("取消", null)
-            .show();
-    }
-
-    private void openQuickPromptSheet() {
-        new AlertDialog.Builder(getContext())
-            .setTitle("常用车控与互动")
-            .setItems(QUICK_PROMPTS, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface d, int which) { submitPrompt(QUICK_PROMPTS[which]); }
-            })
-            .setNegativeButton("取消", null)
-            .show();
+        openComposeSheet();
     }
 
     private void appendAssistantBubble(String text, String reasoning) {

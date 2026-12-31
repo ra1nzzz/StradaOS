@@ -964,9 +964,7 @@ class PhonePanel extends FrameLayout implements TextureView.SurfaceTextureListen
             int vis = getVisibility();
             if (b != this) setVisibility(INVISIBLE);
             try { b.draw(cv); } finally { setVisibility(vis); }
-            VehiclePanel.boxBlur(bm, 3);
-            VehiclePanel.boxBlur(bm, 3);
-            VehiclePanel.boxBlur(bm, 3);
+            Mirage.boxBlur(bm, 3, 3);
             shot = bm;
             blur.setImageBitmap(bm);
         } catch (Throwable t) {

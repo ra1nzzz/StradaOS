@@ -1,10 +1,8 @@
 package com.stradaos.hanspace;
 
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -801,25 +799,39 @@ public class DshGoPanel extends FrameLayout {
         ilp.topMargin = px(12);
         box.addView(info, ilp);
 
-        new AlertDialog.Builder(getContext())
-                .setTitle("DSH-Go 配对二维码")
-                .setView(box)
-                .setPositiveButton(lanOn ? "关闭局域网" : "开启局域网配对", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        prefs.edit().putBoolean(DshGoProviders.PREF_LAN_ENABLED, !lanOn).apply();
-                        DshGoService.reloadConfig(getContext());
-                        refreshHeader();
-                        showPairingDialog();
-                    }
-                })
-                .setNeutralButton("复制配对码", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        copyText("dshgo-pair", pairUrl);
-                        Toast.makeText(getContext(), "已复制配对链接", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        final HanModalSheet sheet = new HanModalSheet(getContext(), "DSH-Go 配对二维码",
+                lanOn ? "局域网配对已启用（强制 Bearer Token 鉴权）" : "仅本机回环 127.0.0.1", Main.LIGHT, 0.48f, 0.66f);
+        sheet.addSection(box, 0);
+
+        LinearLayout btnRow = new LinearLayout(getContext());
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView toggleBtn = HanModalSheet.pill(getContext(),
+                lanOn ? "关闭局域网" : "开启局域网配对",
+                HanDesignTokens.ACCENT_PRIMARY, 0xFFFFFFFF, 13f);
+        toggleBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                sheet.dismiss();
+                prefs.edit().putBoolean(DshGoProviders.PREF_LAN_ENABLED, !lanOn).apply();
+                DshGoService.reloadConfig(getContext());
+                refreshHeader();
+                showPairingDialog();
+            }
+        });
+        btnRow.addView(toggleBtn, new LinearLayout.LayoutParams(0, sheet.px(46), 1f));
+
+        TextView copyBtn = HanModalSheet.pill(getContext(), "复制配对码",
+                HanDesignTokens.surfaceControl(Main.LIGHT), HanDesignTokens.textPrimary(Main.LIGHT), 13f);
+        copyBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                copyText("dshgo-pair", pairUrl);
+                Toast.makeText(getContext(), "已复制配对链接", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
+        clp.leftMargin = sheet.px(10);
+        btnRow.addView(copyBtn, clp);
+        sheet.addSection(btnRow, 14);
+        sheet.show();
     }
 
     private static Bitmap makeQrBitmap(String text, int size) {
@@ -903,8 +915,7 @@ public class DshGoPanel extends FrameLayout {
             int vis = getVisibility();
             if (b != this) setVisibility(INVISIBLE);
             try { b.draw(cv); } finally { setVisibility(vis); }
-            VehiclePanel.boxBlur(bm, 3);
-            VehiclePanel.boxBlur(bm, 3);
+            Mirage.boxBlur(bm, 3, 2);
             shot = bm;
             blur.setImageBitmap(bm);
         } catch (Throwable t) {

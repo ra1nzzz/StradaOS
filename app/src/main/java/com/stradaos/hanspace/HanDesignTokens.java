@@ -127,6 +127,11 @@ public final class HanDesignTokens {
         return (a << 24) | (argb & 0x00FFFFFF);
     }
 
+    public static int withAlphaByte(int argb, int alpha) {
+        int a = Math.max(0, Math.min(255, alpha));
+        return (a << 24) | (argb & 0x00FFFFFF);
+    }
+
     public static GradientDrawable roundRect(Context c, int fillColor, float radiusDp, int strokeColor, float strokeDp) {
         float den = (c != null && c.getResources() != null && c.getResources().getDisplayMetrics() != null)
             ? c.getResources().getDisplayMetrics().density : 1f;

@@ -1,8 +1,6 @@
 package com.stradaos.hanspace;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -65,10 +63,6 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     private static final long MANUAL_OVERRIDE_GRACE_MS = 90_000L;
     private static final long MAP_EXPLORE_IDLE_EXPAND_MS = 15_000L;
     private static final String PREF_MAP_BACKDROP = "hanspace_map_backdrop";
-
-    private static final String[] PRESET_LABELS = {
-        "基础三栏（方案 A · 默认）", "驻车休憩（壁纸+大肥鱼）", "导航优先", "大肥鱼伴驾", "音乐剧场", "极客三电", "撤销上一步"
-    };
 
     private final float k;
     private final Handler ui = new Handler(Looper.getMainLooper());

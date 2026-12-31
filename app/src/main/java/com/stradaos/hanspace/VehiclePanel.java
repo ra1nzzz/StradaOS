@@ -263,43 +263,12 @@ class VehiclePanel extends FrameLayout implements Obd.Listener {
             int vis = getVisibility();
             if (b != this) setVisibility(INVISIBLE);
             try { b.draw(cv); } finally { setVisibility(vis); }
-            boxBlur(bm, 3);
-            boxBlur(bm, 3);
-            boxBlur(bm, 3);
+            Mirage.boxBlur(bm, 3, 3);
             shot = bm;
             blur.setImageBitmap(bm);
         } catch (Throwable t) {
             blur.setImageDrawable(null);
             blur.setBackgroundColor(Main.BG);
-        }
-    }
-
-    static void boxBlur(Bitmap bm, int r) {
-        int w = bm.getWidth(), h = bm.getHeight();
-        int[] p = new int[w * h], o = new int[w * h];
-        bm.getPixels(p, 0, w, 0, 0, w, h);
-        pass(p, o, w, h, r, true);
-        pass(o, p, w, h, r, false);
-        bm.setPixels(p, 0, w, 0, 0, w, h);
-    }
-
-    private static void pass(int[] in, int[] out, int w, int h, int r, boolean horiz) {
-        int lines = horiz ? h : w, len = horiz ? w : h;
-        for (int L = 0; L < lines; L++) {
-            int ra = 0, ga = 0, ba = 0, n = 0;
-            for (int i = -r; i <= r; i++) {
-                int j = Math.max(0, Math.min(len - 1, i));
-                int c = in[horiz ? L * w + j : j * w + L];
-                ra += (c >> 16) & 255; ga += (c >> 8) & 255; ba += c & 255; n++;
-            }
-            for (int i = 0; i < len; i++) {
-                out[horiz ? L * w + i : i * w + L] = 0xFF000000 | ((ra / n) << 16) | ((ga / n) << 8) | (ba / n);
-                int add = Math.min(len - 1, i + r + 1), rem = Math.max(0, i - r);
-                int ca = in[horiz ? L * w + add : add * w + L], cr = in[horiz ? L * w + rem : rem * w + L];
-                ra += ((ca >> 16) & 255) - ((cr >> 16) & 255);
-                ga += ((ca >> 8) & 255) - ((cr >> 8) & 255);
-                ba += (ca & 255) - (cr & 255);
-            }
         }
     }
 

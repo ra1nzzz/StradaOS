@@ -828,7 +828,6 @@ public class WhaleGirlAvatarView extends View {
     }
 
     private static int withAlpha(int color, int alpha) {
-        int a = Math.max(0, Math.min(255, alpha));
-        return (color & 0x00FFFFFF) | (a << 24);
+        return HanDesignTokens.withAlphaByte(color, alpha);
     }
 }

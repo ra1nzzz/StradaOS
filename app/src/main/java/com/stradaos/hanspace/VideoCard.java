@@ -1281,7 +1281,7 @@ public class VideoCard extends FrameLayout {
                 if (small != null) {
                     Bitmap big = Bitmap.createScaledBitmap(small, w0 * 2, h0 * 2, true);
                     if (big != small) small.recycle();
-                    boxBlur(big, 3); boxBlur(big, 3);
+                    Mirage.boxBlur(big, 3, 2);
                     // fundido del cuadro anterior al nuevo, sin cambiar el orden (el oscurecido y el texto siguen
                     // encima): si se ve la de arriba, el nuevo va abajo y la de arriba se desvanece; si no, el nuevo va
                     // arriba y aparece
@@ -1303,29 +1303,6 @@ public class VideoCard extends FrameLayout {
         else if (took < 12) blurMs = Math.max(85, blurMs - 10);
         h.postDelayed(this, blurMs);
     }};
-
-    /** Difuminado de caja (horizontal y vertical) en el lugar; para bitmaps chiquitos. */
-    static void boxBlur(Bitmap b, int r) {
-        int w = b.getWidth(), hh = b.getHeight();
-        int[] px = new int[w * hh], out = new int[w * hh];
-        b.getPixels(px, 0, w, 0, 0, w, hh);
-        for (int pass = 0; pass < 2; pass++) {
-            boolean horiz = pass == 0;
-            int lines = horiz ? hh : w, len = horiz ? w : hh;
-            for (int L = 0; L < lines; L++) {
-                for (int i = 0; i < len; i++) {
-                    int rs = 0, gs = 0, bs = 0, n = 0;
-                    for (int k = Math.max(0, i - r); k <= Math.min(len - 1, i + r); k++) {
-                        int c = px[horiz ? L * w + k : k * w + L];
-                        rs += (c >> 16) & 255; gs += (c >> 8) & 255; bs += c & 255; n++;
-                    }
-                    out[horiz ? L * w + i : i * w + L] = 0xFF000000 | ((rs / n) << 16) | ((gs / n) << 8) | (bs / n);
-                }
-            }
-            int[] t = px; px = out; out = t;
-        }
-        b.setPixels(px, 0, w, 0, 0, w, hh);
-    }
 
     private final Runnable tick = new Runnable() { public void run() {
         if (!active) return;

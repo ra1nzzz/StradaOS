@@ -78,8 +78,7 @@ final class HanSpace {
     }
 
     static int blendAlpha(int color, float alpha) {
-        int a = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
-        return (a << 24) | (color & 0x00FFFFFF);
+        return HanDesignTokens.withAlpha(color, alpha);
     }
 
     static android.graphics.drawable.GradientDrawable floatingCardDrawable(boolean light, float glassAlpha, int radiusPx, int accentColor) {

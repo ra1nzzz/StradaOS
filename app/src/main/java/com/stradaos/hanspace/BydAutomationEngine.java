@@ -1,8 +1,6 @@
 package com.stradaos.hanspace;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -355,27 +353,30 @@ public final class BydAutomationEngine {
             public void run() {
                 try {
                     final boolean[] handled = {false};
-                    final AlertDialog dlg = new AlertDialog.Builder(ctx)
-                        .setTitle("自动化确认：" + r.name)
-                        .setMessage("即将执行：" + actionLabel(r.actionType) + "\n（15 秒未确认将自动取消）")
-                        .setPositiveButton("执行", new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int w) {
+                    final HanModalSheet sheet = HanModalSheet.showConfirm(
+                        ctx, Main.LIGHT,
+                        "自动化确认：" + r.name,
+                        "即将执行：" + actionLabel(r.actionType) + "\n（15 秒未确认将自动取消）",
+                        "执行", "取消",
+                        new Runnable() {
+                            public void run() {
+                                if (handled[0]) return;
                                 handled[0] = true;
                                 executeAction(ctx, r, spd, dry);
                             }
-                        })
-                        .setNegativeButton("取消", new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int w) {
+                        },
+                        new Runnable() {
+                            public void run() {
+                                if (handled[0]) return;
                                 handled[0] = true;
                                 appendLog(ctx, r.name + " → 用户已取消");
                             }
-                        })
-                        .create();
-                    dlg.show();
+                        });
                     ui.postDelayed(new Runnable() {
                         public void run() {
-                            if (!handled[0] && dlg.isShowing()) {
-                                try { dlg.dismiss(); } catch (Throwable ignored) { }
+                            if (!handled[0] && sheet.isShowing()) {
+                                handled[0] = true;
+                                sheet.dismiss();
                                 appendLog(ctx, r.name + " → 15s 超时已取消");
                             }
                         }
