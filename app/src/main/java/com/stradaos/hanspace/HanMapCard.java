@@ -537,7 +537,7 @@ public class HanMapCard extends FrameLayout {
         searchTv.setTextColor(primary);
     }
 
-    private static HanDockIcons.IconKind mapArrowKind(String arrow) {
+    static HanDockIcons.IconKind mapArrowKind(String arrow) {
         if (arrow == null) return HanDockIcons.IconKind.ARROW_STRAIGHT;
         if (arrow.contains("↙") || arrow.contains("←") || arrow.contains("↖") || arrow.contains("左")) {
             return HanDockIcons.IconKind.ARROW_LEFT;
@@ -545,7 +545,7 @@ public class HanMapCard extends FrameLayout {
         if (arrow.contains("↘") || arrow.contains("→") || arrow.contains("↗") || arrow.contains("右")) {
             return HanDockIcons.IconKind.ARROW_RIGHT;
         }
-        if (arrow.contains("↺") || arrow.contains("↻") || arrow.contains("掉头")) {
+        if (arrow.contains("↺") || arrow.contains("↻") || arrow.contains("↶") || arrow.contains("↷") || arrow.contains("掉头")) {
             return HanDockIcons.IconKind.ARROW_UTURN;
         }
         return HanDockIcons.IconKind.ARROW_STRAIGHT;

@@ -129,6 +129,29 @@ public final class HanSystemSheets {
             new View.OnClickListener() {
                 public void onClick(View v) { sheet.dismissImmediate(); if (act != null) act.onOpenAvatarMenu(); }
             });
+        final boolean navFloatOn = HanAppWindowPolicy.isNavHomeFloatEnabled(c);
+        final boolean portFloatOn = HanAppWindowPolicy.isPortraitAppFloatEnabled(c);
+        addTilePair(c, sheet, light, gVehicle,
+            HanDockIcons.IconKind.NAV, navFloatOn ? "导航居中浮窗 · 开" : "导航居中浮窗 · 关",
+            "导航回主页自动居中浮窗显示", navFloatOn,
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    boolean next = !HanAppWindowPolicy.isNavHomeFloatEnabled(c);
+                    HanAppWindowPolicy.setNavHomeFloatEnabled(c, next);
+                    sheet.dismiss();
+                    toast(c, next ? "已开启：导航返回主页自动居中浮窗" : "已关闭：导航返回主页自动浮窗");
+                }
+            },
+            HanDockIcons.IconKind.SPLIT_SCREEN, portFloatOn ? "竖屏应用浮窗 · 开" : "竖屏应用浮窗 · 关",
+            "手机版应用启动直接小窗不旋屏", portFloatOn,
+            new View.OnClickListener() {
+                public void onClick(View v) {
+                    boolean next = !HanAppWindowPolicy.isPortraitAppFloatEnabled(c);
+                    HanAppWindowPolicy.setPortraitAppFloatEnabled(c, next);
+                    sheet.dismiss();
+                    toast(c, next ? "已开启：手机竖屏应用自动浮窗启动" : "已关闭：手机竖屏应用自动浮窗");
+                }
+            });
         sheet.addSection(gVehicle, 12);
 
         // Group 3: 系统与维护 (borderless section group — fits cleanly above fold on 15.6")
@@ -809,16 +832,24 @@ public final class HanSystemSheets {
                         tlp.topMargin = sheet.px(7);
                         cell.addView(tv, tlp);
 
+                        if (HanAppWindowPolicy.shouldLaunchInPortraitFloat(c, pkg)) {
+                            TextView fTag = HanModalSheet.tv(c, "浮窗", 9.5f,
+                                light ? 0xFF0E5A9E : 0xFF7DD3FC, true);
+                            fTag.setGravity(Gravity.CENTER);
+                            fTag.setPadding(sheet.px(6), sheet.px(1), sheet.px(6), sheet.px(1));
+                            fTag.setBackground(HanModalSheet.roundBg(c,
+                                light ? 0x1A0F4C81 : 0x2638BDF8, 8, 0));
+                            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-2, -2);
+                            flp.topMargin = sheet.px(3);
+                            cell.addView(fTag, flp);
+                        }
+
                         cell.setOnClickListener(new View.OnClickListener() {
                             public void onClick(View v) {
                                 sheet.dismiss();
-                                try {
-                                    Intent li = pm.getLaunchIntentForPackage(pkg);
-                                    if (li != null) {
-                                        NotifArt.noteLaunch(li);
-                                        c.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                                    }
-                                } catch (Throwable ignored) { toast(c, "无法启动 " + label); }
+                                if (!HanAppLauncher.launchPackage(c, pkg)) {
+                                    toast(c, "无法启动 " + label);
+                                }
                             }
                         });
                         cell.setOnLongClickListener(new View.OnLongClickListener() {
@@ -828,7 +859,7 @@ public final class HanSystemSheets {
                             }
                         });
                         HanMotion.attachPressFeedback(cell, HanMotion.PRESS_SCALE_CARD);
-                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -1, 1f);
                         if (j > 0) clp.leftMargin = sheet.px(10);
                         row.addView(cell, clp);
                     }
@@ -862,9 +893,17 @@ public final class HanSystemSheets {
     private static void openAppActionMenu(final Context c, boolean light, final String pkg, final String label, final Runnable onFavChanged) {
         final boolean isFav = HanThemeWorkshop.isFavoriteApp(c, pkg);
         final boolean hasCluster = BydClusterHudBridge.detectClusterDisplay(c) != null;
-        final HanModalSheet sheet = new HanModalSheet(c, label, pkg, light, 0.50f, 0.62f);
+        final int curMode = HanAppWindowPolicy.getAppOverride(c, pkg);
+        final String modeLabel = curMode == HanAppWindowPolicy.OVERRIDE_FORCE_FLOAT
+            ? "启动模式：始终浮窗（点此改为始终全屏）"
+            : curMode == HanAppWindowPolicy.OVERRIDE_FORCE_FULL
+                ? "启动模式：始终全屏（点此恢复自动识别）"
+                : "启动模式：自动识别（点此设为始终浮窗）";
+        final HanModalSheet sheet = new HanModalSheet(c, label, pkg, light, 0.50f, 0.72f);
         HanDockIcons.IconKind[] icons = {
+            HanDockIcons.IconKind.SPLIT_SCREEN,
             HanDockIcons.IconKind.APPS,
+            HanDockIcons.IconKind.SLIDERS,
             HanDockIcons.IconKind.STAR,
             HanDockIcons.IconKind.SPLIT_SCREEN,
             HanDockIcons.IconKind.SPLIT_SCREEN,
@@ -872,7 +911,9 @@ public final class HanSystemSheets {
             HanDockIcons.IconKind.SETTINGS
         };
         String[] items = {
-            "直接打开应用",
+            "小窗浮窗打开（9:16 不旋屏）",
+            "全屏直接打开应用",
+            modeLabel,
             isFav ? "取消收藏置顶" : "收藏置顶到快捷卡片",
             "分屏启动（左 1/3 · 与汉Space 共存）",
             "分屏启动（右 2/3 · 主屏交互）",
@@ -881,7 +922,7 @@ public final class HanSystemSheets {
         };
         int added = 0;
         for (int i = 0; i < items.length; i++) {
-            if (i == 4 && !hasCluster) continue;
+            if (i == 6 && !hasCluster) continue;
             final int w = i;
             LinearLayout row = HanModalSheet.iconPill(c, icons[i], items[i],
                 HanDesignTokens.surfaceCard(light), HanDesignTokens.textPrimary(light), HanDesignTokens.hairline(light), 13.5f);
@@ -891,22 +932,31 @@ public final class HanSystemSheets {
                 public void onClick(View v) {
                     sheet.dismiss();
                     if (w == 0) {
-                        try {
-                            Intent li = c.getPackageManager().getLaunchIntentForPackage(pkg);
-                            if (li != null) {
-                                NotifArt.noteLaunch(li);
-                                c.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                            }
-                        } catch (Throwable ignored) { }
+                        HanAppLauncher.launchPackageInFloat(c, pkg);
                     } else if (w == 1) {
+                        HanAppLauncher.launchPackageFullscreen(c, pkg);
+                    } else if (w == 2) {
+                        int nextMode = curMode == HanAppWindowPolicy.OVERRIDE_AUTO
+                            ? HanAppWindowPolicy.OVERRIDE_FORCE_FLOAT
+                            : (curMode == HanAppWindowPolicy.OVERRIDE_FORCE_FLOAT
+                                ? HanAppWindowPolicy.OVERRIDE_FORCE_FULL
+                                : HanAppWindowPolicy.OVERRIDE_AUTO);
+                        HanAppWindowPolicy.setAppOverride(c, pkg, nextMode);
+                        toast(c, nextMode == HanAppWindowPolicy.OVERRIDE_FORCE_FLOAT
+                            ? (label + " 已设为始终浮窗启动")
+                            : nextMode == HanAppWindowPolicy.OVERRIDE_FORCE_FULL
+                                ? (label + " 已设为始终全屏启动")
+                                : (label + " 已恢复自动识别"));
+                        if (onFavChanged != null) onFavChanged.run();
+                    } else if (w == 3) {
                         boolean nowFav = HanThemeWorkshop.toggleFavoriteApp(c, pkg);
                         toast(c, nowFav ? ("已收藏置顶：" + label) : ("已取消收藏：" + label));
                         if (onFavChanged != null) onFavChanged.run();
-                    } else if (w == 2) {
-                        BydCarActions.launchSplitScreenPair(c, pkg, c.getPackageName());
-                    } else if (w == 3) {
-                        BydCarActions.launchSplitScreenPair(c, c.getPackageName(), pkg);
                     } else if (w == 4) {
+                        BydCarActions.launchSplitScreenPair(c, pkg, c.getPackageName());
+                    } else if (w == 5) {
+                        BydCarActions.launchSplitScreenPair(c, c.getPackageName(), pkg);
+                    } else if (w == 6) {
                         toast(c, BydClusterHudBridge.projectAppToCluster(c, pkg).message);
                     } else {
                         try {

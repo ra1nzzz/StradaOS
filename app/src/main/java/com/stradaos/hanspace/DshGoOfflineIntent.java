@@ -484,6 +484,9 @@ public final class DshGoOfflineIntent {
         if (containsAny(lower, "闭嘴", "别说了", "停止播报", "停止说话", "stop talking", "stop speaking")) {
             return call("whale_persona_voice", obj("action", "stop_speech"), "停止语音播报");
         }
+        if (DshGoLocalReflex.matchesEndSession(raw)) {
+            return call("whale_persona_voice", obj("action", "end_session"), "退下并结束语音通话");
+        }
         if (containsAny(lower, "开启鲸鱼娘", "大肥鱼人设", "切换大肥鱼", "打开大肥鱼", "开启大肥鱼", "whale persona")) {
             JSONObject a = obj("action", "set_persona");
             put(a, "enabled", true);

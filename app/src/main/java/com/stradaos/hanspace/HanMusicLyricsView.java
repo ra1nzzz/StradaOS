@@ -688,9 +688,7 @@ public class HanMusicLyricsView extends LinearLayout {
                             if (li != null) {
                                 android.content.SharedPreferences.Editor ed = HanPrefs.edit(getContext());
                                 if (ed != null) ed.putString("music_app", pkgs[j]).apply();
-                                NotifArt.noteLaunch(li);
-                                getContext().startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                                return;
+                                if (HanAppLauncher.launchPackage(getContext(), pkgs[j])) return;
                             }
                         }
                     } catch (Throwable ignored) { }

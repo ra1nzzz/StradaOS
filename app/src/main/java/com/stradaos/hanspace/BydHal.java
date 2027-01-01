@@ -1354,6 +1354,7 @@ public final class BydHal {
         Integer fuelPct = null, engineRpm = null, cellMaxMv = null, cellMinMv = null;
         Integer batTempMaxC = null, batTempMinC = null, sohEstPct = null;
         Integer cabinTempC = null, outsideTempC = null, turnSignal = null;
+        Integer windowState = null, sunroofPct = null, sunshadePct = null;
         Float fuelTotalL = null, remainKwh = null;
         boolean shizukuAuto = false;
 
@@ -1425,9 +1426,43 @@ public final class BydHal {
                     if (hd != null) doors[5] = Boolean.valueOf(hd.intValue() == 1);
                     Integer shD = bd.validInt(34), svD = bd.validInt(35), shP = bd.validInt(36), svP = bd.validInt(37);
                     if (shD != null) dHeat = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(shD.intValue()));
+                    else { Integer v = bd.validInt(47); if (v != null) dHeat = Integer.valueOf(sdkToUiSeatLevel(v.intValue())); }
                     if (svD != null) dVent = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(svD.intValue()));
+                    else { Integer v = bd.validInt(48); if (v != null) dVent = Integer.valueOf(sdkToUiSeatLevel(v.intValue())); }
                     if (shP != null) pHeat = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(shP.intValue()));
+                    else { Integer v = bd.validInt(49); if (v != null) pHeat = Integer.valueOf(sdkToUiSeatLevel(v.intValue())); }
                     if (svP != null) pVent = Integer.valueOf(BydAutoServiceClient.seatRawToUiLevel(svP.intValue()));
+                    else { Integer v = bd.validInt(50); if (v != null) pVent = Integer.valueOf(sdkToUiSeatLevel(v.intValue())); }
+                    Integer acTR = bd.validInt(45);
+                    if (acTR != null && acTR.intValue() >= 16 && acTR.intValue() <= 33) tR = acTR;
+                    Integer rearAc = bd.validInt(46);
+                    if (rearAc != null && (rearAc.intValue() == 0 || rearAc.intValue() == 1)) {
+                        rearAcOn = Boolean.valueOf(rearAc.intValue() == 1);
+                    }
+                    Integer stH = bd.validInt(51);
+                    if (stH != null) stHeat = Boolean.valueOf(stH.intValue() == 2);
+                    Integer roofRaw = bd.validInt(33);
+                    if (roofRaw == null) roofRaw = bd.validInt(53);
+                    if (roofRaw != null && roofRaw.intValue() >= 0 && roofRaw.intValue() <= 100) {
+                        sunroofPct = roofRaw;
+                    }
+                    Integer shadeRaw = bd.validInt(52);
+                    if (shadeRaw != null && shadeRaw.intValue() >= 0 && shadeRaw.intValue() <= 100) {
+                        sunshadePct = shadeRaw;
+                    }
+                    Integer winFl = bd.validInt(54);
+                    if (winFl != null && winFl.intValue() >= 0 && winFl.intValue() <= 100) {
+                        windowState = Integer.valueOf(winFl.intValue() == 0 ? WIN_CLOSE : (winFl.intValue() <= 20 ? WIN_VENT : WIN_OPEN));
+                    }
+                    Integer lockFl = bd.validInt(55);
+                    if (lockFl != null && (lockFl.intValue() == 1 || lockFl.intValue() == 2)) {
+                        boolean isLocked = (lockFl.intValue() == 2);
+                        for (int i = 0; i < 4; i++) locks[i] = Boolean.valueOf(isLocked);
+                        allLocked = Boolean.valueOf(isLocked);
+                    }
+                    if (speed == null && "P".equals(gear)) {
+                        speed = Float.valueOf(0f);
+                    }
                     fuelPct = bd.validPercent(38);
                     fuelRange = bd.validRangeKm(39);
                     Float ft = bd.validFloatBits(40);
@@ -1482,147 +1517,247 @@ public final class BydHal {
                 }
             }
 
-            // Bodywork
+            // Bodywork (only fill fields still missing from Path A — NEVER overwrite live Shizuku values with null)
             Object body = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
             if (body != null) {
                 for (int i = 0; i < 6; i++) {
-                    Integer ds = decInt(BydReflect.callInt(body, DEV_BODYWORK, "getDoorState", new Class<?>[]{int.class}, Integer.valueOf(i + 1)));
-                    if (ds != null) doors[i] = Boolean.valueOf(ds.intValue() == 1);
+                    if (doors[i] == null) {
+                        Integer ds = decInt(BydReflect.callInt(body, DEV_BODYWORK, "getDoorState", new Class<?>[]{int.class}, Integer.valueOf(i + 1)));
+                        if (ds != null) doors[i] = Boolean.valueOf(ds.intValue() == 1);
+                    }
                 }
-                vin = BydReflect.callString(body, DEV_BODYWORK, "getAutoVIN", null);
-                batCap = decInt(BydReflect.callInt(body, DEV_BODYWORK, "getBatteryCapacity", null));
-                Double bp = BydReflect.callDouble(body, DEV_BODYWORK, "getBatteryPowerValue", null);
-                if (bp != null) batPow = BydReflect.decodeFloat(bp.floatValue());
-                Double bv = BydReflect.callDouble(body, DEV_BODYWORK, "getBatteryVoltageLevel", null);
-                if (bv != null) v12 = BydReflect.decodeFloat(bv.floatValue());
-                energyType = decInt(BydReflect.callInt(body, DEV_BODYWORK, "getEnergyType", null));
+                if (vin == null) {
+                    String v = BydReflect.callString(body, DEV_BODYWORK, "getAutoVIN", null);
+                    if (v != null && v.trim().length() > 0) vin = v.trim();
+                }
+                if (batCap == null) batCap = decInt(BydReflect.callInt(body, DEV_BODYWORK, "getBatteryCapacity", null));
+                if (batPow == null) {
+                    Double bp = BydReflect.callDouble(body, DEV_BODYWORK, "getBatteryPowerValue", null);
+                    if (bp != null) batPow = BydReflect.decodeFloat(bp.floatValue());
+                }
+                if (v12 == null) {
+                    Double bv = BydReflect.callDouble(body, DEV_BODYWORK, "getBatteryVoltageLevel", null);
+                    if (bv != null) {
+                        Float v12Dec = BydReflect.decodeFloat(bv.floatValue());
+                        if (v12Dec != null && v12Dec.floatValue() > 5f && v12Dec.floatValue() < 20f) v12 = v12Dec;
+                    }
+                }
+                if (energyType == null) energyType = decInt(BydReflect.callInt(body, DEV_BODYWORK, "getEnergyType", null));
             }
 
-            // Setting
+            // Setting (only fill fields still missing from Path A)
             Object set = BydReflect.getDeviceInstance(c, DEV_SETTING);
             if (set != null) {
-                Integer dh = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatHeatingState", new Class<?>[]{int.class}, Integer.valueOf(1)));
-                if (dh != null) dHeat = Integer.valueOf(sdkToUiSeatLevel(dh.intValue()));
-                Integer dv = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatVentilatingState", new Class<?>[]{int.class}, Integer.valueOf(1)));
-                if (dv != null) dVent = Integer.valueOf(sdkToUiSeatLevel(dv.intValue()));
-                Integer ph = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatHeatingState", new Class<?>[]{int.class}, Integer.valueOf(2)));
-                if (ph != null) pHeat = Integer.valueOf(sdkToUiSeatLevel(ph.intValue()));
-                Integer pv = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatVentilatingState", new Class<?>[]{int.class}, Integer.valueOf(2)));
-                if (pv != null) pVent = Integer.valueOf(sdkToUiSeatLevel(pv.intValue()));
-                Integer sh = decInt(BydReflect.callInt(set, DEV_SETTING, "getSteeringWheelHeatingState", null));
-                if (sh != null) stHeat = Boolean.valueOf(sh.intValue() == 1);
-                feedback = decInt(BydReflect.callInt(set, DEV_SETTING, "getEnergyFeedback", null));
-                socTarget = decInt(BydReflect.callInt(set, DEV_SETTING, "getSOCTarget", null));
-                Integer pp = decInt(BydReflect.callInt(set, DEV_SETTING, "getPM25Power", null));
-                if (pp != null) pmPow = Boolean.valueOf(pp.intValue() == 1);
+                if (dHeat == null) {
+                    Integer dh = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatHeatingState", new Class<?>[]{int.class}, Integer.valueOf(1)));
+                    if (dh != null) dHeat = Integer.valueOf(sdkToUiSeatLevel(dh.intValue()));
+                }
+                if (dVent == null) {
+                    Integer dv = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatVentilatingState", new Class<?>[]{int.class}, Integer.valueOf(1)));
+                    if (dv != null) dVent = Integer.valueOf(sdkToUiSeatLevel(dv.intValue()));
+                }
+                if (pHeat == null) {
+                    Integer ph = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatHeatingState", new Class<?>[]{int.class}, Integer.valueOf(2)));
+                    if (ph != null) pHeat = Integer.valueOf(sdkToUiSeatLevel(ph.intValue()));
+                }
+                if (pVent == null) {
+                    Integer pv = decInt(BydReflect.callInt(set, DEV_SETTING, "getSeatVentilatingState", new Class<?>[]{int.class}, Integer.valueOf(2)));
+                    if (pv != null) pVent = Integer.valueOf(sdkToUiSeatLevel(pv.intValue()));
+                }
+                if (stHeat == null) {
+                    Integer sh = decInt(BydReflect.callInt(set, DEV_SETTING, "getSteeringWheelHeatingState", null));
+                    if (sh != null) stHeat = Boolean.valueOf(sh.intValue() == 1);
+                }
+                if (feedback == null) feedback = decInt(BydReflect.callInt(set, DEV_SETTING, "getEnergyFeedback", null));
+                if (socTarget == null) socTarget = decInt(BydReflect.callInt(set, DEV_SETTING, "getSOCTarget", null));
+                if (pmPow == null) {
+                    Integer pp = decInt(BydReflect.callInt(set, DEV_SETTING, "getPM25Power", null));
+                    if (pp != null) pmPow = Boolean.valueOf(pp.intValue() == 1);
+                }
             }
 
-            // Tyre
-            Object tyre = BydReflect.getDeviceInstance(c, DEV_TYRE);
-            if (tyre != null) {
-                fl = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(1)));
-                fr = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(2)));
-                rl = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(3)));
-                rr = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(4)));
+            // Tyre (only fill if missing from Path A; never overwrite valid Shizuku kPa with null/sentinel)
+            if (fl == null || fr == null || rl == null || rr == null) {
+                Object tyre = BydReflect.getDeviceInstance(c, DEV_TYRE);
+                if (tyre != null) {
+                    if (fl == null) {
+                        Integer v = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(1)));
+                        if (v != null && v.intValue() >= 100 && v.intValue() <= 600) fl = v;
+                    }
+                    if (fr == null) {
+                        Integer v = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(2)));
+                        if (v != null && v.intValue() >= 100 && v.intValue() <= 600) fr = v;
+                    }
+                    if (rl == null) {
+                        Integer v = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(3)));
+                        if (v != null && v.intValue() >= 100 && v.intValue() <= 600) rl = v;
+                    }
+                    if (rr == null) {
+                        Integer v = decInt(BydReflect.callInt(tyre, DEV_TYRE, "getTyrePressureValue", new Class<?>[]{int.class}, Integer.valueOf(4)));
+                        if (v != null && v.intValue() >= 100 && v.intValue() <= 600) rr = v;
+                    }
+                }
             }
 
-            // PM2.5
+            // PM2.5 (BYD SDK uses area 1=IN, 2=OUT on DiLink 4.0; fallback to 0/1)
             Object pm = BydReflect.getDeviceInstance(c, DEV_PM2P5);
             if (pm != null) {
-                pmIn = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Value", new Class<?>[]{int.class}, Integer.valueOf(0)));
-                if (pmIn == null) pmIn = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Value", null));
-                pmOut = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Value", new Class<?>[]{int.class}, Integer.valueOf(1)));
-                pmLv = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Level", null));
-                Integer an = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5AnionState", null));
-                if (an != null) anion = Boolean.valueOf(an.intValue() == 1);
+                if (pmIn == null) {
+                    Integer v = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Value", new Class<?>[]{int.class}, Integer.valueOf(1)));
+                    if (v != null && v.intValue() >= 0 && v.intValue() < 1000) pmIn = v;
+                }
+                if (pmIn == null) {
+                    Integer v = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Value", new Class<?>[]{int.class}, Integer.valueOf(0)));
+                    if (v != null && v.intValue() >= 0 && v.intValue() < 1000) pmIn = v;
+                }
+                if (pmIn == null) {
+                    Integer v = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Value", null));
+                    if (v != null && v.intValue() >= 0 && v.intValue() < 1000) pmIn = v;
+                }
+                if (pmOut == null) {
+                    Integer v = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Value", new Class<?>[]{int.class}, Integer.valueOf(2)));
+                    if (v != null && v.intValue() >= 0 && v.intValue() < 1000) pmOut = v;
+                }
+                if (pmLv == null) pmLv = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5Level", null));
+                if (anion == null) {
+                    Integer an = decInt(BydReflect.callInt(pm, DEV_PM2P5, "getPM2p5AnionState", null));
+                    if (an != null) anion = Boolean.valueOf(an.intValue() == 1);
+                }
             }
 
-            // Light
+            // Light (only fill if missing from Path A)
             Object light = BydReflect.getDeviceInstance(c, DEV_LIGHT);
             if (light != null) {
-                Integer dl = decInt(BydReflect.callInt(light, DEV_LIGHT, "getDayTimeLightState", null));
-                if (dl != null) drl = Boolean.valueOf(dl.intValue() == 1);
-                Integer ao = decInt(BydReflect.callInt(light, DEV_LIGHT, "getAmbientLightState", null));
-                if (ao != null) ambOn = Boolean.valueOf(ao.intValue() == 1);
-                ambBri = decInt(BydReflect.callInt(light, DEV_LIGHT, "getAmbientLightBrightness", null));
-                Integer cl = decInt(BydReflect.callInt(light, DEV_LIGHT, "getReadingLightState", null));
-                if (cl != null) cabLight = Boolean.valueOf(cl.intValue() == 1);
+                if (drl == null) {
+                    Integer dl = decInt(BydReflect.callInt(light, DEV_LIGHT, "getDayTimeLightState", null));
+                    if (dl != null) drl = Boolean.valueOf(dl.intValue() == 1);
+                }
+                if (ambOn == null) {
+                    Integer ao = decInt(BydReflect.callInt(light, DEV_LIGHT, "getAmbientLightState", null));
+                    if (ao != null) ambOn = Boolean.valueOf(ao.intValue() == 1);
+                }
+                if (ambBri == null) ambBri = decInt(BydReflect.callInt(light, DEV_LIGHT, "getAmbientLightBrightness", null));
+                if (cabLight == null) {
+                    Integer cl = decInt(BydReflect.callInt(light, DEV_LIGHT, "getReadingLightState", null));
+                    if (cl != null) cabLight = Boolean.valueOf(cl.intValue() == 1);
+                }
             }
 
             // Bodywork extended (trunk / side mirror fold)
-            Object bodyExt = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
-            if (bodyExt != null) {
-                Integer mf = decInt(BydReflect.callInt(bodyExt, DEV_BODYWORK, "getRearViewMirrorFoldState", null));
-                if (mf != null) mirrorsFolded = Boolean.valueOf(mf.intValue() == 1);
+            if (mirrorsFolded == null) {
+                Object bodyExt = BydReflect.getDeviceInstance(c, DEV_BODYWORK);
+                if (bodyExt != null) {
+                    Integer mf = decInt(BydReflect.callInt(bodyExt, DEV_BODYWORK, "getRearViewMirrorFoldState", null));
+                    if (mf != null) mirrorsFolded = Boolean.valueOf(mf.intValue() == 1);
+                }
             }
-            if (doors[4] != null) trunkOpen = doors[4];
+            if (trunkOpen == null && doors[4] != null) trunkOpen = doors[4];
 
             // Engine
-            Object eng = BydReflect.getDeviceInstance(c, DEV_ENGINE);
-            if (eng != null) {
-                Integer vs = decInt(BydReflect.callInt(eng, DEV_ENGINE, "getEngineVoiceSimulatorState", null));
-                if (vs != null) voiceSim = Boolean.valueOf(vs.intValue() == 1);
-                Double ep = BydReflect.callDouble(eng, DEV_ENGINE, "getEnginePower", null);
-                if (ep != null) engPow = BydReflect.decodeFloat(ep.floatValue());
-            }
-
-            // DoorLock
-            Object lock = BydReflect.getDeviceInstance(c, DEV_DOOR_LOCK);
-            if (lock != null) {
-                boolean any = false, all = true;
-                for (int i = 0; i < 4; i++) {
-                    Integer ls = decInt(BydReflect.callInt(lock, DEV_DOOR_LOCK, "getDoorLockStatus", new Class<?>[]{int.class}, Integer.valueOf(i)));
-                    if (ls != null) {
-                        boolean isL = ls.intValue() == 1;
-                        locks[i] = Boolean.valueOf(isL);
-                        any = true;
-                        if (!isL) all = false;
+            if (voiceSim == null || engPow == null) {
+                Object eng = BydReflect.getDeviceInstance(c, DEV_ENGINE);
+                if (eng != null) {
+                    if (voiceSim == null) {
+                        Integer vs = decInt(BydReflect.callInt(eng, DEV_ENGINE, "getEngineVoiceSimulatorState", null));
+                        if (vs != null) voiceSim = Boolean.valueOf(vs.intValue() == 1);
+                    }
+                    if (engPow == null) {
+                        Double ep = BydReflect.callDouble(eng, DEV_ENGINE, "getEnginePower", null);
+                        if (ep != null) engPow = BydReflect.decodeFloat(ep.floatValue());
                     }
                 }
-                if (any) allLocked = Boolean.valueOf(all);
             }
 
-            // Best-effort read-only telemetry
-            Object stat = BydReflect.getDeviceInstance(c, DEV_STATISTIC);
-            if (stat != null) {
-                totalOdo = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getTotalMileageValue", null));
-                evOdo = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getEVMileageValue", null));
-                hevOdo = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getHEVMileageValue", null));
-                Double epct = BydReflect.callDouble(stat, DEV_STATISTIC, "getElecPercentageValue", null);
-                if (epct != null) {
-                    Float f = BydReflect.decodeFloat(epct.floatValue());
-                    if (f != null && f.floatValue() >= 0f && f.floatValue() <= 100f) {
-                        soc = Integer.valueOf(Math.round(f.floatValue()));
+            // DoorLock (only fill if missing from Path A)
+            if (allLocked == null) {
+                Object lock = BydReflect.getDeviceInstance(c, DEV_DOOR_LOCK);
+                if (lock != null) {
+                    boolean any = false, all = true;
+                    for (int i = 0; i < 4; i++) {
+                        Integer ls = decInt(BydReflect.callInt(lock, DEV_DOOR_LOCK, "getDoorLockStatus", new Class<?>[]{int.class}, Integer.valueOf(i)));
+                        if (ls != null) {
+                            boolean isL = ls.intValue() == 1;
+                            locks[i] = Boolean.valueOf(isL);
+                            any = true;
+                            if (!isL) all = false;
+                        }
+                    }
+                    if (any) allLocked = Boolean.valueOf(all);
+                }
+            }
+
+            // Best-effort read-only telemetry (STRICT null-guards so Path B NEVER wipes live Path A Shizuku values)
+            if (totalOdo == null || evOdo == null || hevOdo == null || soc == null
+                    || evRange == null || fuelRange == null || soh == null) {
+                Object stat = BydReflect.getDeviceInstance(c, DEV_STATISTIC);
+                if (stat != null) {
+                    if (totalOdo == null) {
+                        Integer v = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getTotalMileageValue", null));
+                        if (v != null && v.intValue() >= 0) totalOdo = v;
+                    }
+                    if (evOdo == null) {
+                        Integer v = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getEVMileageValue", null));
+                        if (v != null && v.intValue() >= 0) evOdo = v;
+                    }
+                    if (hevOdo == null) {
+                        Integer v = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getHEVMileageValue", null));
+                        if (v != null && v.intValue() >= 0) hevOdo = v;
+                    }
+                    if (soc == null) {
+                        Double epct = BydReflect.callDouble(stat, DEV_STATISTIC, "getElecPercentageValue", null);
+                        if (epct != null) {
+                            Float f = BydReflect.decodeFloat(epct.floatValue());
+                            if (f != null && f.floatValue() >= 0f && f.floatValue() <= 100f) {
+                                soc = Integer.valueOf(Math.round(f.floatValue()));
+                            }
+                        }
+                    }
+                    if (evRange == null) {
+                        Integer v = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getElecDrivingRangeValue", null));
+                        if (v != null && v.intValue() >= 0 && v.intValue() < 2046) evRange = v;
+                    }
+                    if (fuelRange == null) {
+                        Integer v = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getFuelDrivingRangeValue", null));
+                        if (v != null && v.intValue() >= 0 && v.intValue() < 2046) fuelRange = v;
+                    }
+                    if (soh == null) {
+                        Integer v = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getBatterySOH", null));
+                        if (v != null && v.intValue() > 0 && v.intValue() <= 100) soh = v;
                     }
                 }
-                evRange = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getElecDrivingRangeValue", null));
-                fuelRange = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getFuelDrivingRangeValue", null));
-                soh = decInt(BydReflect.callInt(stat, DEV_STATISTIC, "getBatterySOH", null));
             }
 
-            Object spd = BydReflect.getDeviceInstance(c, DEV_SPEED);
-            if (spd != null) {
-                Double sv = BydReflect.callDouble(spd, DEV_SPEED, "getCurrentSpeed", null);
-                if (sv != null) speed = BydReflect.decodeFloat(sv.floatValue());
+            if (speed == null) {
+                Object spd = BydReflect.getDeviceInstance(c, DEV_SPEED);
+                if (spd != null) {
+                    Double sv = BydReflect.callDouble(spd, DEV_SPEED, "getCurrentSpeed", null);
+                    if (sv != null) speed = BydReflect.decodeFloat(sv.floatValue());
+                }
             }
 
-            Object gb = BydReflect.getDeviceInstance(c, DEV_GEARBOX);
-            if (gb != null) {
-                Integer gt = decInt(BydReflect.callInt(gb, DEV_GEARBOX, "getGearboxAutoModeType", null));
-                if (gt == null) gt = decInt(BydReflect.callInt(gb, DEV_GEARBOX, "getGearState", null));
-                if (gt != null) gear = decodeGear(gt.intValue());
+            if (gear == null) {
+                Object gb = BydReflect.getDeviceInstance(c, DEV_GEARBOX);
+                if (gb != null) {
+                    Integer gt = decInt(BydReflect.callInt(gb, DEV_GEARBOX, "getGearboxAutoModeType", null));
+                    if (gt == null) gt = decInt(BydReflect.callInt(gb, DEV_GEARBOX, "getGearState", null));
+                    if (gt != null) gear = decodeGear(gt.intValue());
+                }
             }
 
-            Object chg = BydReflect.getDeviceInstance(c, DEV_CHARGING);
-            if (chg != null) {
-                Integer cs = decInt(BydReflect.callInt(chg, DEV_CHARGING, "getChargingState", null));
-                if (cs != null) charging = Boolean.valueOf(cs.intValue() == 1 || cs.intValue() == 2);
+            if (charging == null) {
+                Object chg = BydReflect.getDeviceInstance(c, DEV_CHARGING);
+                if (chg != null) {
+                    Integer cs = decInt(BydReflect.callInt(chg, DEV_CHARGING, "getChargingState", null));
+                    if (cs != null) charging = Boolean.valueOf(cs.intValue() == 1 || cs.intValue() == 2);
+                }
             }
         }
 
         int denied = 0;
-        for (Map.Entry<String, BydReflect.DeviceStatus> e : BydReflect.snapshotStatuses().entrySet()) {
-            if (e.getValue() != null && e.getValue().permissionDenied) denied++;
+        if (!shizukuAuto) {
+            for (Map.Entry<String, BydReflect.DeviceStatus> e : BydReflect.snapshotStatuses().entrySet()) {
+                if (e.getValue() != null && e.getValue().permissionDenied) denied++;
+            }
         }
 
         return new Snapshot(
@@ -1634,7 +1769,7 @@ public final class BydHal {
             pmIn, pmOut, pmLv, anion, pmPow,
             dHeat, dVent, pHeat, pVent, stHeat,
             doors, locks, allLocked,
-            null, null, null,
+            windowState, sunroofPct, sunshadePct,
             drl, voiceSim, engPow,
             denied, System.currentTimeMillis(),
             ambOn, ambBri, ambColor, cabLight, trunkOpen, mirrorsFolded

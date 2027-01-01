@@ -921,6 +921,27 @@ public class BydChinaDshGoTest {
         assertEquals(DshGoLocalReflex.CommandKind.NOOP,
                 reflex.evaluate("确认执行", false, false, false, 40000L).kind);
 
+        // END_SESSION local reflex + false-positive guards
+        assertEquals(DshGoLocalReflex.CommandKind.NOOP,
+                reflex.evaluate("退下吧", false, false, false, 80000L).kind);
+        assertEquals(DshGoLocalReflex.CommandKind.END_SESSION,
+                reflex.evaluate("退下吧", false, true, false, 80000L).kind);
+        assertTrue(DshGoLocalReflex.matchesEndSession("退下"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("大肥鱼退下吧"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("挂断"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("结束通话"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("先这样吧"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("好了没事了"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("大肥鱼拜拜"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("去休息吧"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("ok goodbye"));
+        assertTrue(DshGoLocalReflex.matchesEndSession("hang up"));
+        assertFalse(DshGoLocalReflex.matchesEndSession("关闭语音唤醒"));
+        assertFalse(DshGoLocalReflex.matchesEndSession("播放拜拜"));
+        assertFalse(DshGoLocalReflex.matchesEndSession("导航到再见咖啡馆"));
+        assertFalse(DshGoLocalReflex.matchesEndSession("查一下再见爱人什么时候播出"));
+        assertFalse(DshGoLocalReflex.matchesEndSession("我今天其实没什么事了帮我看看附近的咖啡馆然后导航过去"));
+
         String sanitized = DshGoSpeechChunker.sanitizeForSpeech(
                 "你好 **主人**！查看 [文档](https://example.com/a) 和 ```java\nint x=1;\n``` `代码`");
         assertFalse(sanitized.contains("https://"));
@@ -1180,11 +1201,22 @@ public class BydChinaDshGoTest {
                 new JSONObject().put("action", "set_wallpaper").put("wallpaper_mode", "live_starlight"), gate, null).optBoolean("ok"));
         assertTrue(DshGoVehicleTools.execute("whale_persona_voice",
                 new JSONObject().put("action", "set_wake_word").put("wake_word", "小鲸鱼"), gate, null).optBoolean("ok"));
+        assertTrue(gate.evaluate("whale_persona_voice",
+                new JSONObject().put("action", "end_session"), 80.0f, null).allowed);
+        assertTrue(DshGoVehicleTools.execute("whale_persona_voice",
+                new JSONObject().put("action", "end_session"), gate, null).optBoolean("ok"));
+        assertEquals(24, DshGoVehicleTools.toolSchemas().length());
 
         // New v1.3.0 CN + EN offline intents
         assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("你好大肥鱼切换到驻车休憩模式").toolName);
         assertEquals("cockpit_layout_compose", DshGoOfflineIntent.match("切换星海壁纸").toolName);
         assertEquals("whale_persona_voice", DshGoOfflineIntent.match("把唤醒词改成小鲸鱼").toolName);
+        DshGoOfflineIntent.IntentCall dismissMatch = DshGoOfflineIntent.match("大肥鱼退下吧");
+        assertEquals("whale_persona_voice", dismissMatch.toolName);
+        assertEquals("end_session", dismissMatch.args.optString("action"));
+        DshGoOfflineIntent.IntentCall wakeOffMatch = DshGoOfflineIntent.match("关闭语音唤醒");
+        assertEquals("whale_persona_voice", wakeOffMatch.toolName);
+        assertEquals("set_wake_word", wakeOffMatch.args.optString("action"));
         assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("把氛围灯调成冰蓝色").toolName);
         assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("折叠后视镜").toolName);
         assertEquals("byd_xiaodi_cabin_system", DshGoOfflineIntent.match("行车记录仪抓拍").toolName);
@@ -2352,6 +2384,127 @@ public class BydChinaDshGoTest {
         assertFalse("AutoNavi must NOT be intercepted as launcher right after homekey",
                 NotifArt.shouldInterceptHomeWindow("com.byd.automap", "com.autonavi.auto.MainMapActivity",
                         "com.stradaos.hanspace", emptySet, emptySet, 400L));
+
+        // 10. Real-car DiLink 4.0 nav HUD fixes: ignore idle service notification, keep nav on background, parse floating overlay
+        assertNull("EXTRA_STATE=2 (background) must not end navigation", ChinaCarNav.resolveStateChangeNavigating(2));
+        assertNull("EXTRA_STATE=4 (route calc) must not end navigation", ChinaCarNav.resolveStateChangeNavigating(4));
+        assertNull("EXTRA_STATE=40 (BYD ping) must not alter navigation", ChinaCarNav.resolveStateChangeNavigating(40));
+        assertEquals(Boolean.TRUE, ChinaCarNav.resolveStateChangeNavigating(8));
+        assertEquals(Boolean.TRUE, ChinaCarNav.resolveStateChangeNavigating(10));
+        assertEquals(Boolean.FALSE, ChinaCarNav.resolveStateChangeNavigating(9));
+        assertEquals(Boolean.FALSE, ChinaCarNav.resolveStateChangeNavigating(12));
+        assertEquals(Boolean.FALSE, ChinaCarNav.resolveStateChangeNavigating(24));
+        assertNull("Idle BYD AutoMap keepalive notification must not fake nav HUD",
+                ChinaCarNav.parseNavNotification("com.byd.automap", "高德地图定制版", "地图服务", "", true));
+        assertTrue(ChinaCarNav.isKnownNavPackage("com.autonavi.amapautoclone"));
+        assertTrue(ChinaCarNav.isKnownNavPackage("com.baidu.mapauto"));
+
+        java.util.List<String> bydMiniOverlay = java.util.Arrays.asList(
+                "73", "@hint:tv_float_window_navi_turn_distance", "米", "@hint:tv_float_window_navi_turn_distance_unit");
+        ChinaCarNav.HudState ovMini = ChinaCarNav.parseNavOverlayTexts("com.byd.automap", bydMiniOverlay);
+        assertNotNull("Must parse BYD AutoMap floating widget even with interleaved @hint tokens", ovMini);
+        assertTrue(ovMini.navigating);
+        assertEquals(73, ovMini.segRemainDisM);
+
+        // BYD DiLink 4.0 AmapService + AbsBYDAutoDevice UTF-16LE road name & cluster nav log parser
+        assertEquals("无名道路", ChinaCarNav.decodeSignedUtf16LeArray("-32, 101, 13, 84, 83, -112, -17, -115"));
+        String liveBydLog = "01-01 23:32:09.993 3255 3255 D AmapService: SEG_REMAIN_DIS: 73 | "
+                + "01-01 23:32:09.993 3255 3255 D AmapService: ROUTE_REMAIN_DIS: 833907 | "
+                + "01-01 23:32:09.993 3255 3255 D AmapService: NEW_ICON: 2 | "
+                + "01-01 23:32:09.993 3255 3255 D AmapService: NEXT_ROAD_NAME: 无...路 | "
+                + "01-01 23:32:09.993 3255 3255 D AmapService: ETA_TEXT string: 预计明天 07:50 到达 | "
+                + "01-01 23:32:09.993 3255 3255 D AmapService: ROUTE_REMAIN_DIS_AUTO: 833公里 | "
+                + "01-01 23:32:09.993 3255 3255 D AmapService: ROUTE_REMAIN_TIME_AUTO: 8时18分 | "
+                + "01-01 23:31:09.892 3255 3255 D AbsBYDAutoDevice: set featureID is 43fa1008 bufferDataValue is [-32, 101, 13, 84, 83, -112, -17, -115] | "
+                + "01-01 23:32:09.993 3255 3255 D AmapService: BroadcastReceiver action = AUTONAVI_STANDARD_BROADCAST_SEND,mIsBydMap=false,mIsBYDMapNaving=true,mIsGAODENaving=false";
+        ChinaCarNav.HudState bydLogHud = ChinaCarNav.parseBydAmapServiceLog(liveBydLog);
+        assertNotNull("Must parse live BYD AmapService log", bydLogHud);
+        assertTrue(bydLogHud.navigating);
+        assertEquals("←", bydLogHud.maneuverArrow);
+        assertEquals(73, bydLogHud.segRemainDisM);
+        assertEquals("无名道路", bydLogHud.nextRoadName);
+        assertTrue(bydLogHud.etaText.contains("833公里") && bydLogHud.etaText.contains("8时18分"));
+
+        ChinaCarNav.HudState bydLogEnded = ChinaCarNav.parseBydAmapServiceLog(
+                "01-01 23:33:00.000 3255 3255 D AmapService: BroadcastReceiver action = AUTONAVI_STANDARD_BROADCAST_SEND,mIsBydMap=false,mIsBYDMapNaving=false,mIsGAODENaving=false");
+        assertNotNull(bydLogEnded);
+        assertFalse("Must clear navigating when mIsBYDMapNaving=false", bydLogEnded.navigating);
+
+        java.util.List<String> bydRichOverlay = java.util.Arrays.asList(
+                "@desc:右前方", "1.2", "公里", "进入深南大道", "剩12.5公里", "25分钟", "限速80");
+        ChinaCarNav.HudState ovRich = ChinaCarNav.parseNavOverlayTexts("com.byd.automap", bydRichOverlay);
+        assertNotNull(ovRich);
+        assertEquals("↗", ovRich.maneuverArrow);
+        assertEquals(1200, ovRich.segRemainDisM);
+        assertEquals("深南大道", ovRich.nextRoadName);
+        assertTrue(ovRich.etaText.contains("12.5公里") && ovRich.etaText.contains("25分钟"));
+        assertEquals(80, ovRich.limitedSpeedKmh);
+
+        assertNull("Non-nav AutoMap button bar must not trigger overlay HUD",
+                ChinaCarNav.parseNavOverlayTexts("com.byd.automap", java.util.Arrays.asList("高德地图定制版", "退出", "静音")));
+
+        // 11. Extended 56-item BYD Han DM-i Shizuku autoservice batch queries
+        assertEquals(56, BydAutoServiceClient.BATCH_QUERIES.length);
+        assertEquals(BydAutoServiceClient.FID_R_AC_TEMP_DEPUTY, BydAutoServiceClient.BATCH_QUERIES[45][2]);
+        assertEquals(BydAutoServiceClient.FID_R_LOCK_FL, BydAutoServiceClient.BATCH_QUERIES[55][2]);
+        StringBuilder sb56 = new StringBuilder("OK 56");
+        for (int i = 0; i < 56; i++) sb56.append(" 0,").append(i == 45 ? 26 : 1);
+        BydAutoServiceClient.BatchData bd56 = BydAutoServiceClient.parseBatchResponse(sb56.toString(), 56);
+        assertNotNull(bd56);
+        assertEquals(Integer.valueOf(26), bd56.validInt(45));
+        assertEquals(Integer.valueOf(1), bd56.validInt(55));
+
+        // 12. Center-corridor floating nav & portrait phone app auto-float windowing policy
+        assertTrue(HanAppWindowPolicy.isNavigationApp("com.byd.automap"));
+        assertTrue(HanAppWindowPolicy.isNavigationApp("com.autonavi.amapautoclone"));
+        assertTrue(HanAppWindowPolicy.isNavigationApp("com.autonavi.amapauto.chenmo"));
+        assertTrue(HanAppWindowPolicy.isNavigationApp("com.baidu.mapauto"));
+        assertTrue(HanAppWindowPolicy.isNavigationApp("com.sogou.map.android.maps"));
+        assertFalse(HanAppWindowPolicy.isNavigationApp("com.quark.browser"));
+
+        // Portrait phone apps auto-detected by unified structural policy; car/TV/auto/nav/landscape apps stay fullscreen
+        assertTrue("Portrait launcher app must float",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.xunlei.downloadprovider", 1, 931, 15, false, 0));
+        assertTrue("Phone app with portrait activity majority must float",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.quark.browser", -1, 142, 17, false, 0));
+        assertTrue("Douyin (4P/0L) must float in unified policy",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.ss.android.ugc.awemenplay", 5, 4, 0, 33, false, false, 0));
+        assertTrue("Unlisted 3rd-party phone app (e.g. StreamMusic / v2rayNG) must float automatically without hardcoding",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("cn.aqzscn.stream_music", -1, 0, 0, 12, false, false, 0));
+        assertTrue("ADBHelper phone app must float",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.didjdk.adbhelper", -1, 0, 0, false, 0));
+        assertFalse("Landscape-heavy 3rd-party game/video app (>=20% landscape) must stay fullscreen",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.example.landgame", -1, 0, 4, 10, false, false, 0));
+        assertFalse("Car-edition NetEase IoT must stay fullscreen",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.netease.cloudmusic.iot", 4, 8, 0, false, 0));
+        assertFalse("Car-edition QQ Music must stay fullscreen",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.tencent.qqmusiccar", -1, 0, 0, false, 0));
+        assertFalse("Nav app must NOT launch as portrait phone app (uses center-nav on home return)",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.byd.automap", -1, 0, 0, true, 0));
+        assertFalse("Landscape-locked TV app must stay fullscreen",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.shafa.markethd", 0, 0, 1, false, 0));
+        assertTrue("User FORCE_FLOAT override must win",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.mgtv.auto", 0, 0, 20, false, HanAppWindowPolicy.OVERRIDE_FORCE_FLOAT));
+        assertFalse("User FORCE_FULL override must win",
+                HanAppWindowPolicy.classifyPortraitPhoneApp("com.xunlei.downloadprovider", 1, 931, 15, false, HanAppWindowPolicy.OVERRIDE_FORCE_FULL));
+
+        // Override serialization round-trip
+        java.util.Map<String, Integer> ovMap = HanAppWindowPolicy.parseOverrides("com.quark.browser=2;com.mgtv.auto=1");
+        assertEquals(Integer.valueOf(2), ovMap.get("com.quark.browser"));
+        assertEquals(Integer.valueOf(1), ovMap.get("com.mgtv.auto"));
+        java.util.Map<String, Integer> ovBack = HanAppWindowPolicy.parseOverrides(HanAppWindowPolicy.serializeOverrides(ovMap));
+        assertEquals(ovMap, ovBack);
+
+        // Bounds geometry on 1920x1080 BYD Han landscape screen
+        int[] navBox = HanAppWindowPolicy.computeCenterNavBounds(1920, 1080);
+        assertTrue("Center nav must clear left AI card", navBox[0] >= 520);
+        assertTrue("Center nav must clear right Music card", navBox[0] + navBox[2] <= 1400);
+        assertTrue("Center nav must clear top status bar", navBox[1] >= 52);
+        assertTrue("Center nav must clear bottom dock", navBox[1] + navBox[3] <= 990);
+
+        int[] phoneBox = HanAppWindowPolicy.computePortraitFloatBounds(1920, 1080);
+        assertTrue("Portrait phone float must be taller than wide", phoneBox[3] > phoneBox[2]);
+        assertTrue("Portrait phone float width sensible", phoneBox[2] >= 360 && phoneBox[2] <= 540);
     }
 
     private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,

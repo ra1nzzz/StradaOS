@@ -788,17 +788,7 @@ public final class BydCarActions {
     }
 
     private static boolean launchPackage(Context ctx, String pkg) {
-        try {
-            PackageManager pm = ctx.getPackageManager();
-            if (pm == null) return false;
-            Intent i = pm.getLaunchIntentForPackage(pkg);
-            if (i == null) return false;
-            addNewTaskIfNeeded(ctx, i);
-            ctx.startActivity(i);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return HanAppLauncher.launchPackage(ctx, pkg);
     }
 
     private static boolean startAction(Context ctx, String action) {

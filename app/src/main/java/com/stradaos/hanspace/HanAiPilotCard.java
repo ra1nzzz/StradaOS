@@ -556,6 +556,17 @@ public class HanAiPilotCard extends LinearLayout {
         updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
     }
 
+    public void requestGracefulEndVoiceSession() {
+        if (voiceEngine != null && (realtimeActive || voiceEngine.isRealtimeSessionActive())) {
+            voiceEngine.scheduleGracefulEndSession("已退下，回到待命");
+            subHeaderTv.setText("即将退下…");
+            subHeaderTv.setTextColor(HanSpace.textSecondary(light));
+            subHeaderTv.setVisibility(VISIBLE);
+            return;
+        }
+        interruptSpeech();
+    }
+
     private String lastSubmittedPrompt = "";
     private long lastSubmittedAtMs = 0L;
 
@@ -571,15 +582,28 @@ public class HanAiPilotCard extends LinearLayout {
         lastSubmittedAtMs = nowMs;
 
         if (voiceEngine != null) {
+            boolean rtOn = realtimeActive || voiceEngine.isRealtimeSessionActive();
+            if (rtOn && DshGoLocalReflex.matchesEndSession(prompt)) {
+                appendEntry(new ChatEntry(true, prompt));
+                voiceEngine.stopRealtimeSession("已退下，回到待命");
+                realtimeActive = false;
+                activeRealtimeReply = null;
+                micActive = false;
+                speakingActive = false;
+                avatarView.setSyntheticSpeaking(false);
+                updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+                return;
+            }
             DshGoLocalReflex.Decision dec = voiceEngine.getReflex().evaluate(
-                prompt, speakingActive, busy, false, nowMs);
-            if (dec.kind == DshGoLocalReflex.CommandKind.STOP_SPEECH) {
+                prompt, speakingActive, busy || rtOn, false, nowMs);
+            if (dec.kind == DshGoLocalReflex.CommandKind.STOP_SPEECH
+                    || dec.kind == DshGoLocalReflex.CommandKind.END_SESSION) {
                 interruptSpeech();
                 return;
             }
             // If StepAudio 3 Realtime call is active, route text into the same session so local TTS
             // and Realtime never answer the same command twice.
-            if (realtimeActive || voiceEngine.isRealtimeSessionActive()) {
+            if (rtOn) {
                 activeRealtimeReply = null;
                 appendEntry(new ChatEntry(true, prompt));
                 if (voiceEngine.sendRealtimeTextTurn(prompt)) {
@@ -773,7 +797,7 @@ public class HanAiPilotCard extends LinearLayout {
                             avatarView.feedMicEnergy(rms);
                             voiceWave.setEnergy(rms);
                             voiceWave.setActive(micActive || realtimeActive || speakingActive);
-                            emitOrb(rms, realtimeActive ? "realtime" : "listening");
+                            emitOrb(rms, realtimeActive ? "realtime" : (micActive ? "listening" : "idle"));
                         }
                     });
                 }
@@ -784,7 +808,7 @@ public class HanAiPilotCard extends LinearLayout {
                             avatarView.feedMicEnergy(rms);
                             voiceWave.setEnergy(rms);
                             voiceWave.setActive(rms > 0.02f || speakingActive || realtimeActive);
-                            emitOrb(rms, realtimeActive ? "realtime" : "speaking");
+                            emitOrb(rms, realtimeActive ? "realtime" : (speakingActive ? "speaking" : "idle"));
                         }
                     });
                 }
@@ -860,13 +884,20 @@ public class HanAiPilotCard extends LinearLayout {
                     ui.post(new Runnable() {
                         public void run() {
                             realtimeActive = active;
-                            voiceWave.setActive(active || micActive || speakingActive);
                             if (!active) {
                                 activeRealtimeReply = null;
-                                if (!busy && !micActive && !speakingActive) {
+                                micActive = false;
+                                speakingActive = false;
+                                avatarView.setSyntheticSpeaking(false);
+                                voiceWave.setActive(false);
+                                if (!busy) {
                                     updateStateUi(WhaleAvatarEngine.AvatarState.IDLE, "车载语音助手");
+                                } else {
+                                    subHeaderTv.setText("正在思考…");
+                                    subHeaderTv.setVisibility(VISIBLE);
                                 }
                             } else {
+                                voiceWave.setActive(true);
                                 int mm = elapsedSec / 60;
                                 int ss = elapsedSec % 60;
                                 subHeaderTv.setText(String.format(Locale.US, "实时通话 %02d:%02d", mm, ss));
@@ -880,10 +911,16 @@ public class HanAiPilotCard extends LinearLayout {
 
                 public void onRealtimeUserTranscript(final String text) {
                     if (text == null || text.trim().length() == 0) return;
+                    final String clean = text.trim();
                     ui.post(new Runnable() {
                         public void run() {
                             activeRealtimeReply = null;
-                            appendEntry(new ChatEntry(true, text.trim()));
+                            appendEntry(new ChatEntry(true, clean));
+                            if (realtimeActive && DshGoLocalReflex.matchesEndSession(clean)) {
+                                subHeaderTv.setText("即将退下…");
+                                subHeaderTv.setTextColor(HanSpace.textSecondary(light));
+                                subHeaderTv.setVisibility(VISIBLE);
+                            }
                         }
                     });
                 }

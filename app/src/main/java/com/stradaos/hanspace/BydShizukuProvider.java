@@ -19,7 +19,9 @@ public class BydShizukuProvider extends ContentProvider {
 
     private static final String METHOD_SEND_BINDER = "sendBinder";
     private static final String METHOD_GET_BINDER = "getBinder";
+    private static final String METHOD_SEND_WINDOW_BRIDGE = "sendWindowBridge";
     private static final String EXTRA_BINDER = "moe.shizuku.privileged.api.intent.extra.BINDER";
+    private static final String EXTRA_WINDOW_BINDER = "hanspace.extra.WINDOW_BINDER";
 
     @Override
     public void attachInfo(android.content.Context context, ProviderInfo info) {
@@ -33,6 +35,22 @@ public class BydShizukuProvider extends ContentProvider {
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
+        if (METHOD_SEND_WINDOW_BRIDGE.equals(method)) {
+            if (extras == null) return null;
+            IBinder wb = null;
+            if (android.os.Build.VERSION.SDK_INT >= 18) {
+                wb = extras.getBinder(EXTRA_WINDOW_BINDER);
+            }
+            if (wb == null) {
+                extras.setClassLoader(BinderContainer.class.getClassLoader());
+                BinderContainer container = extras.getParcelable(EXTRA_BINDER);
+                if (container != null) wb = container.binder;
+            }
+            if (wb != null) {
+                HanWindowBridge.onBinderReceived(wb);
+            }
+            return new Bundle();
+        }
         if (METHOD_SEND_BINDER.equals(method)) {
             if (extras == null) return null;
             extras.setClassLoader(BinderContainer.class.getClassLoader());

@@ -1009,15 +1009,7 @@ public final class ChinaCarMedia {
     }
 
     private static boolean launchPackage(Context ctx, PackageManager pm, String pkg) {
-        try {
-            Intent i = pm.getLaunchIntentForPackage(pkg);
-            if (i == null) return false;
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(i);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return HanAppLauncher.launchPackage(ctx, pkg);
     }
 
     private static void dispatchMediaKey(Context ctx, AudioManager am, int keyCode) {

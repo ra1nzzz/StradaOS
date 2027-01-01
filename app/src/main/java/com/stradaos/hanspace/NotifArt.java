@@ -21,8 +21,10 @@ import java.util.List;
 public class NotifArt extends AccessibilityService {
 
     public interface Listener { void onAaNotification(Bitmap art, List<String> texts); }
+    public interface NavReturnListener { void onReturnedFromNav(String navPkg); }
 
     static Listener listener;
+    static volatile NavReturnListener navReturnListener;
     static Bitmap lastArt;
     static List<String> lastTexts = new ArrayList<String>();
     static long lastAt;
@@ -77,6 +79,13 @@ public class NotifArt extends AccessibilityService {
     static volatile String lastForegroundPkg = "";
     static volatile String conflictLauncherPkg = "";
     static volatile long lastHomeKeyAt;
+    static volatile String lastNavForegroundPkg = "";
+    static volatile long lastNavForegroundAtMs;
+    static volatile String lastNonHomeAppPkg = "";
+    static volatile String pendingReturnNavPkg = "";
+    static volatile long pendingReturnNavAtMs;
+    private static volatile String lastAutoFloatedPortraitPkg = "";
+    private static volatile long lastAutoFloatedPortraitAtMs;
     /** «paquete/actividad» de las otras pantallas de inicio (conservado por compatibilidad). */
     static volatile java.util.HashSet<String> homes = new java.util.HashSet<String>();
     /** Paquetes de launchers descubiertos vía CATEGORY_HOME. */
@@ -145,6 +154,10 @@ public class NotifArt extends AccessibilityService {
     private int burstCount;
     private long burstMuteUntilMs;
     private Runnable pendingVerifyRunnable;
+    private Runnable pendingNavOverlayScan;
+    private long lastNavOverlayScanMs;
+    private String lastNavOverlayLogSig = "";
+    private String activeNavOverlayPkg = "";
 
     /** 标记用户主动从汉Space切回原车/布丁桌面，允许短时停留并在打开其他应用后自动恢复 HOME 守护。 */
     static void allowFactoryLauncherTemporarily() {
@@ -202,16 +215,21 @@ public class NotifArt extends AccessibilityService {
             android.accessibilityservice.AccessibilityServiceInfo info = getServiceInfo();
             boolean on = guardOn(this);
             if (info != null) {
+                info.eventTypes = AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+                        | AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                        | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+                if (android.os.Build.VERSION.SDK_INT >= 21) {
+                    info.eventTypes |= AccessibilityEvent.TYPE_WINDOWS_CHANGED;
+                    info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 18) {
+                    info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+                }
+                info.packageNames = null;
+                info.notificationTimeout = on ? 80 : 120;
                 if (on) {
-                    info.eventTypes = AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
-                            | AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
-                    info.packageNames = null;
-                    info.notificationTimeout = 80;
                     homes = otherHomes(this);
                     homePackages = otherHomePackages(this);
-                } else {
-                    info.eventTypes = AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED;
-                    info.packageNames = new String[]{"com.andrerinas.headunitrevived"};
                 }
                 setServiceInfo(info);
             }
@@ -219,6 +237,157 @@ public class NotifArt extends AccessibilityService {
                 registerHomeKeyReceiver();
             } else {
                 unregisterHomeKeyReceiver();
+            }
+            scheduleNavOverlayScan(true);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Triggers an immediate throttled scan of visible navigation overlay windows (e.g. BYD AutoMap). */
+    static void pollNavOverlayNow() {
+        NotifArt s = self;
+        if (s != null && running) {
+            s.scheduleNavOverlayScan(false);
+        }
+    }
+
+    private void scheduleNavOverlayScan(boolean immediate) {
+        if (android.os.Build.VERSION.SDK_INT < 21) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long elapsed = now - lastNavOverlayScanMs;
+        long delay = immediate ? 0L : (elapsed >= 350L ? 0L : (350L - elapsed));
+        if (pendingNavOverlayScan != null) {
+            if (delay > 0L) return;
+            mainHandler.removeCallbacks(pendingNavOverlayScan);
+            pendingNavOverlayScan = null;
+        }
+        pendingNavOverlayScan = new Runnable() {
+            @Override
+            public void run() {
+                pendingNavOverlayScan = null;
+                if (!running) return;
+                scanNavOverlayWindows();
+            }
+        };
+        if (delay <= 0L) {
+            mainHandler.post(pendingNavOverlayScan);
+        } else {
+            mainHandler.postDelayed(pendingNavOverlayScan, delay);
+        }
+    }
+
+    private void scanNavOverlayWindows() {
+        if (android.os.Build.VERSION.SDK_INT < 21) return;
+        lastNavOverlayScanMs = android.os.SystemClock.elapsedRealtime();
+        try {
+            List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null || windows.isEmpty()) {
+                if (activeNavOverlayPkg.length() > 0) {
+                    String prevPkg = activeNavOverlayPkg;
+                    activeNavOverlayPkg = "";
+                    ChinaCarNav.onNavOverlayCleared(prevPkg);
+                }
+                return;
+            }
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            int screenArea = Math.max(1, dm.widthPixels * dm.heightPixels);
+            boolean hanSpaceFg = getPackageName().equals(lastForegroundPkg);
+
+            String foundPkg = "";
+            List<String> foundTokens = null;
+            String foundDebugMeta = "";
+
+            for (int i = 0; i < windows.size(); i++) {
+                android.view.accessibility.AccessibilityWindowInfo w = windows.get(i);
+                if (w == null) continue;
+                android.view.accessibility.AccessibilityNodeInfo root = null;
+                try {
+                    root = w.getRoot();
+                    if (root == null) continue;
+                    CharSequence pkgCs = root.getPackageName();
+                    if (pkgCs == null) continue;
+                    String pkg = pkgCs.toString();
+                    if (!ChinaCarNav.isKnownNavPackage(pkg)) continue;
+
+                    android.graphics.Rect bounds = new android.graphics.Rect();
+                    w.getBoundsInScreen(bounds);
+                    int winArea = Math.max(0, bounds.width() * bounds.height());
+                    int wType = w.getType();
+                    // Accept any nav window while HanSpace is foreground, or any floating/non-fullscreen nav card
+                    boolean isOverlayCard = hanSpaceFg
+                            || wType != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                            || winArea < (int) (screenArea * 0.65f);
+                    if (!isOverlayCard) continue;
+
+                    List<String> tokens = new ArrayList<String>();
+                    collectNavOverlayNodes(root, tokens, 0);
+                    if (!tokens.isEmpty()) {
+                        foundPkg = pkg;
+                        foundTokens = tokens;
+                        foundDebugMeta = "type=" + wType + " bounds=" + bounds.toShortString();
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (root != null) {
+                        try { root.recycle(); } catch (Throwable ignored) { }
+                    }
+                }
+            }
+
+            if (foundTokens != null && foundPkg.length() > 0) {
+                activeNavOverlayPkg = foundPkg;
+                String sig = foundPkg + "|" + foundTokens.toString();
+                if (!sig.equals(lastNavOverlayLogSig)) {
+                    lastNavOverlayLogSig = sig;
+                    android.util.Log.i("HanNavOverlay", foundPkg + " [" + foundDebugMeta + "] -> " + foundTokens);
+                }
+                ChinaCarNav.onNavOverlaySnapshot(foundPkg, foundTokens);
+            } else if (activeNavOverlayPkg.length() > 0) {
+                String prevPkg = activeNavOverlayPkg;
+                activeNavOverlayPkg = "";
+                lastNavOverlayLogSig = "";
+                ChinaCarNav.onNavOverlayCleared(prevPkg);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void collectNavOverlayNodes(android.view.accessibility.AccessibilityNodeInfo node,
+                                               List<String> out, int depth) {
+        if (node == null || depth > 12 || out.size() >= 40) return;
+        try {
+            CharSequence txt = node.getText();
+            if (txt != null) {
+                String s = txt.toString().trim();
+                if (s.length() > 0) out.add(s);
+            }
+            CharSequence desc = node.getContentDescription();
+            if (desc != null) {
+                String d = desc.toString().trim();
+                if (d.length() > 0 && (txt == null || !d.equals(txt.toString().trim()))) {
+                    out.add("@desc:" + d);
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 18) {
+                String vid = node.getViewIdResourceName();
+                if (vid != null && vid.length() > 0) {
+                    String low = vid.toLowerCase(java.util.Locale.US);
+                    if (low.contains("turn") || low.contains("icon") || low.contains("arrow")
+                            || low.contains("sou") || low.contains("maneuver")) {
+                        int slash = vid.lastIndexOf('/');
+                        out.add("@hint:" + (slash >= 0 ? vid.substring(slash + 1) : vid));
+                    }
+                }
+            }
+            int count = node.getChildCount();
+            for (int i = 0; i < count && out.size() < 40; i++) {
+                android.view.accessibility.AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) {
+                    try {
+                        collectNavOverlayNodes(child, out, depth + 1);
+                    } finally {
+                        try { child.recycle(); } catch (Throwable ignored) { }
+                    }
+                }
             }
         } catch (Throwable ignored) { }
     }
@@ -237,13 +406,30 @@ public class NotifArt extends AccessibilityService {
                     long now = android.os.SystemClock.elapsedRealtime();
                     lastHomeKeyAt = now;
                     factoryAllowed = false;
-                    // 若当前在其他应用（如高德/网易云/设置），立即拉起汉Space；
-                    // 若当前已在汉Space，则等待 200ms 校验并在桌面切入瞬间由 onWindow 夺回。
+                    // If user is pressing HOME while returning from ANY navigation app (regardless of how long
+                    // they were navigating!), immediately arm pendingReturnNavPkg so Center Nav Card opens!
+                    if (HanAppWindowPolicy.isNavigationApp(lastNonHomeAppPkg)) {
+                        pendingReturnNavPkg = lastNonHomeAppPkg;
+                        pendingReturnNavAtMs = now;
+                    }
+                    // If user presses HOME while already on HanSpace and a portrait floating window is open,
+                    // neatly retract the floating window to its edge bubble so HOME gives a clean cockpit.
                     boolean alreadyInHanSpace = getPackageName().equals(lastForegroundPkg);
+                    if (alreadyInHanSpace && HanAppFloatService.hasExpandedFloat()) {
+                        HanAppFloatService.minimizeActive();
+                    }
+                    // Always reclaim HanSpace cleanly after BYD's startDockOrHome fires (0ms if leaving another app,
+                    // 70ms if already on HanSpace so we win cleanly right after launcher3 tries to take display 0).
                     if (!alreadyInHanSpace) {
                         bringHanSpaceToFront("homekey", lastForegroundPkg != null ? lastForegroundPkg : "");
                     } else {
-                        scheduleVerifyForeground("homekey_recheck", "home");
+                        mainHandler.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!running || !guardOn(NotifArt.this) || factoryAllowed) return;
+                                bringHanSpaceToFront("homekey_stay", "home");
+                            }
+                        }, 70L);
                     }
                 }
             };
@@ -391,6 +577,24 @@ public class NotifArt extends AccessibilityService {
         return out;
     }
 
+    /** Records that the user entered a navigation app so returning Home can auto-float it in the center. */
+    static void noteNavAppEntered(String pkg) {
+        if (pkg == null || pkg.trim().length() == 0) return;
+        lastNavForegroundPkg = pkg.trim();
+        lastNavForegroundAtMs = android.os.SystemClock.elapsedRealtime();
+    }
+
+    /** Consumes the nav app package when the user just returned to HanSpace from a navigation app. */
+    static String consumePendingReturnNavPkg() {
+        String p = pendingReturnNavPkg;
+        long at = pendingReturnNavAtMs;
+        pendingReturnNavPkg = "";
+        pendingReturnNavAtMs = 0L;
+        if (p == null || p.length() == 0) return "";
+        long now = android.os.SystemClock.elapsedRealtime();
+        return (now - at) < 20_000L ? p : "";
+    }
+
     private void onWindow(AccessibilityEvent e) {
         CharSequence pkgCs = e.getPackageName();
         if (pkgCs == null) return;
@@ -398,16 +602,87 @@ public class NotifArt extends AccessibilityService {
         String cls = e.getClassName() != null ? e.getClassName().toString() : "";
         if (isTransientOverlayClass(cls)) return;
         if ("android".equals(pkg) || "com.android.systemui".equals(pkg) || "com.byd.systemui".equals(pkg)) return;
+        // Ignore events emitted by apps currently hosted inside our VirtualDisplay floating windows
+        if (pkg.equals(HanWindowBridge.getHostedPortraitPkg())
+                || pkg.equals(HanWindowBridge.getHostedCenterNavPkg())) {
+            return;
+        }
 
+        long now = android.os.SystemClock.elapsedRealtime();
+        String prevFg = lastForegroundPkg;
         lastForegroundPkg = pkg;
+
+        boolean isOtherLauncher = homePackages.contains(pkg)
+                || detectedHomePackages.contains(pkg)
+                || isKnownCarLauncherPackage(pkg);
+
+        if (!getPackageName().equals(pkg) && !isOtherLauncher) {
+            lastNonHomeAppPkg = pkg;
+        }
+
+        if (HanAppWindowPolicy.isNavigationApp(pkg)) {
+            lastNavForegroundPkg = pkg;
+            lastNavForegroundAtMs = now;
+        }
+
         if (getPackageName().equals(pkg)) {
             factoryAllowed = false;
             cancelPendingVerify();
+            String retNav = "";
+            if (pendingReturnNavPkg != null && pendingReturnNavPkg.length() > 0
+                    && (now - pendingReturnNavAtMs) < 20_000L) {
+                retNav = pendingReturnNavPkg;
+            } else if (HanAppWindowPolicy.isNavigationApp(prevFg)) {
+                retNav = prevFg;
+            } else if (HanAppWindowPolicy.isNavigationApp(lastNonHomeAppPkg)) {
+                retNav = lastNonHomeAppPkg;
+            } else if (lastNavForegroundPkg.length() > 0 && (now - lastNavForegroundAtMs) < 12_000L) {
+                retNav = lastNavForegroundPkg;
+            }
+            if (retNav.length() > 0) {
+                lastNonHomeAppPkg = "";
+                pendingReturnNavPkg = retNav;
+                pendingReturnNavAtMs = now;
+                final String finalNav = retNav;
+                final NavReturnListener cb = navReturnListener;
+                if (cb != null) {
+                    mainHandler.post(new Runnable() {
+                        public void run() {
+                            cb.onReturnedFromNav(finalNav);
+                        }
+                    });
+                }
+            }
             return;
         }
+
+        // Auto-float portrait / phone-edition apps launched externally on display 0.
+        // Pass moveExisting=false so the app binds cleanly to our portrait VirtualDisplay geometry
+        // (avoiding stale display-0 956x990 SizeCompat / MagicWindow bounds or landscape->portrait flicker).
+        if (HanAppWindowPolicy.shouldLaunchInPortraitFloat(this, pkg)
+                && !HanAppFloatService.isFullscreenBypassActive(pkg)
+                && !pkg.equals(HanAppFloatService.getActiveFloatingPackage())
+                && HanAppFloatService.canDrawOverlay(this)
+                && HanWindowBridge.isConnected()
+                && !(pkg.equals(lastAutoFloatedPortraitPkg) && (now - lastAutoFloatedPortraitAtMs) < 3500L)) {
+            lastAutoFloatedPortraitPkg = pkg;
+            lastAutoFloatedPortraitAtMs = now;
+            if (HanAppFloatService.openPortraitFloat(this, pkg, false)) {
+                launchHanSpacePrimary();
+                mainHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (running && !getPackageName().equals(lastForegroundPkg)) {
+                            launchHanSpacePrimary();
+                        }
+                    }
+                }, 420L);
+                return;
+            }
+        }
+
         if (!guardOn(this)) return;
 
-        long now = android.os.SystemClock.elapsedRealtime();
         if (homePackages.isEmpty()) {
             homePackages = otherHomePackages(this);
         }
@@ -437,21 +712,24 @@ public class NotifArt extends AccessibilityService {
 
     private void bringHanSpaceToFront(final String reason, final String fromPkg) {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (now < burstMuteUntilMs) return;
-        // 同包防抖 320ms；但若从比亚迪原厂桌面切到布丁桌面（双桌面竞态），立即抢回不等待
-        if (fromPkg != null && fromPkg.equals(lastGuardPkg) && (now - guardAt) < 320L) {
+        boolean isExplicitHomeKey = reason != null && reason.startsWith("homekey");
+        if (!isExplicitHomeKey && now < burstMuteUntilMs) return;
+        // 同包防抖 320ms；显式 HOME 键或从比亚迪原厂桌面切到布丁桌面时立即抢回不等待
+        if (!isExplicitHomeKey && fromPkg != null && fromPkg.equals(lastGuardPkg) && (now - guardAt) < 320L) {
             return;
         }
         if (burstWindowStartMs == 0L || (now - burstWindowStartMs) > 2500L) {
             burstWindowStartMs = now;
             burstCount = 0;
         }
-        burstCount++;
-        if (burstCount > 3) {
-            conflictLauncherPkg = fromPkg != null ? fromPkg : "";
-            burstMuteUntilMs = now + 1500L;
-            Guard.note("Home guard conflict burst with " + conflictLauncherPkg);
-            return;
+        if (!isExplicitHomeKey) {
+            burstCount++;
+            if (burstCount > 3) {
+                conflictLauncherPkg = fromPkg != null ? fromPkg : "";
+                burstMuteUntilMs = now + 1500L;
+                Guard.note("Home guard conflict burst with " + conflictLauncherPkg);
+                return;
+            }
         }
 
         guardAt = now;
@@ -491,6 +769,10 @@ public class NotifArt extends AccessibilityService {
             mainHandler.removeCallbacks(pendingVerifyRunnable);
             pendingVerifyRunnable = null;
         }
+        if (pendingNavOverlayScan != null) {
+            mainHandler.removeCallbacks(pendingNavOverlayScan);
+            pendingNavOverlayScan = null;
+        }
     }
 
     private void scheduleVerifyForeground(final String reason, final String fromPkg) {
@@ -520,14 +802,14 @@ public class NotifArt extends AccessibilityService {
                         public void run() {
                             try {
                                 BydShizukuBridge.execShell(
-                                        "am start --activity-reorder-to-front --activity-single-top -n " + component);
+                                        "am start --display 0 -f 0x30020000 -n " + component);
                             } catch (Throwable ignored) { }
                         }
                     }, "HomeGuardShizuku").start();
                 }
             }
         };
-        mainHandler.postDelayed(pendingVerifyRunnable, 260L);
+        mainHandler.postDelayed(pendingVerifyRunnable, 190L);
     }
 
     /** Human-readable diagnostic summary for Setup Wizard (surfaces overlay requirement & Pudding conflicts). */
@@ -589,8 +871,24 @@ public class NotifArt extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
         try {
-            if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { onWindow(e); return; }
-            if (e.getEventType() != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return;
+            int type = e.getEventType();
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                onWindow(e);
+                scheduleNavOverlayScan(false);
+                return;
+            }
+            if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                CharSequence pkgCs = e.getPackageName();
+                if (pkgCs != null && ChinaCarNav.isKnownNavPackage(pkgCs.toString())) {
+                    scheduleNavOverlayScan(false);
+                }
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 21 && type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                scheduleNavOverlayScan(false);
+                return;
+            }
+            if (type != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return;
             if (!"com.andrerinas.headunitrevived".equals(String.valueOf(e.getPackageName()))) return;
             Parcelable p = e.getParcelableData();
             if (!(p instanceof Notification)) return;

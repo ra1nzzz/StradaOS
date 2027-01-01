@@ -12,6 +12,7 @@ public final class DshGoLocalReflex {
     public enum CommandKind {
         NOOP,
         STOP_SPEECH,
+        END_SESSION,
         CANCEL_TASK,
         MUTE,
         UNMUTE,
@@ -54,7 +55,12 @@ public final class DshGoLocalReflex {
             matched = CommandKind.STOP_SPEECH;
             reason = "stop_speech";
         }
-        // Priority 2: CANCEL_TASK (only when a task is active).
+        // Priority 2: END_SESSION (dismiss / hang up active voice session or task).
+        else if (hasActiveTask && matchesEndSessionNormalized(norm)) {
+            matched = CommandKind.END_SESSION;
+            reason = "end_session";
+        }
+        // Priority 3: CANCEL_TASK (only when a task is active).
         else if (hasActiveTask && matchesCancelTask(norm)) {
             matched = CommandKind.CANCEL_TASK;
             reason = "cancel_task";
@@ -104,6 +110,23 @@ public final class DshGoLocalReflex {
         lastTimestampMs = -1L;
     }
 
+    /**
+     * Stateless deterministic check for dismiss/hang-up phrases ("退下", "挂断", "拜拜", "先这样", etc.)
+     * used directly by active realtime voice sessions without a 30s lockout.
+     */
+    public static boolean matchesEndSession(String rawTranscript) {
+        String norm = normalize(rawTranscript);
+        return !norm.isEmpty() && matchesEndSessionNormalized(norm);
+    }
+
+    /**
+     * Stateless deterministic check for immediate speech interruption phrases ("闭嘴", "别说了", etc.).
+     */
+    public static boolean matchesStopSpeechText(String rawTranscript) {
+        String norm = normalize(rawTranscript);
+        return !norm.isEmpty() && matchesStopSpeech(norm);
+    }
+
     private static String normalize(String raw) {
         if (raw == null) return "";
         String t = raw.trim().toLowerCase(Locale.US);
@@ -119,6 +142,49 @@ public final class DshGoLocalReflex {
         String c = s.replace(" ", "");
         return containsAny(c, "闭嘴", "别说了", "不要说了", "停止说话", "停止播报", "停下来别说", "安静", "住口")
                 || equalsAny(s, "stop", "stop speaking", "stop talking", "be quiet", "shut up", "quiet", "hush");
+    }
+
+    private static boolean matchesEndSessionNormalized(String s) {
+        String c = s.replace(" ", "");
+        if (c.isEmpty() || c.contains("唤醒")) return false;
+
+        // English dismiss/hang-up phrases (with optional polite prefix).
+        String en = s;
+        if (en.startsWith("ok ")) en = en.substring(3).trim();
+        else if (en.startsWith("okay ")) en = en.substring(5).trim();
+        else if (en.startsWith("thanks ")) en = en.substring(7).trim();
+        else if (en.startsWith("thank you ")) en = en.substring(10).trim();
+        if (equalsAny(en, "goodbye", "good bye", "bye", "bye bye", "byebye",
+                "hang up", "end call", "end session", "end voice", "dismiss",
+                "go to sleep", "stand by", "standby", "that is all", "thats all", "that's all",
+                "see you", "see ya", "you may go", "you can go")) {
+            return true;
+        }
+
+        // Guard against long conversational sentences accidentally matching short closing words.
+        if (c.length() > 14) return false;
+        if (containsAny(c, "播放", "导航", "搜索", "查一下", "翻译", "唱一首")) return false;
+
+        // Tier A: explicit dismiss / hang-up / standby commands.
+        if (containsAny(c,
+                "退下", "退场", "告退",
+                "挂断", "挂电话", "挂了吧", "挂掉",
+                "结束通话", "结束语音", "结束对话",
+                "退出语音", "退出通话", "退出对话",
+                "关闭语音", "关掉语音", "关闭通话", "关掉通话", "关闭实时语音", "关掉实时语音",
+                "回去待命", "回到待命", "进入待命", "退回待命", "待命吧",
+                "不用聊了", "不聊了", "下去吧", "休息吧", "去休息", "歇着吧", "你可以走了", "你先走吧")) {
+            return true;
+        }
+
+        // Tier B: short polite closings without task/query prefixes.
+        if (c.length() <= 10
+                && !containsAny(c, "打开", "把", "帮我", "查", "搜", "问", "唱", "放", "调", "去")) {
+            return containsAny(c,
+                    "先这样", "就这样", "没事了", "没啥事了", "没有事了",
+                    "不用了", "不需要了", "再见", "拜拜", "回见");
+        }
+        return false;
     }
 
     private static boolean matchesCancelTask(String s) {

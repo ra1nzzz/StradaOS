@@ -76,6 +76,7 @@
         </activity>
         <service android:name="com.stradaos.hanspace.DshGoService" android:exported="false"/>
         <service android:name="com.stradaos.hanspace.HanFloatingCapsuleService" android:exported="false"/>
+        <service android:name="com.stradaos.hanspace.HanAppFloatService" android:exported="false"/>
         <receiver android:name="com.stradaos.hanspace.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

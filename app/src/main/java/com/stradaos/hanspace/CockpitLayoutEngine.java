@@ -645,13 +645,7 @@ public class CockpitLayoutEngine extends FrameLayout {
                     b.setOnClickListener(new OnClickListener() {
                         public void onClick(View v) {
                             if (favPkg != null) {
-                                try {
-                                    android.content.Intent li = pm.getLaunchIntentForPackage(favPkg);
-                                    if (li != null) {
-                                        c.startActivity(li.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-                                        return;
-                                    }
-                                } catch (Throwable ignored) { }
+                                if (HanAppLauncher.launchPackage(c, favPkg)) return;
                             }
                             if (host == null) return;
                             if (idx == 0) host.onOpen360();

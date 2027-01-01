@@ -26,6 +26,7 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
         void onEmotionTriggered(String emotion, float intensity);
         void onVoiceModeChanged(String mode);
         void onStopSpeechRequested();
+        void onEndVoiceSessionRequested();
         void onWallpaperChanged(String mode);
         void onAutoDriveLayoutChanged(boolean enabled);
         void onWakeConfigChanged();
@@ -1020,6 +1021,12 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             if (bridge != null) bridge.onStopSpeechRequested();
             put(o, "ok", true);
             put(o, "message", "已立即打断并停止播报。");
+            return o;
+        }
+        if ("end_session".equals(action)) {
+            if (bridge != null) bridge.onEndVoiceSessionRequested();
+            put(o, "ok", true);
+            put(o, "message", "已退下并结束实时语音通话，回到待命。");
             return o;
         }
         put(o, "ok", true);

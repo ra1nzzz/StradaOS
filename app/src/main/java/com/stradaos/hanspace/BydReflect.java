@@ -78,8 +78,10 @@ public final class BydReflect {
     }
 
     private static final Object MISSING_CLASS = new Object();
+    private static final long DEVICE_FAIL_BACKOFF_MS = 30_000L;
     private static final ConcurrentHashMap<String, Object> CLASS_CACHE = new ConcurrentHashMap<String, Object>();
     private static final ConcurrentHashMap<String, Object> DEVICE_CACHE = new ConcurrentHashMap<String, Object>();
+    private static final ConcurrentHashMap<String, Long> DEVICE_FAIL_AT = new ConcurrentHashMap<String, Long>();
     private static final ConcurrentHashMap<String, Method> METHOD_CACHE = new ConcurrentHashMap<String, Method>();
     private static final ConcurrentHashMap<String, Boolean> MISSING_METHODS = new ConcurrentHashMap<String, Boolean>();
     private static final ConcurrentHashMap<String, DeviceStatus> STATUS_MAP = new ConcurrentHashMap<String, DeviceStatus>();
@@ -152,6 +154,11 @@ public final class BydReflect {
         if (realCtx == null || className == null || className.length() == 0) return null;
         Object cached = DEVICE_CACHE.get(className);
         if (cached != null) return cached;
+        Long failedAt = DEVICE_FAIL_AT.get(className);
+        long now = System.currentTimeMillis();
+        if (failedAt != null && (now - failedAt.longValue()) < DEVICE_FAIL_BACKOFF_MS) {
+            return null;
+        }
 
         Class<?> cls = resolveClass(className);
         if (cls == null) return null;
@@ -164,12 +171,15 @@ public final class BydReflect {
             getInst.setAccessible(true);
             Object inst = getInst.invoke(null, appCtx);
             if (inst != null) {
+                DEVICE_FAIL_AT.remove(className);
                 DEVICE_CACHE.put(className, inst);
                 recordStatus(className, cls.getName(), true, false, "");
                 return inst;
             }
+            DEVICE_FAIL_AT.put(className, Long.valueOf(now));
             recordStatus(className, cls.getName(), false, false, "getInstance 返回 null");
         } catch (Throwable t) {
+            DEVICE_FAIL_AT.put(className, Long.valueOf(now));
             handleError(className, cls.getName(), false, t);
         }
         return null;

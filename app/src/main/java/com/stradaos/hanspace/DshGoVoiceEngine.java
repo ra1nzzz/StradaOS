@@ -61,6 +61,8 @@ public final class DshGoVoiceEngine {
     private static final long STANDBY_BACKOFF_MAX_MS = 2000L;
     private static final long STANDBY_RESUME_DELAY_MS = 400L;
     private static final long IDLE_WATCHDOG_TICK_MS = 5000L;
+    private static final long AUTO_END_SAFETY_MS = 4500L;
+    private static final long AUTO_END_DRAIN_MS = 450L;
     private static final long TOOL_AUDIO_WAIT_MS = 2000L;
     private static final long WAKE_DEDUP_WINDOW_MS = 1400L;
     private static final long VAD_WAKE_COOLDOWN_MS = 2400L;
@@ -119,7 +121,10 @@ public final class DshGoVoiceEngine {
     private final AtomicInteger ttsSeq = new AtomicInteger(0);
     private final AtomicInteger activeToolCount = new AtomicInteger(0);
     private final AtomicBoolean pendingToolResponseCreate = new AtomicBoolean(false);
+    private final AtomicBoolean pendingAutoEndSession = new AtomicBoolean(false);
+    private final AtomicBoolean autoEndDrainArmed = new AtomicBoolean(false);
     private final AtomicInteger vadWakeGen = new AtomicInteger(0);
+    private volatile String pendingAutoEndReason = "已退下，回到待命";
 
     private volatile long realtimeStartMs = 0L;
     private volatile long lastActivityMs = 0L;
@@ -147,6 +152,16 @@ public final class DshGoVoiceEngine {
     };
     private final Runnable idleWatchdogTask = new Runnable() {
         @Override public void run() { onIdleWatchdogTick(); }
+    };
+    private final Runnable autoEndSessionTask = new Runnable() {
+        @Override public void run() {
+            if (!released.get() && (realtimeSessionActive.get() || rtClient != null)) {
+                stopRealtimeSession(pendingAutoEndReason);
+            } else {
+                pendingAutoEndSession.set(false);
+                autoEndDrainArmed.set(false);
+            }
+        }
     };
 
     private AudioRecord audioRecord;
@@ -375,6 +390,9 @@ public final class DshGoVoiceEngine {
         if (released.get()) return;
         if (!listening.compareAndSet(false, true)) return;
         final int gen = sessionGen.incrementAndGet();
+        pendingAutoEndSession.set(false);
+        autoEndDrainArmed.set(false);
+        main.removeCallbacks(autoEndSessionTask);
         main.removeCallbacks(standbyRestartTask);
         stopVadWakeStandbyNow();
         main.post(new Runnable() {
@@ -416,7 +434,11 @@ public final class DshGoVoiceEngine {
         speaking.set(false);
         lastPlaybackWriteMs = 0L;
         lastSpeakerRms = 0f;
+        continuousUntilMs = 0L;
         pendingToolResponseCreate.set(false);
+        pendingAutoEndSession.set(false);
+        autoEndDrainArmed.set(false);
+        main.removeCallbacks(autoEndSessionTask);
         main.removeCallbacks(idleWatchdogTask);
         releaseLatches();
         stopMicCapture();
@@ -434,6 +456,39 @@ public final class DshGoVoiceEngine {
             emitRealtimeState(false, (reason != null && reason.length() > 0) ? reason : "实时语音已挂断", 0);
         }
         scheduleStandbyResumeIfNeeded();
+    }
+
+    /**
+     * Gracefully dismisses an active realtime voice session:
+     * 1) Immediately stops 24kHz microphone capture so cabin noise/token spend stops at once.
+     * 2) Clears the continuous-dialog window so standby does not immediately re-wake.
+     * 3) Allows any brief farewell reply to finish draining (~450ms after onAudioDone/onResponseDone),
+     *    with a hard 4.5s safety ceiling guaranteeing clean return to wake standby.
+     */
+    public void scheduleGracefulEndSession(String reason) {
+        continuousUntilMs = 0L;
+        if (!realtimeSessionActive.get() && rtClient == null) {
+            interruptSpeech();
+            return;
+        }
+        pendingAutoEndReason = (reason != null && reason.length() > 0) ? reason : "已退下，回到待命";
+        boolean newlyArmed = pendingAutoEndSession.compareAndSet(false, true);
+        stopMicCapture();
+        if (newlyArmed) {
+            autoEndDrainArmed.set(false);
+            main.removeCallbacks(autoEndSessionTask);
+            main.postDelayed(autoEndSessionTask, AUTO_END_SAFETY_MS);
+        }
+    }
+
+    private void maybeArmFastAutoEndDrain() {
+        if (pendingAutoEndSession.get()
+                && activeToolCount.get() == 0
+                && !pendingToolResponseCreate.get()
+                && autoEndDrainArmed.compareAndSet(false, true)) {
+            main.removeCallbacks(autoEndSessionTask);
+            main.postDelayed(autoEndSessionTask, AUTO_END_DRAIN_MS);
+        }
     }
 
     public boolean sendRealtimeTextTurn(String text) {
@@ -507,7 +562,11 @@ public final class DshGoVoiceEngine {
         realtimeSessionActive.set(false);
         wakeStandbyActive.set(false);
         standbyPausedForTts = false;
+        continuousUntilMs = 0L;
         pendingToolResponseCreate.set(false);
+        pendingAutoEndSession.set(false);
+        autoEndDrainArmed.set(false);
+        main.removeCallbacks(autoEndSessionTask);
         main.removeCallbacks(standbyRestartTask);
         main.removeCallbacks(idleWatchdogTask);
         releaseLatches();
@@ -568,7 +627,7 @@ public final class DshGoVoiceEngine {
     }
 
     private void onIdleWatchdogTick() {
-        if (released.get() || !realtimeSessionActive.get()) return;
+        if (released.get() || !realtimeSessionActive.get() || pendingAutoEndSession.get()) return;
         long now = System.currentTimeMillis();
         int elapsed = (int) Math.max(0L, (now - realtimeStartMs) / 1000L);
         long idleMs = Math.max(0L, now - lastActivityMs);
@@ -712,6 +771,10 @@ public final class DshGoVoiceEngine {
             openContinuousWindow();
             emitWakeTriggeredDedup(mr.matchedWakeWord, mr.remainderCommand, mr.noWakeQuickCommand);
         } else if (isContinuousWindowActive()) {
+            if (DshGoLocalReflex.matchesEndSession(heard)) {
+                continuousUntilMs = 0L;
+                return;
+            }
             if (fromVadAsr) stopVadWakeStandbyNow();
             openContinuousWindow();
             emitWakeTriggeredDedup("", heard.trim(), false);
@@ -1354,6 +1417,13 @@ public final class DshGoVoiceEngine {
                             touchActivity();
                             // Realtime mode emits user transcript ONLY via RealtimeEventListener (never emitFinal).
                             emitRealtimeUserTranscript(transcript);
+                            if (DshGoLocalReflex.matchesEndSession(transcript)) {
+                                scheduleGracefulEndSession("已退下，回到待命");
+                                return;
+                            }
+                            if (speaking.get() && DshGoLocalReflex.matchesStopSpeechText(transcript)) {
+                                interruptSpeech();
+                            }
                         }
                         @Override public void onFunctionCall(String callId, String name, String arguments) {
                             if (released.get() || !realtimeSessionActive.get() || rtClient != selfRef[0]) return;
@@ -1371,7 +1441,11 @@ public final class DshGoVoiceEngine {
                                 speaking.set(false);
                                 lastPlaybackWriteMs = 0L;
                                 lastSpeakerRms = 0f;
+                                continuousUntilMs = 0L;
                                 pendingToolResponseCreate.set(false);
+                                pendingAutoEndSession.set(false);
+                                autoEndDrainArmed.set(false);
+                                main.removeCallbacks(autoEndSessionTask);
                                 main.removeCallbacks(idleWatchdogTask);
                                 releaseLatches();
                                 stopMicCapture();
@@ -1416,7 +1490,8 @@ public final class DshGoVoiceEngine {
                             lastPlaybackWriteMs = System.currentTimeMillis();
                             lastSpeakerRms = 0f;
                             emitTtsRms(0f);
-                            if (realtimeSessionActive.get()) emitState("listening");
+                            if (realtimeSessionActive.get() && !pendingAutoEndSession.get()) emitState("listening");
+                            maybeArmFastAutoEndDrain();
                         }
                         @Override public void onResponseDone(String responseId, String status) {
                             if (released.get() || rtClient != selfRef[0]) return;
@@ -1431,7 +1506,8 @@ public final class DshGoVoiceEngine {
                             }
                             emitTtsRms(0f);
                             emitRealtimeResponseDone(responseId, status);
-                            if (realtimeSessionActive.get()) emitState("listening");
+                            if (realtimeSessionActive.get() && !pendingAutoEndSession.get()) emitState("listening");
+                            maybeArmFastAutoEndDrain();
                         }
                     });
 

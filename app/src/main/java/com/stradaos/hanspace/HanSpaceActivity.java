@@ -193,6 +193,12 @@ public class HanSpaceActivity extends Activity {
             protected void onSizeChanged(int w, int h, int oldw, int oldh) {
                 super.onSizeChanged(w, h, oldw, oldh);
                 if (w > 0 && h > 0 && (w != builtW || h != builtH)) {
+                    // Ignore BYD's 90px system status/nav bar transiently showing/hiding on HOME press
+                    // so we never tear down HanSpaceView or orphan an active live Center Nav VirtualDisplay!
+                    if (builtW > 0 && builtH > 0 && w == builtW && Math.abs(h - builtH) <= 130) {
+                        immersive();
+                        return;
+                    }
                     builtW = w;
                     builtH = h;
                     checkSizeStorm(w, h);
@@ -246,11 +252,49 @@ public class HanSpaceActivity extends Activity {
             try { mediaWatcher.refresh(); } catch (Throwable ignored) { }
         }
         try { MediaListener.syncActiveNotifications(); } catch (Throwable ignored) { }
+        try { NotifArt.pollNavOverlayNow(); } catch (Throwable ignored) { }
+        try {
+            HanWindowBridge.ensureConnectedAsync(this);
+            final boolean wantGuard = !prefs.getBoolean(NotifArt.PREF_HOME_GUARD_USER_OFF, false);
+            final Context appCtxGuard = getApplicationContext() != null ? getApplicationContext() : this;
+            new Thread(new Runnable() {
+                public void run() {
+                    HanWindowBridge.configureHomeGuard(appCtxGuard, wantGuard, 0L);
+                }
+            }, "HanHomeGuardSync").start();
+        } catch (Throwable ignored) { }
+        pollBydNavLogAsync();
         startGps();
         if (hanSpaceView != null) {
             hanSpaceView.updateClock(new Date());
             hanSpaceView.refreshAll();
             updateNavHud();
+            try {
+                String returnNavPkg = NotifArt.consumePendingReturnNavPkg();
+                if (returnNavPkg != null && returnNavPkg.length() > 0) {
+                    hanSpaceView.showCenterNavFloat(returnNavPkg);
+                } else if (hanSpaceView.isCenterNavFloatVisible()) {
+                    hanSpaceView.onHostResume();
+                } else if (HanAppWindowPolicy.isNavHomeFloatEnabled(this) && HanWindowBridge.isReady(this)) {
+                    // Fallback detection when AccessibilityService is unbound/disabled: inspect the stack right behind HanSpace
+                    final Context appCtx = getApplicationContext() != null ? getApplicationContext() : this;
+                    final String myPkg = getPackageName();
+                    new Thread(new Runnable() {
+                        public void run() {
+                            final String prevPkg = HanWindowBridge.getPreviousDisplay0Package(appCtx, myPkg);
+                            if (HanAppWindowPolicy.isNavigationApp(prevPkg)) {
+                                ui.post(new Runnable() {
+                                    public void run() {
+                                        if (!isFinishing() && hanSpaceView != null && !hanSpaceView.isCenterNavFloatVisible()) {
+                                            hanSpaceView.showCenterNavFloat(prevPkg);
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    }, "HanNavReturnFallback").start();
+                }
+            } catch (Throwable ignored) { }
         }
         try { ChinaCarNav.requestGuideInfo(this); } catch (Throwable ignored) { }
         maybeRefreshWeather(false);
@@ -272,6 +316,14 @@ public class HanSpaceActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        if (hanSpaceView != null) {
+            try { hanSpaceView.onHostStop(); } catch (Throwable ignored) { }
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
         stopGps();
@@ -281,6 +333,11 @@ public class HanSpaceActivity extends Activity {
             timeReceiverRegistered = false;
         }
         NotifArt.listener = null;
+        NotifArt.navReturnListener = null;
+        HanAppLauncher.setCenterNavReleaseHook(null);
+        if (hanSpaceView != null) {
+            try { hanSpaceView.closeCenterNavFloat(false); } catch (Throwable ignored) { }
+        }
         LiveMapView.speedSrc = null;
         if (mediaWatcher != null) {
             try { mediaWatcher.stop(); } catch (Throwable ignored) { }
@@ -306,6 +363,11 @@ public class HanSpaceActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         closeDrawers();
+        if (intent != null && intent.getBooleanExtra("hanspace_from_home", false)) {
+            if (HanAppFloatService.hasExpandedFloat()) {
+                HanAppFloatService.minimizeActive();
+            }
+        }
         handleDebugIntent(intent);
     }
 
@@ -490,7 +552,9 @@ public class HanSpaceActivity extends Activity {
         portrait = h >= w * 1.05f;
         scale = computeScale(w, h, portrait);
 
+        final String restoreCenterNavPkg = hanSpaceView != null ? hanSpaceView.getHostedCenterNavPkg() : "";
         if (hanSpaceView != null) {
+            try { hanSpaceView.closeCenterNavFloat(false); } catch (Throwable ignored) { }
             try { hanSpaceView.release(); } catch (Throwable ignored) { }
             hanSpaceView = null;
         }
@@ -537,6 +601,26 @@ public class HanSpaceActivity extends Activity {
         hanSpaceView = new HanSpaceView(this, scale, portrait, lightMode, HanDesignTokens.accentColor());
         hanSpaceView.setHost(buildHanSpaceHost());
         hanSpaceView.attachMapView(liveMap);
+        HanAppLauncher.setCenterNavReleaseHook(new HanAppLauncher.CenterNavReleaseHook() {
+            public boolean releaseIfHosting(String pkg) {
+                return hanSpaceView != null && hanSpaceView.releaseCenterNavIfHosting(pkg);
+            }
+        });
+        NotifArt.navReturnListener = new NotifArt.NavReturnListener() {
+            public void onReturnedFromNav(final String navPkg) {
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (isFinishing() || hanSpaceView == null) return;
+                        String consumed = NotifArt.consumePendingReturnNavPkg();
+                        String target = (consumed != null && consumed.length() > 0) ? consumed : navPkg;
+                        if (target != null && target.length() > 0) {
+                            hanSpaceView.showCenterNavFloat(target);
+                        }
+                    }
+                });
+            }
+        };
+        try { HanWindowBridge.ensureConnectedAsync(this); } catch (Throwable ignored) { }
         stageHost.addView(hanSpaceView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -546,6 +630,15 @@ public class HanSpaceActivity extends Activity {
         maybeRefreshWeather(false);
         renderTrack();
         updateNavHud();
+        if (restoreCenterNavPkg != null && restoreCenterNavPkg.length() > 0) {
+            ui.postDelayed(new Runnable() {
+                public void run() {
+                    if (!isFinishing() && hanSpaceView != null && !hanSpaceView.isCenterNavFloatVisible()) {
+                        hanSpaceView.showCenterNavFloat(restoreCenterNavPkg);
+                    }
+                }
+            }, 220L);
+        }
     }
 
     private HanSpaceView.Host buildHanSpaceHost() {
@@ -1420,6 +1513,12 @@ public class HanSpaceActivity extends Activity {
 
     private void launchHomeActivity(ResolveInfo r) {
         NotifArt.allowFactoryLauncherTemporarily();
+        final Context appCtx = getApplicationContext() != null ? getApplicationContext() : this;
+        new Thread(new Runnable() {
+            public void run() {
+                HanWindowBridge.configureHomeGuard(appCtx, true, 15_000L);
+            }
+        }, "HanHomeGuardPause").start();
         try {
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setComponent(new ComponentName(r.activityInfo.packageName, r.activityInfo.name))
@@ -1448,6 +1547,8 @@ public class HanSpaceActivity extends Activity {
         } catch (Throwable ignored) { }
     }
 
+    private int overlayPollTick;
+    private volatile boolean navLogPollBusy;
     private final Runnable clockAndProgressTick = new Runnable() {
         public void run() {
             if (isFinishing()) return;
@@ -1460,10 +1561,35 @@ public class HanSpaceActivity extends Activity {
                 if (mediaWatcher != null && SDK >= 21 && (curTitle == null || curTitle.length() == 0) && playingNow) {
                     mediaWatcher.pollShizukuMediaSessionIfNeeded(false);
                 }
+                if ((++overlayPollTick & 1) == 0) {
+                    try { NotifArt.pollNavOverlayNow(); } catch (Throwable ignored) { }
+                    pollBydNavLogAsync();
+                }
             }
             ui.postDelayed(this, 1000L);
         }
     };
+
+    private void pollBydNavLogAsync() {
+        if (navLogPollBusy || isFinishing()) return;
+        if (ChinaCarNav.hasFreshDirectBroadcast()) return;
+        if (!BydShizukuBridge.isReady(this)) return;
+        navLogPollBusy = true;
+        final Context appCtx = getApplicationContext();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String log = BydAutoServiceClient.readBydNavLog(appCtx);
+                    if (log != null && log.length() > 0) {
+                        ChinaCarNav.onBydAmapServiceLog(log);
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    navLogPollBusy = false;
+                }
+            }
+        }, "BydNavLogPoll").start();
+    }
 
     private void checkSizeStorm(int w, int h) {
         long now = SystemClock.uptimeMillis();
@@ -1524,15 +1650,7 @@ public class HanSpaceActivity extends Activity {
     }
 
     private boolean launchPkg(String pkg) {
-        try {
-            Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
-            if (li == null) return false;
-            NotifArt.noteLaunch(li);
-            startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return HanAppLauncher.launchPackage(this, pkg);
     }
 
     private static boolean isValidLocation(Location l) {

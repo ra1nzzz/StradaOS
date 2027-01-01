@@ -40,6 +40,7 @@ public final class BydAutoServiceClient {
     public static final int DEV_TYRE = 1016;
     public static final int DEV_SETTING = 1023;
     public static final int DEV_MOTOR_DM40 = 1039;
+    public static final int DEV_DOOR_LOCK = 1041;
 
     // ── Verified Write FIDs (tx=6 setInt) ──
     public static final int FID_W_AC_WIND_MODE = 501219336;
@@ -112,11 +113,23 @@ public final class BydAutoServiceClient {
     public static final int FID_R_HOOD = 692060188;
     public static final int FID_R_TRUNK = 1074790416;
     public static final int FID_R_SUNROOF_PCT = 1101004808;     // dev 1001, tx=5 %
-    public static final int FID_R_LOCK_FL = 1081081864;         // dev 1032, tx=5
+    public static final int FID_R_LOCK_FL = 1081081864;         // dev 1041 (BYDAUTO_DEVICE_DOOR_LOCK), tx=5
     public static final int FID_R_SEAT_HEAT_D = 702545948;      // dev 1000, tx=5
     public static final int FID_R_SEAT_VENT_D = 702545944;
     public static final int FID_R_SEAT_HEAT_P = 711983132;
     public static final int FID_R_SEAT_VENT_P = 711983128;
+
+    // ── Verified 2022 Han DM-i DiLink 4.0 extended read FIDs ──
+    public static final int FID_R_AC_TEMP_DEPUTY = 1077936176;  // dev 1000, tx=5 °C
+    public static final int FID_R_AC_REAR_POWER = 1218445324;   // dev 1000, tx=5 0/1
+    public static final int FID_R_SEAT_HEAT_D_SET = 1335885835; // dev 1023, tx=5 1=off,2=low,3=high
+    public static final int FID_R_SEAT_VENT_D_SET = 1335885832; // dev 1023, tx=5 1=off,2=low,3=high
+    public static final int FID_R_SEAT_HEAT_P_SET = 1335885843; // dev 1023, tx=5 1=off,2=low,3=high
+    public static final int FID_R_SEAT_VENT_P_SET = 1335885840; // dev 1023, tx=5 1=off,2=low,3=high
+    public static final int FID_R_STEERING_HEAT = 1116733454;   // dev 1023, tx=5 0/1=off,2=on
+    public static final int FID_R_SUNSHADE_PCT = 1101004816;    // dev 1001, tx=5 %
+    public static final int FID_R_SUNROOF_POS = 1101004848;     // dev 1001, tx=5
+    public static final int FID_R_WIN_FL = 947912760;           // dev 1001, tx=5
 
     // ── DM-i Hybrid Read FIDs ──
     public static final int FID_R_FUEL_PCT = 1246785600;        // dev 1014, tx=5 (255 on EV)
@@ -172,7 +185,18 @@ public final class BydAutoServiceClient {
         {5, DEV_STATISTIC, FID_R_MILEAGE_HEV},    // 41
         {5, DEV_STATISTIC, FID_R_MILEAGE_EV},     // 42
         {5, DEV_STATISTIC, FID_R_EV_RANGE},       // 43
-        {5, DEV_ENGINE, FID_R_ENGINE_RPM}         // 44
+        {5, DEV_ENGINE, FID_R_ENGINE_RPM},        // 44
+        {5, DEV_AC, FID_R_AC_TEMP_DEPUTY},        // 45
+        {5, DEV_AC, FID_R_AC_REAR_POWER},         // 46
+        {5, DEV_SETTING, FID_R_SEAT_HEAT_D_SET},  // 47
+        {5, DEV_SETTING, FID_R_SEAT_VENT_D_SET},  // 48
+        {5, DEV_SETTING, FID_R_SEAT_HEAT_P_SET},  // 49
+        {5, DEV_SETTING, FID_R_SEAT_VENT_P_SET},  // 50
+        {5, DEV_SETTING, FID_R_STEERING_HEAT},    // 51
+        {5, DEV_BODYWORK, FID_R_SUNSHADE_PCT},    // 52
+        {5, DEV_BODYWORK, FID_R_SUNROOF_POS},     // 53
+        {5, DEV_BODYWORK, FID_R_WIN_FL},          // 54
+        {5, DEV_DOOR_LOCK, FID_R_LOCK_FL}         // 55
     };
 
     public static final class BatchData {
@@ -225,7 +249,7 @@ public final class BydAutoServiceClient {
         }
     }
 
-    private static final long CMD_TIMEOUT_MS = 2500L;
+    private static final long CMD_TIMEOUT_MS = 4500L;
     private static final Object LOCK = new Object();
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
     private static final java.util.concurrent.ConcurrentHashMap<String, Integer> DYNAMIC_FIDS =
@@ -236,6 +260,7 @@ public final class BydAutoServiceClient {
     private static BufferedWriter writer;
     private static boolean autoServiceAlive = false;
     private static boolean fidsLoaded = false;
+    private static int consecutiveTimeouts = 0;
     private static String lastStatusText = "未连接 Shizuku Shell";
     private static long lastStartAttemptMs = 0L;
 
@@ -393,6 +418,7 @@ public final class BydAutoServiceClient {
 
     private static void closeLocked() {
         autoServiceAlive = false;
+        consecutiveTimeouts = 0;
         if (writer != null) {
             try { writer.write("QUIT\n"); writer.flush(); } catch (Throwable ignored) { }
             try { writer.close(); } catch (Throwable ignored) { }
@@ -418,8 +444,13 @@ public final class BydAutoServiceClient {
                 writer.flush();
                 String line = readLineWithTimeout(CMD_TIMEOUT_MS);
                 if (line == null) {
-                    lastStatusText = "autoservice 响应超时，待重连";
-                    closeLocked();
+                    consecutiveTimeouts++;
+                    if (consecutiveTimeouts >= 2) {
+                        lastStatusText = "autoservice 响应超时，待重连";
+                        closeLocked();
+                    }
+                } else {
+                    consecutiveTimeouts = 0;
                 }
                 return line;
             } catch (Throwable t) {
@@ -518,6 +549,22 @@ public final class BydAutoServiceClient {
 
     public static String listDisplaysDump(Context ctx) {
         return sendCommand(ctx, "DISPLAYS");
+    }
+
+    /** Reads recent BYD AmapService / cluster TBT diagnostic lines via Shizuku shell. */
+    public static String readBydNavLog(Context ctx) {
+        String resp = sendCommand(ctx, "NAV_LOG");
+        if (resp != null && resp.startsWith("OK ")) return resp.substring(3);
+        return null;
+    }
+
+    /** Asks BydShellDaemon (UID 2000) to push its live WindowBridge IBinder to BydShizukuProvider. */
+    public static boolean requestWindowBridge(Context ctx) {
+        if (ctx == null) return false;
+        String pkg = ctx.getPackageName();
+        if (pkg == null || pkg.length() == 0) return false;
+        String resp = sendCommand(ctx, "BRIDGE " + pkg);
+        return resp != null && resp.startsWith("OK");
     }
 
     public static boolean projectAppToDisplay(Context ctx, String pkg, int displayId) {

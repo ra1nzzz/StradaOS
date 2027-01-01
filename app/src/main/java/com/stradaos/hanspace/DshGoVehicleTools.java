@@ -384,9 +384,9 @@ public final class DshGoVehicleTools {
                         "layout", prop("object", "完整布局 JSON（可选）"))));
 
         arr.put(def("whale_persona_voice",
-                "控制 DeepSeek 鲸鱼娘（大肥鱼）人设开关、表情情绪、语音模式、自定义唤醒词（默认「你好大肥鱼」）及立即停止播报。",
+                "控制 DeepSeek 鲸鱼娘（大肥鱼）人设开关、表情情绪、语音模式、自定义唤醒词（默认「你好大肥鱼」）、立即停止播报以及挂断/退下结束实时语音通话。",
                 schema(new String[]{"action"},
-                        "action", propEnum("string", "人设/语音/唤醒操作", new String[]{"status", "set_persona", "set_emotion", "voice_mode", "stop_speech", "set_wake_word", "get_wake_config"}),
+                        "action", propEnum("string", "人设/语音/唤醒操作", new String[]{"status", "set_persona", "set_emotion", "voice_mode", "stop_speech", "end_session", "set_wake_word", "get_wake_config"}),
                         "enabled", prop("boolean", "是否启用鲸鱼娘人设（false=专业模式）"),
                         "emotion", propEnum("string", "表情情绪", new String[]{"neutral", "smile", "happy", "shy_tsundere", "thinking_up", "surprised", "sleepy", "alert"}),
                         "voice_mode", propEnum("string", "语音模式（auto=实时优先自动降级本地/realtime_ws/hybrid）", new String[]{DshGoProviders.VOICE_MODE_AUTO, DshGoProviders.VOICE_MODE_REALTIME_WS, DshGoProviders.VOICE_MODE_HYBRID}),
@@ -1510,6 +1510,8 @@ public final class DshGoVehicleTools {
                         wakeWord, wakeEnabled ? "已开启" : "已关闭", continuousDialogSec, noWakeQuick ? "开" : "关");
             } else if ("stop_speech".equals(action)) {
                 msg = "已立即停止语音播报。";
+            } else if ("end_session".equals(action)) {
+                msg = "已退下并结束实时语音通话，回到待命状态。";
             } else {
                 msg = String.format(Locale.US, "当前人设：%s，表情：%s，语音模式：%s，唤醒词「%s」。",
                         whalePersonaEnabled ? "鲸鱼娘（大肥鱼）" : "专业模式", whaleEmotion, voiceMode, wakeWord);

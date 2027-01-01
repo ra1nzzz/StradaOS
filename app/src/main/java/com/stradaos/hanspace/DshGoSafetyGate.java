@@ -146,7 +146,7 @@ public final class DshGoSafetyGate {
             }
             if ("set_persona".equals(action) || "set_emotion".equals(action)
                     || "voice_mode".equals(action) || "stop_speech".equals(action)
-                    || "set_wake_word".equals(action)) {
+                    || "end_session".equals(action) || "set_wake_word".equals(action)) {
                 return Risk.CABIN_ACTUATION;
             }
             return Risk.HIGH_RISK;

@@ -103,6 +103,21 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     private final HanMusicLyricsView musicCard;
     private final CockpitLayoutEngine stage;
 
+    // Global top-center floating nav HUD shown in Wallpaper / Car-Model layouts when mapCard is detached
+    private final FrameLayout floatingNavHudWrap;
+    private final HanDockIcons.IconView floatHudArrowIc;
+    private final TextView floatHudDistTv;
+    private final TextView floatHudStreetTv;
+    private final TextView floatHudEtaTv;
+    private final TextView floatHudLimitTv;
+
+    // Embedded center-corridor live VirtualDisplay floating navigation window (below Dock & panels)
+    private final FrameLayout centerNavHostLayer;
+    private HanFloatingAppView centerNavFloatView;
+    private LayoutParams centerNavFloatLp;
+    private String dismissedCenterNavPkg = "";
+    private long dismissedCenterNavAtMs;
+
     private final FrameLayout dockWrap;
     private final LinearLayout dockRow;
     private final TextView acLeftValTv;
@@ -381,6 +396,75 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         stLp.setMargins(px(20), px(52), px(20), px(78));
         addView(stage, stLp);
 
+        // ── Layer 2.5: Global Top-Center Floating Navigation HUD (active in Wallpaper / Car-Model layouts) ──
+        floatingNavHudWrap = new Cristal.Glass(c, k, 22f, light, HanSpace.dockVeil(light), glassStage).softRim().tier(HanLiquidGlass.TIER_L2);
+        floatingNavHudWrap.setClickable(true);
+        floatingNavHudWrap.setVisibility(GONE);
+        floatingNavHudWrap.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { if (host != null) host.onOpenAmapApp(); }
+        });
+        HanMotion.attachPressFeedback(floatingNavHudWrap);
+        LinearLayout fHudRow = new LinearLayout(c);
+        fHudRow.setOrientation(LinearLayout.HORIZONTAL);
+        fHudRow.setGravity(Gravity.CENTER_VERTICAL);
+        fHudRow.setPadding(px(16), px(10), px(16), px(10));
+
+        floatHudArrowIc = new HanDockIcons.IconView(c, HanDockIcons.IconKind.ARROW_STRAIGHT, HanSpace.textPrimary(light));
+        floatHudArrowIc.setStrokeDp(2.5f);
+        fHudRow.addView(floatHudArrowIc, new LinearLayout.LayoutParams(px(28), px(28)));
+
+        LinearLayout fHudTextCol = new LinearLayout(c);
+        fHudTextCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout fHudTopLine = new LinearLayout(c);
+        fHudTopLine.setOrientation(LinearLayout.HORIZONTAL);
+        fHudTopLine.setGravity(Gravity.CENTER_VERTICAL);
+
+        floatHudDistTv = tv("", 19f, HanSpace.textPrimary(light), true);
+        floatHudDistTv.setSingleLine(true);
+        fHudTopLine.addView(floatHudDistTv);
+
+        floatHudStreetTv = tv("", 13.5f, HanSpace.textPrimary(light), true);
+        floatHudStreetTv.setSingleLine(true);
+        floatHudStreetTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams fsLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        fsLp.leftMargin = px(10);
+        fHudTopLine.addView(floatHudStreetTv, fsLp);
+        fHudTextCol.addView(fHudTopLine, new LinearLayout.LayoutParams(-1, -2));
+
+        floatHudEtaTv = tv("", 11f, HanSpace.textSecondary(light), false);
+        floatHudEtaTv.setSingleLine(true);
+        floatHudEtaTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams feLp = new LinearLayout.LayoutParams(-1, -2);
+        feLp.topMargin = px(2);
+        fHudTextCol.addView(floatHudEtaTv, feLp);
+
+        LinearLayout.LayoutParams ftcLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        ftcLp.leftMargin = px(12);
+        fHudRow.addView(fHudTextCol, ftcLp);
+
+        floatHudLimitTv = tv("", 12f, 0xFF1A1F2B, true);
+        floatHudLimitTv.setGravity(Gravity.CENTER);
+        floatHudLimitTv.setVisibility(GONE);
+        GradientDrawable limBg = new GradientDrawable();
+        limBg.setShape(GradientDrawable.OVAL);
+        limBg.setColor(0xFFF8FAFC);
+        limBg.setStroke(px(2.5f), 0xFFEF4444);
+        floatHudLimitTv.setBackground(limBg);
+        LinearLayout.LayoutParams flLp = new LinearLayout.LayoutParams(px(34), px(34));
+        flLp.leftMargin = px(10);
+        fHudRow.addView(floatHudLimitTv, flLp);
+
+        floatingNavHudWrap.addView(fHudRow, new LayoutParams(-1, -2));
+        LayoutParams fhLp = new LayoutParams(px(360), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        fhLp.topMargin = px(56);
+        addView(floatingNavHudWrap, fhLp);
+
+        // ── Layer 2.8: Center-Corridor Live VirtualDisplay Nav Host (strictly below Dock & Modal Sheets) ──
+        centerNavHostLayer = new FrameLayout(c);
+        centerNavHostLayer.setClipChildren(false);
+        centerNavHostLayer.setClickable(false);
+        addView(centerNavHostLayer, new LayoutParams(-1, -1));
+
         // ── Layer 3: Centered Floating Capsule Bottom Dock (58u, 29u radius, L2 Glisse Liquid Glass) ──
         dockWrap = new Cristal.Glass(c, k, 29f, light, HanSpace.dockVeil(light), glassStage).softRim().tier(HanLiquidGlass.TIER_L2);
         dockWrap.setClickable(true);
@@ -495,6 +579,9 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             }
             public void onStopSpeechRequested() {
                 post(new Runnable() { public void run() { if (!released) aiCard.interruptSpeech(); } });
+            }
+            public void onEndVoiceSessionRequested() {
+                post(new Runnable() { public void run() { if (!released) aiCard.requestGracefulEndVoiceSession(); } });
             }
             public void onWallpaperChanged(final String mode) {
                 post(new Runnable() { public void run() { if (!released) applyWallpaperMode(mode); } });
@@ -651,7 +738,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         }
     }
 
-    private void syncBackdropVisibility() {
+    private boolean isMapBackdropActive() {
         CockpitLayoutSpec cur = store.getCurrent();
         boolean isLounge = CockpitLayoutSpec.PRESET_PARKED_LOUNGE.equals(cur.presetId)
             || CockpitLayoutSpec.PRESET_CAR_STAGE.equals(cur.presetId);
@@ -664,7 +751,11 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                 }
             }
         }
-        boolean showMap = mapBackdrop && liveMapRef != null && !isLounge && hasMapWidget;
+        return mapBackdrop && liveMapRef != null && !isLounge && hasMapWidget;
+    }
+
+    private void syncBackdropVisibility() {
+        boolean showMap = isMapBackdropActive();
         if (liveMapRef != null) {
             liveMapRef.setVisibility(showMap ? VISIBLE : GONE);
         }
@@ -791,6 +882,210 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         }
         prevNavActive = nowNav;
         mapCard.updateHudRich(rich, arrow, dist, street, eta, speedLimit);
+        updateFloatingNavHud(rich, arrow, dist, street, eta, speedLimit, nowNav);
+    }
+
+    private void updateFloatingNavHud(ChinaCarNav.HudState rich, String arrow, String dist, String street,
+                                      String eta, int speedLimit, boolean nowNav) {
+        if (floatingNavHudWrap == null) return;
+        if (nowNav) {
+            String effArrow = (arrow != null && arrow.trim().length() > 0) ? arrow
+                : (rich != null && rich.maneuverArrow != null ? rich.maneuverArrow : "");
+            String effDist = (dist != null && dist.trim().length() > 0) ? dist
+                : (rich != null && rich.segRemainDisM > 0
+                    ? (rich.segRemainDisM >= 1000 ? String.format(Locale.US, "%.1f km", rich.segRemainDisM / 1000f) : (rich.segRemainDisM + " m"))
+                    : "");
+            String effStreet = (street != null && street.trim().length() > 0) ? street
+                : (rich != null && rich.nextRoadName != null && rich.nextRoadName.trim().length() > 0
+                    ? ("进入 " + rich.nextRoadName.trim())
+                    : (rich != null && rich.curRoadName != null && rich.curRoadName.trim().length() > 0
+                        ? rich.curRoadName.trim() : "高德导航中"));
+            String effEta = (eta != null && eta.trim().length() > 0) ? eta
+                : (rich != null && rich.etaText != null && rich.etaText.trim().length() > 0
+                    ? rich.etaText.trim()
+                    : (rich != null ? ChinaCarNav.formatRemainSummary(rich.routeRemainDisM, rich.routeRemainTimeS) : ""));
+            int effLimit = speedLimit > 0 ? speedLimit
+                : (rich != null && rich.limitedSpeedKmh > 0 ? rich.limitedSpeedKmh : 0);
+
+            floatHudArrowIc.setIcon(HanMapCard.mapArrowKind(effArrow));
+            floatHudDistTv.setText(effDist);
+            floatHudDistTv.setVisibility(effDist.length() > 0 ? VISIBLE : GONE);
+            floatHudStreetTv.setText(effStreet);
+            floatHudEtaTv.setText(effEta);
+            floatHudEtaTv.setVisibility(effEta.length() > 0 ? VISIBLE : GONE);
+            if (effLimit > 0 && effLimit <= 200) {
+                floatHudLimitTv.setText(String.valueOf(effLimit));
+                floatHudLimitTv.setVisibility(VISIBLE);
+            } else {
+                floatHudLimitTv.setVisibility(GONE);
+            }
+        }
+        syncFloatingNavHudVisibility();
+    }
+
+    public boolean isCenterNavFloatVisible() {
+        return centerNavFloatView != null && centerNavFloatView.getVisibility() == VISIBLE;
+    }
+
+    public String getHostedCenterNavPkg() {
+        return centerNavFloatView != null ? centerNavFloatView.getHostedPackage() : "";
+    }
+
+    /**
+     * Shows any returning navigation app live inside HanSpace's center corridor as a 60fps
+     * VirtualDisplay floating window (zero restart, full multitouch, draggable, below Dock/Sheets).
+     */
+    public boolean showCenterNavFloat(final String navPkg) {
+        if (released || navPkg == null || navPkg.trim().length() == 0) return false;
+        final String pkg = navPkg.trim();
+        if (!HanAppWindowPolicy.isNavHomeFloatEnabled(getContext())) return false;
+        if (!HanWindowBridge.isReady(getContext())) return false;
+        if (pkg.equals(dismissedCenterNavPkg) && (System.currentTimeMillis() - dismissedCenterNavAtMs) < 12_000L) {
+            return false;
+        }
+        dismissedCenterNavPkg = "";
+
+        if (centerNavFloatView != null) {
+            if (centerNavFloatView.isShowingPackage(pkg)) {
+                centerNavFloatView.setVisibility(VISIBLE);
+                centerNavFloatView.resumeSurface();
+                syncFloatingNavHudVisibility();
+                return true;
+            }
+            removeCenterNavFloatView(false);
+        }
+
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int sw = getWidth() > 0 ? getWidth() : dm.widthPixels;
+        int sh = getHeight() > 0 ? getHeight() : dm.heightPixels;
+        int[] xywh = computeLiveCenterNavBounds(sw, sh);
+
+        CockpitLayoutSpec curSpec = store.getCurrent();
+        float radDp = (curSpec != null && curSpec.theme != null) ? curSpec.theme.cornerRadiusDp : 24f;
+        float gAlpha = (curSpec != null && curSpec.theme != null) ? curSpec.theme.glassAlpha : 0.78f;
+
+        centerNavFloatView = new HanFloatingAppView(getContext(), k, light, false, false, false,
+            glassStage, radDp, gAlpha);
+        centerNavFloatView.setHost(new HanFloatingAppView.Host() {
+            public void onDragDelta(int dx, int dy) {
+                if (centerNavFloatView == null || centerNavFloatLp == null) return;
+                int maxX = Math.max(0, (getWidth() > 0 ? getWidth() : dm.widthPixels) - centerNavFloatLp.width);
+                int maxY = Math.max(0, (getHeight() > 0 ? getHeight() : dm.heightPixels) - px(120));
+                centerNavFloatLp.leftMargin = Math.max(0, Math.min(maxX, centerNavFloatLp.leftMargin + dx));
+                centerNavFloatLp.topMargin = Math.max(px(48), Math.min(maxY, centerNavFloatLp.topMargin + dy));
+                centerNavFloatView.setLayoutParams(centerNavFloatLp);
+            }
+
+            public void onResizeDelta(int dw, int dh) { }
+
+            public void onMinimizeRequested() {
+                closeCenterNavFloat(true);
+            }
+
+            public void onExpandToFullscreen(String expandedPkg, int displayId) {
+                ui.post(new Runnable() {
+                    public void run() {
+                        removeCenterNavFloatView(false);
+                        syncFloatingNavHudVisibility();
+                    }
+                });
+            }
+
+            public void onClosed(final String closedPkg, final boolean userDismissed) {
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (userDismissed && closedPkg != null) {
+                            dismissedCenterNavPkg = closedPkg;
+                            dismissedCenterNavAtMs = System.currentTimeMillis();
+                        }
+                        removeCenterNavFloatView(false);
+                        syncFloatingNavHudVisibility();
+                    }
+                });
+            }
+        });
+
+        centerNavFloatLp = new LayoutParams(xywh[2], xywh[3], Gravity.TOP | Gravity.LEFT);
+        centerNavFloatLp.leftMargin = xywh[0];
+        centerNavFloatLp.topMargin = xywh[1];
+        centerNavHostLayer.addView(centerNavFloatView, centerNavFloatLp);
+        centerNavFloatView.attachPackage(pkg, true);
+        HanMotion.fadeSlideIn(centerNavFloatView, 12f);
+        syncFloatingNavHudVisibility();
+        return true;
+    }
+
+    /** Computes exact non-overlapping center corridor between measured left & right cockpit columns. */
+    private int[] computeLiveCenterNavBounds(int sw, int sh) {
+        int[] fallback = HanAppWindowPolicy.computeCenterNavBounds(sw, sh);
+        if (stage == null || sw < sh) return fallback;
+        int stLeft = stage.getLeft();
+        int stTop = stage.getTop();
+        int stRight = stage.getRight();
+        int stBottom = stage.getBottom();
+        if (stRight <= stLeft || stBottom <= stTop) return fallback;
+        int leftColW = stage.getSideColumnWidthPx(true);
+        int rightColW = stage.getSideColumnWidthPx(false);
+        int gap = px(14);
+        if (leftColW > 0 && rightColW > 0) {
+            int cLeft = stLeft + leftColW + gap;
+            int cRight = stRight - rightColW - gap;
+            int cW = cRight - cLeft;
+            int cH = stBottom - stTop;
+            if (cW >= px(280) && cH >= px(260)) {
+                return new int[]{cLeft, stTop, cW, cH};
+            }
+        }
+        return new int[]{fallback[0], stTop, fallback[2], Math.max(px(260), stBottom - stTop)};
+    }
+
+    /** Called by HanAppLauncher when the user taps a nav app icon: seamlessly expands back to fullscreen. */
+    public boolean releaseCenterNavIfHosting(String pkg) {
+        if (centerNavFloatView != null && pkg != null && pkg.equals(centerNavFloatView.getHostedPackage())) {
+            centerNavFloatView.expandToFullscreen();
+            return true;
+        }
+        return false;
+    }
+
+    public void onHostResume() {
+        if (centerNavFloatView != null && centerNavFloatView.getVisibility() == VISIBLE) {
+            centerNavFloatView.resumeSurface();
+        }
+    }
+
+    public void onHostStop() {
+        if (centerNavFloatView != null) {
+            centerNavFloatView.pauseSurface();
+        }
+    }
+
+    public void closeCenterNavFloat(boolean userDismissed) {
+        if (centerNavFloatView != null) {
+            centerNavFloatView.closeAndRelease(userDismissed);
+        } else {
+            removeCenterNavFloatView(false);
+        }
+    }
+
+    private void removeCenterNavFloatView(boolean releaseVd) {
+        if (centerNavFloatView != null) {
+            HanFloatingAppView v = centerNavFloatView;
+            centerNavFloatView = null;
+            centerNavFloatLp = null;
+            if (releaseVd) {
+                v.setHost(null);
+                v.closeAndRelease(false);
+            }
+            centerNavHostLayer.removeView(v);
+        }
+    }
+
+    private void syncFloatingNavHudVisibility() {
+        if (floatingNavHudWrap == null) return;
+        boolean showFloat = prevNavActive && !isCenterNavFloatVisible()
+            && (mapCard == null || mapCard.getParent() == null);
+        floatingNavHudWrap.setVisibility(showFloat ? VISIBLE : GONE);
     }
 
     public void refreshAll() {
@@ -901,6 +1196,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         if ("D".equals(gear) || "R".equals(gear) || spd >= 5.0f) nextState = 1;
         else if ("P".equals(gear) || (spd < 2.0f && !"D".equals(gear) && !"R".equals(gear))) nextState = 0;
         if (nextState == -1 || nextState == lastDriveState) return;
+        if (nextState == 0 && prevNavActive) return;
         lastDriveState = nextState;
         CockpitLayoutSpec target = CockpitLayoutSpec.resolveAdaptiveLayout(gear, spd,
             getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
@@ -923,6 +1219,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
                     wallpaperView.setMode(spec.theme.wallpaperMode);
                 }
                 syncBackdropVisibility();
+                syncFloatingNavHudVisibility();
                 refreshAll();
                 post(new Runnable() { public void run() { updateMapPads(); } });
             }
@@ -1003,10 +1300,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     private HanCardStudioSheet.StudioHost buildStudioHost() {
         return new HanCardStudioSheet.StudioHost() {
             public void onSelectMapBackdrop(boolean mapOn) {
-                mapBackdrop = mapOn;
-                getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
-                    .edit().putBoolean(PREF_MAP_BACKDROP, mapOn).apply();
-                syncBackdropVisibility();
+                selectMapBackdropInternal(mapOn);
             }
             public void onApplyWallpaperMode(String mode) { applyWallpaperMode(mode); }
             public void onPickCustomWallpaperImage() { if (host != null) host.onPickCustomWallpaperImage(); }
@@ -1036,15 +1330,27 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         String demoLabel = demoCycle == 0 ? "演示模式：关"
             : demoCycle == 1 ? "演示：驻车 P 挡"
             : "演示：行车 D 48";
-        HanSystemSheets.openControlCenter(getContext(), light, mapBackdrop, autoDriveLayout, demoLabel, buildSheetActions());
+        HanSystemSheets.openControlCenter(getContext(), light, isMapBackdropActive(), autoDriveLayout, demoLabel, buildSheetActions());
+    }
+
+    private void selectMapBackdropInternal(boolean mapOn) {
+        mapBackdrop = mapOn;
+        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_MAP_BACKDROP, mapOn).apply();
+        if (mapOn) {
+            manualOverrideUntilMs = System.currentTimeMillis() + MANUAL_OVERRIDE_GRACE_MS;
+            if (!isMapBackdropActive()) {
+                store.applyPreset(CockpitLayoutSpec.PRESET_DEFAULT);
+            }
+        }
+        syncBackdropVisibility();
+        syncFloatingNavHudVisibility();
     }
 
     private void toggleMapBackdrop() {
-        mapBackdrop = !mapBackdrop;
-        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
-            .edit().putBoolean(PREF_MAP_BACKDROP, mapBackdrop).apply();
-        syncBackdropVisibility();
-        Toast.makeText(getContext(), mapBackdrop ? "已切换为全屏高德地图背景" : "已切换为动态壁纸背景", Toast.LENGTH_SHORT).show();
+        boolean next = !isMapBackdropActive();
+        selectMapBackdropInternal(next);
+        Toast.makeText(getContext(), next ? "已切换为全屏高德地图背景" : "已切换为动态壁纸背景", Toast.LENGTH_SHORT).show();
     }
 
     private void toggleAutoDriveLayout() {
@@ -1104,7 +1410,7 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
     }
 
     public void openWallpaperPicker() {
-        HanCardStudioSheet.openWallpaperAndThemeSheet(getContext(), light, mapBackdrop, buildStudioHost());
+        HanCardStudioSheet.openWallpaperAndThemeSheet(getContext(), light, isMapBackdropActive(), buildStudioHost());
     }
 
     private void showPresetMenu() {
@@ -1133,6 +1439,13 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
         if (dockWrap instanceof Cristal.Glass) {
             ((Cristal.Glass) dockWrap).setVeil(HanSpace.dockVeil(light));
         }
+        if (floatingNavHudWrap instanceof Cristal.Glass) {
+            ((Cristal.Glass) floatingNavHudWrap).setVeil(HanSpace.dockVeil(light));
+        }
+        if (floatHudArrowIc != null) floatHudArrowIc.setColor(light ? 0xFF0D6E52 : 0xFF38F2C4);
+        if (floatHudDistTv != null) floatHudDistTv.setTextColor(primary);
+        if (floatHudStreetTv != null) floatHudStreetTv.setTextColor(primary);
+        if (floatHudEtaTv != null) floatHudEtaTv.setTextColor(HanSpace.textSecondary(light));
         acLeftValTv.setTextColor(primary);
         acRightValTv.setTextColor(primary);
         int iconCol = light ? 0xFF122342 : 0xEBF0F7FF;
