@@ -314,6 +314,22 @@ public class ArchitectureGovernanceTest {
         assertEquals("L2 HanUiControls may only depend on HanDesignTokens, HanDockIcons, HanLiquidGlass & HanMotion",
             new TreeSet<String>(Arrays.asList("HanDesignTokens", "HanDockIcons", "HanLiquidGlass", "HanMotion")),
             graph.get("HanUiControls"));
+
+        assertEquals("L1 DshGoBalanceClient may only depend on DshGoProviders & HanPrefs",
+            new TreeSet<String>(Arrays.asList("DshGoProviders", "HanPrefs")),
+            graph.get("DshGoBalanceClient"));
+
+        assertEquals("L1 DshGoLocalMemoryStore may only depend on DshGoProviders & HanPrefs",
+            new TreeSet<String>(Arrays.asList("DshGoProviders", "HanPrefs")),
+            graph.get("DshGoLocalMemoryStore"));
+
+        assertEquals("L2 DshGoMemoryClient may only depend on DshGoLocalMemoryStore, DshGoProviders & HanPrefs",
+            new TreeSet<String>(Arrays.asList("DshGoLocalMemoryStore", "DshGoProviders", "HanPrefs")),
+            graph.get("DshGoMemoryClient"));
+
+        assertEquals("L2 DshGoProactiveHub may only depend on BydHal, BydSentryTelemetry, DshGoBalanceClient, DshGoMemoryClient, DshGoProviders & HanPrefs",
+            new TreeSet<String>(Arrays.asList("BydHal", "BydSentryTelemetry", "DshGoBalanceClient", "DshGoMemoryClient", "DshGoProviders", "HanPrefs")),
+            graph.get("DshGoProactiveHub"));
     }
 
     @Test

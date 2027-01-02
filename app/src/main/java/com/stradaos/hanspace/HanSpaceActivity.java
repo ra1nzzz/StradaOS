@@ -163,6 +163,7 @@ public class HanSpaceActivity extends Activity {
         try {
             HanConfigVault.VaultResult restored = HanConfigVault.restoreIfNeeded(this);
             if (restored != null && restored.ok && restored.restored) {
+                DshGoMemoryClient.reloadLocalStore(this);
                 toast("已自动恢复本地备份配置（" + restored.summary + "）");
             }
         } catch (Throwable ignored) { }
@@ -244,6 +245,7 @@ public class HanSpaceActivity extends Activity {
         try {
             HanConfigVault.VaultResult vr = HanConfigVault.restoreIfNeeded(this);
             if (vr != null && vr.ok && vr.restored) {
+                DshGoMemoryClient.reloadLocalStore(this);
                 DshGoService.reloadConfig(this);
                 toast("已自动恢复本地备份配置（" + vr.summary + "）");
             }
@@ -446,6 +448,7 @@ public class HanSpaceActivity extends Activity {
                 try {
                     HanConfigVault.VaultResult vr = HanConfigVault.restoreIfNeeded(this);
                     if (vr != null && vr.ok && vr.restored) {
+                        DshGoMemoryClient.reloadLocalStore(this);
                         DshGoService.reloadConfig(this);
                         toast("已自动恢复本地备份配置（" + vr.summary + "）");
                     } else if (HanConfigVault.hasLocalCredentials(prefs)) {

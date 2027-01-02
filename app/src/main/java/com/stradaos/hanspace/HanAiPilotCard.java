@@ -76,10 +76,11 @@ public class HanAiPilotCard extends LinearLayout {
     private boolean light = false;
     private int accent = HanSpace.SAPPHIRE;
     private boolean whalePersona = true;
-    private boolean busy = false;
-    private boolean micActive = false;
-    private boolean speakingActive = false;
-    private boolean realtimeActive = false;
+    private volatile boolean released = false;
+    private volatile boolean busy = false;
+    private volatile boolean micActive = false;
+    private volatile boolean speakingActive = false;
+    private volatile boolean realtimeActive = false;
     private ChatEntry activeRealtimeReply;
     private boolean wakeStandby = false;
     private String wakeWordCsv = DshGoWakeWordMatcher.DEFAULT_WAKE_WORD;
@@ -94,14 +95,109 @@ public class HanAiPilotCard extends LinearLayout {
     private final HanDockIcons.IconView micCornerIc;
     private final FrameLayout styleCornerBtn;
     private final HanDockIcons.IconView styleCornerIc;
+    private final LinearLayout topBannerBox;
     private final WhaleGirlAvatarView avatarView;
     private final HanDockIcons.VoiceWaveView voiceWave;
     private final ScrollView chatScroll;
     private final LinearLayout chatList;
 
     private final List<ChatEntry> entries = new ArrayList<ChatEntry>();
-    private DshGoVoiceEngine voiceEngine;
+    private volatile DshGoVoiceEngine voiceEngine;
     private DshGoRuntime localFallbackRuntime;
+
+    private DshGoProactiveHub.VoiceBusySupplier voiceBusySupplier;
+    private DshGoProactiveHub.ProactiveSuggestion activePaBanner;
+    private DshGoBalanceClient.AccountBalance activeBalanceBanner;
+    private String dismissedBalanceKey = "";
+    private final Runnable paExpireTask = new Runnable() {
+        public void run() {
+            if (released) return;
+            DshGoProactiveHub.ProactiveSuggestion cur = activePaBanner;
+            if (cur != null) {
+                activePaBanner = null;
+                rebuildTopBanners();
+                Context app = getContext() != null ? getContext().getApplicationContext() : null;
+                if (app != null) {
+                    DshGoProactiveHub.getInstance(app).submitFeedbackAsync(app, cur.id, "expired");
+                }
+            }
+        }
+    };
+
+    private final DshGoProactiveHub.UiListener paUiListener = new DshGoProactiveHub.UiListener() {
+        public void onProactiveSuggestion(final DshGoProactiveHub.ProactiveSuggestion suggestion, final boolean allowSpeak) {
+            if (suggestion == null || released) return;
+            ui.post(new Runnable() {
+                public void run() {
+                    if (released) return;
+                    activePaBanner = suggestion;
+                    rebuildTopBanners();
+                    ui.removeCallbacks(paExpireTask);
+                    long ttlMs = Math.max(15000L, suggestion.ttlSec * 1000L);
+                    ui.postDelayed(paExpireTask, ttlMs);
+                    DshGoVoiceEngine ve = voiceEngine;
+                    if (allowSpeak && !busy && !realtimeActive && !micActive && !speakingActive && ve != null) {
+                        String spoken = suggestion.body.length() > 0 ? suggestion.body : suggestion.title;
+                        if (spoken.length() > 0) {
+                            avatarView.scheduleSpeechText(spoken);
+                            ve.speakStreamingDelta(spoken);
+                            ve.flushSpeech();
+                        }
+                    }
+                }
+            });
+        }
+
+        public void onProactiveDismissed(final String suggestionId) {
+            if (released) return;
+            ui.post(new Runnable() {
+                public void run() {
+                    if (released) return;
+                    if (activePaBanner != null && (suggestionId == null || suggestionId.length() == 0
+                            || suggestionId.equals(activePaBanner.id))) {
+                        activePaBanner = null;
+                        ui.removeCallbacks(paExpireTask);
+                        rebuildTopBanners();
+                    }
+                }
+            });
+        }
+    };
+
+    private final DshGoBalanceClient.BalanceListener balanceUiListener = new DshGoBalanceClient.BalanceListener() {
+        public void onBalanceUpdated(final DshGoBalanceClient.BalanceSnapshot snapshot) {
+            if (released) return;
+            ui.post(new Runnable() {
+                public void run() {
+                    if (released) return;
+                    updateBalanceBannerFromSnapshot(snapshot);
+                }
+            });
+        }
+
+        public void onBalanceAlert(final DshGoBalanceClient.AccountBalance urgent, final String voicePrompt, final boolean critical) {
+            if (released) return;
+            ui.post(new Runnable() {
+                public void run() {
+                    if (released) return;
+                    if (urgent != null) {
+                        dismissedBalanceKey = "";
+                        activeBalanceBanner = urgent;
+                        rebuildTopBanners();
+                    }
+                    Context app = getContext() != null ? getContext().getApplicationContext() : null;
+                    DshGoVoiceEngine ve = voiceEngine;
+                    if (app != null && DshGoBalanceClient.isVoiceAlertEnabled(app)
+                            && !busy && !realtimeActive && !micActive && !speakingActive
+                            && ve != null && voicePrompt != null && voicePrompt.length() > 0) {
+                        avatarView.scheduleSpeechText(voicePrompt);
+                        ve.speakStreamingDelta(voicePrompt);
+                        ve.flushSpeech();
+                    }
+                }
+            });
+        }
+    };
 
     public HanAiPilotCard(Context c, float scale) {
         super(c);
@@ -180,6 +276,14 @@ public class HanAiPilotCard extends LinearLayout {
 
         addView(header, new LayoutParams(-1, -2));
 
+        // ── Wave 9 Non-Blocking Top Banner Container (PA Suggestion + Low-Balance Alert, GONE when idle) ──
+        topBannerBox = new LinearLayout(c);
+        topBannerBox.setOrientation(VERTICAL);
+        topBannerBox.setVisibility(GONE);
+        LayoutParams tbLp = new LayoutParams(-1, -2);
+        tbLp.topMargin = px(4);
+        addView(topBannerBox, tbLp);
+
         // ── Generous Whale-Girl Hero Stage (~63% height, full-width Concept A framing) ──
         FrameLayout avatarStage = new FrameLayout(c);
         avatarStage.setClipChildren(false);
@@ -231,6 +335,7 @@ public class HanAiPilotCard extends LinearLayout {
         }
         rebuildChatViews();
         initVoiceEngine(sp.getString(DshGoProviders.PREF_VOICE_MODE, DshGoVoiceEngine.MODE_AUTO));
+        registerProactiveAndBalanceHooks(c);
         applyPalette();
     }
 
@@ -736,10 +841,22 @@ public class HanAiPilotCard extends LinearLayout {
     }
 
     public void release() {
+        released = true;
         ui.removeCallbacksAndMessages(null);
-        if (voiceEngine != null) {
-            try { voiceEngine.release(); } catch (Throwable ignored) { }
-            voiceEngine = null;
+        Context app = getContext() != null ? getContext().getApplicationContext() : null;
+        if (app != null) {
+            try {
+                DshGoProactiveHub hub = DshGoProactiveHub.getInstance(app);
+                hub.removeUiListener(paUiListener);
+                hub.clearVoiceBusySupplierIfSame(voiceBusySupplier);
+            } catch (Throwable ignored) { }
+        }
+        voiceBusySupplier = null;
+        try { DshGoBalanceClient.removeListener(balanceUiListener); } catch (Throwable ignored) { }
+        DshGoVoiceEngine ve = voiceEngine;
+        voiceEngine = null;
+        if (ve != null) {
+            try { ve.release(); } catch (Throwable ignored) { }
         }
         if (localFallbackRuntime != null) {
             try { localFallbackRuntime.close(); } catch (Throwable ignored) { }
@@ -748,16 +865,300 @@ public class HanAiPilotCard extends LinearLayout {
         avatarView.release();
     }
 
+    private void registerProactiveAndBalanceHooks(Context c) {
+        if (c == null) return;
+        Context app = c.getApplicationContext();
+        DshGoProactiveHub hub = DshGoProactiveHub.getInstance(app);
+        voiceBusySupplier = new DshGoProactiveHub.VoiceBusySupplier() {
+            public boolean isVoiceBusy() {
+                DshGoVoiceEngine ve = voiceEngine;
+                return busy || micActive || speakingActive || realtimeActive
+                        || (ve != null && (ve.isListening() || ve.isSpeaking() || ve.isRealtimeSessionActive()));
+            }
+        };
+        hub.setVoiceBusySupplier(voiceBusySupplier);
+        hub.addUiListener(paUiListener);
+        DshGoProactiveHub.ProactiveSuggestion existing = hub.getActiveSuggestion();
+        if (existing != null) {
+            activePaBanner = existing;
+            long remMs = (existing.createdAtMs + existing.ttlSec * 1000L) - System.currentTimeMillis();
+            ui.removeCallbacks(paExpireTask);
+            ui.postDelayed(paExpireTask, Math.max(1000L, remMs));
+        }
+        DshGoBalanceClient.addListener(balanceUiListener);
+        DshGoBalanceClient.BalanceSnapshot cachedBal = DshGoBalanceClient.loadCached(app);
+        if (cachedBal != null) {
+            updateBalanceBannerFromSnapshot(cachedBal);
+        } else {
+            rebuildTopBanners();
+        }
+    }
+
+    private void updateBalanceBannerFromSnapshot(DshGoBalanceClient.BalanceSnapshot snap) {
+        Context app = getContext() != null ? getContext().getApplicationContext() : null;
+        if (app == null || snap == null) return;
+        float threshold = DshGoBalanceClient.getAlertThreshold(app);
+        DshGoBalanceClient.AccountBalance urgent = snap.findMostUrgentAlert(threshold);
+        if (urgent == null) {
+            activeBalanceBanner = null;
+            dismissedBalanceKey = "";
+        } else {
+            String key = urgent.channel + ":" + urgent.status;
+            if (!key.equals(dismissedBalanceKey)) {
+                activeBalanceBanner = urgent;
+            }
+        }
+        rebuildTopBanners();
+    }
+
+    private void rebuildTopBanners() {
+        topBannerBox.removeAllViews();
+        final Context c = getContext();
+        if (c == null) return;
+        boolean any = false;
+
+        if (activeBalanceBanner != null) {
+            final DshGoBalanceClient.AccountBalance ab = activeBalanceBanner;
+            boolean critical = DshGoBalanceClient.STATUS_EXHAUSTED.equals(ab.status)
+                    || (ab.hasNumericBalance() && ab.totalBalance <= DshGoBalanceClient.CRITICAL_REDLINE_BALANCE);
+            int dotCol = critical ? HanDesignTokens.STATUS_DANGER : HanDesignTokens.STATUS_WARN;
+            int bgCol = light ? 0xE6FFF4E5 : (critical ? 0xCC4A1B24 : 0xCC423117);
+            int strokeCol = HanSpace.blendAlpha(dotCol, 0.55f);
+
+            LinearLayout bar = new LinearLayout(c);
+            bar.setOrientation(HORIZONTAL);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setPadding(px(10), px(7), px(8), px(7));
+            bar.setBackground(round(bgCol, 12, strokeCol));
+            bar.addView(HanDesignTokens.statusDot(c, dotCol, px(7)), new LayoutParams(px(7), px(7)));
+
+            String txt = DshGoBalanceClient.STATUS_EXHAUSTED.equals(ab.status)
+                    ? (ab.providerLabel + " 余额已耗尽（402）")
+                    : (ab.providerLabel + " 余额告急：" + ab.currencySymbol()
+                        + String.format(Locale.US, "%.2f", ab.totalBalance));
+            TextView msgTv = tv(txt, 11f, HanSpace.textPrimary(light), true);
+            msgTv.setSingleLine(true);
+            msgTv.setEllipsize(TextUtils.TruncateAt.END);
+            LayoutParams mtLp = new LayoutParams(0, -2, 1f);
+            mtLp.leftMargin = px(6);
+            bar.addView(msgTv, mtLp);
+
+            TextView closeBtn = tv("关闭", 10.5f, HanSpace.textSecondary(light), true);
+            closeBtn.setPadding(px(8), px(4), px(8), px(4));
+            closeBtn.setBackground(round(HanDesignTokens.surfaceControl(light), 8, 0));
+            closeBtn.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) {
+                    dismissedBalanceKey = ab.channel + ":" + ab.status;
+                    activeBalanceBanner = null;
+                    rebuildTopBanners();
+                }
+            });
+            HanMotion.attachPressFeedback(closeBtn);
+            LayoutParams cbLp = new LayoutParams(-2, -2);
+            cbLp.leftMargin = px(6);
+            bar.addView(closeBtn, cbLp);
+            topBannerBox.addView(bar, new LayoutParams(-1, -2));
+            any = true;
+        }
+
+        if (activePaBanner != null) {
+            final DshGoProactiveHub.ProactiveSuggestion s = activePaBanner;
+            int accentCol = "high".equals(s.priority) ? HanDesignTokens.STATUS_WARN : HanSpace.SAPPHIRE;
+            int bgCol = light ? 0xE6EAF4FF : 0xCC1C354A;
+            int strokeCol = HanSpace.blendAlpha(accentCol, 0.55f);
+
+            LinearLayout card = new LinearLayout(c);
+            card.setOrientation(VERTICAL);
+            card.setPadding(px(10), px(8), px(10), px(8));
+            card.setBackground(round(bgCol, 13, strokeCol));
+
+            LinearLayout titleRow = new LinearLayout(c);
+            titleRow.setOrientation(HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            titleRow.addView(HanDesignTokens.statusDot(c, accentCol, px(7)), new LayoutParams(px(7), px(7)));
+            TextView tTv = tv(s.title, 11.5f, HanSpace.textPrimary(light), true);
+            tTv.setSingleLine(true);
+            tTv.setEllipsize(TextUtils.TruncateAt.END);
+            LayoutParams ttLp = new LayoutParams(0, -2, 1f);
+            ttLp.leftMargin = px(6);
+            titleRow.addView(tTv, ttLp);
+            card.addView(titleRow, new LayoutParams(-1, -2));
+
+            if (s.body.length() > 0) {
+                TextView bTv = tv(s.body, 10.5f, HanSpace.textSecondary(light), false);
+                bTv.setMaxLines(3);
+                bTv.setEllipsize(TextUtils.TruncateAt.END);
+                bTv.setLineSpacing(px(1.5f), 1.0f);
+                LayoutParams btLp = new LayoutParams(-1, -2);
+                btLp.topMargin = px(4);
+                card.addView(bTv, btLp);
+            }
+
+            LinearLayout actRow = new LinearLayout(c);
+            actRow.setOrientation(HORIZONTAL);
+            actRow.setGravity(Gravity.CENTER_VERTICAL);
+            if (s.hasAction()) {
+                // Explicitly show target tool label so untrusted actionLabel can never spoof tool intent.
+                TextView toolHint = tv("操作：" + shortToolLabel(s.actionTool), 9.5f, HanSpace.textMuted(light), false);
+                toolHint.setSingleLine(true);
+                toolHint.setEllipsize(TextUtils.TruncateAt.END);
+                actRow.addView(toolHint, new LayoutParams(0, -2, 1f));
+
+                TextView runBtn = tv(s.actionLabel.length() > 0 ? s.actionLabel : "执行", 11f, 0xFFFFFFFF, true);
+                runBtn.setPadding(px(12), px(5), px(12), px(5));
+                runBtn.setBackground(round(HanDesignTokens.ACCENT_PRIMARY, 9, 0));
+                runBtn.setOnClickListener(new OnClickListener() {
+                    public void onClick(View v) {
+                        executePaSuggestionViaSafetyGate(s);
+                    }
+                });
+                HanMotion.attachPressFeedback(runBtn);
+                LayoutParams rl = new LayoutParams(-2, -2);
+                rl.leftMargin = px(6);
+                actRow.addView(runBtn, rl);
+            } else {
+                actRow.addView(new View(c), new LayoutParams(0, 1, 1f));
+            }
+            TextView dismissBtn = tv("忽略", 11f, HanSpace.textSecondary(light), true);
+            dismissBtn.setPadding(px(12), px(5), px(12), px(5));
+            dismissBtn.setBackground(round(HanDesignTokens.surfaceControl(light), 9, 0));
+            dismissBtn.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) {
+                    activePaBanner = null;
+                    ui.removeCallbacks(paExpireTask);
+                    rebuildTopBanners();
+                    Context app = getContext() != null ? getContext().getApplicationContext() : null;
+                    if (app != null) {
+                        DshGoProactiveHub.getInstance(app).submitFeedbackAsync(app, s.id, "dismissed");
+                    }
+                }
+            });
+            HanMotion.attachPressFeedback(dismissBtn);
+            LayoutParams dlp = new LayoutParams(-2, -2);
+            dlp.leftMargin = px(6);
+            actRow.addView(dismissBtn, dlp);
+
+            LayoutParams arLp = new LayoutParams(-1, -2);
+            arLp.topMargin = px(6);
+            card.addView(actRow, arLp);
+
+            LayoutParams cLp = new LayoutParams(-1, -2);
+            if (any) cLp.topMargin = px(5);
+            topBannerBox.addView(card, cLp);
+            any = true;
+        }
+
+        topBannerBox.setVisibility(any ? VISIBLE : GONE);
+    }
+
+    private void executePaSuggestionViaSafetyGate(final DshGoProactiveHub.ProactiveSuggestion s) {
+        if (s == null || !s.hasAction() || released) return;
+        activePaBanner = null;
+        ui.removeCallbacks(paExpireTask);
+        rebuildTopBanners();
+        final Context appCtx = getContext().getApplicationContext();
+        DshGoCarBinder.bind(appCtx);
+        DshGoProactiveHub.getInstance(appCtx).submitFeedbackAsync(appCtx, s.id, "accepted");
+        new Thread(new Runnable() {
+            public void run() {
+                // Fail-closed: never allow a HIGH_RISK PA suggestion to show a modal or actuate when
+                // live vehicle speed is unknown/unavailable (could be driving without HAL telemetry).
+                if (DshGoSafetyGate.classify(s.actionTool, s.actionArgs) == DshGoSafetyGate.Risk.HIGH_RISK
+                        && !BydHal.isDemoMode(appCtx)) {
+                    BydHal.Snapshot snap = BydHal.readSnapshot(appCtx);
+                    if (snap == null || snap.speedKmh == null || Float.isNaN(snap.speedKmh.floatValue())) {
+                        ui.post(new Runnable() {
+                            public void run() {
+                                if (released) return;
+                                appendAssistantBubble("安全拦截：未获取到实时车速，已阻止高风险主动建议（"
+                                        + shortToolLabel(s.actionTool) + "），请在停稳并连接车控后手动操作。", "");
+                            }
+                        });
+                        return;
+                    }
+                }
+                DshGoRuntime rt = resolveRuntime(appCtx);
+                DshGoSafetyGate gate = rt != null ? rt.getSafetyGate() : new DshGoSafetyGate();
+                final JSONObject res = DshGoVehicleTools.execute(
+                        s.actionTool, s.actionArgs, gate, createSafetyApprovalHandler());
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (released) return;
+                        String msg = res != null ? res.optString("message", res.optString("error", "已执行建议")) : "已执行建议";
+                        appendAssistantBubble(msg, "");
+                        if (host != null) host.onLayoutOrTelemetryChanged();
+                    }
+                });
+            }
+        }, "HanPaExec").start();
+    }
+
+    private DshGoSafetyGate.ApprovalHandler createSafetyApprovalHandler() {
+        return new DshGoSafetyGate.ApprovalHandler() {
+            public boolean approve(final String toolName, final JSONObject args, final String reason, final long timeoutMs) {
+                if (released) return false;
+                final boolean[] result = {false};
+                final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                final HanModalSheet[] holder = new HanModalSheet[1];
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (released) {
+                            latch.countDown();
+                            return;
+                        }
+                        try {
+                            String title = "高风险语音操作确认：" + shortToolLabel(toolName);
+                            String msg = (reason != null && reason.length() > 0 ? reason : "涉及车辆安全状态变更，请驾驶员确认执行。")
+                                + "\n\n（未操作将在 " + Math.max(10, timeoutMs / 1000L) + " 秒后自动取消）";
+                            HanModalSheet sheet = HanModalSheet.showConfirm(
+                                getContext(), light, title, msg, "确认执行", "取消", false,
+                                new Runnable() {
+                                    public void run() {
+                                        result[0] = true;
+                                        latch.countDown();
+                                    }
+                                },
+                                new Runnable() {
+                                    public void run() {
+                                        result[0] = false;
+                                        latch.countDown();
+                                    }
+                                });
+                            holder[0] = sheet;
+                            if (!sheet.isShowing()) {
+                                latch.countDown();
+                            }
+                        } catch (Throwable ignored) {
+                            latch.countDown();
+                        }
+                    }
+                });
+                try {
+                    long waitMs = timeoutMs > 0L ? Math.min(60000L, timeoutMs) : 60000L;
+                    latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) { }
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (holder[0] != null && holder[0].isShowing()) {
+                            holder[0].dismiss();
+                        }
+                    }
+                });
+                return result[0];
+            }
+        };
+    }
+
     private DshGoRuntime resolveRuntime(Context appCtx) {
         DshGoRuntime svcRt = DshGoService.getRuntime();
         if (svcRt != null) return svcRt;
         if (localFallbackRuntime == null) {
-            File dir = new File(appCtx.getFilesDir(), "dshgo_sessions");
+            File dir = new File(appCtx.getFilesDir(), DshGoRuntime.CANONICAL_SESSION_REL_DIR);
             DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
             if (DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) && (cfg.apiKey == null || cfg.apiKey.trim().length() == 0)) {
                 cfg.mode = DshGoProviders.MODE_OFFLINE;
             }
-            localFallbackRuntime = new DshGoRuntime(dir, cfg);
+            localFallbackRuntime = new DshGoRuntime(appCtx, dir, cfg);
         } else {
             DshGoProviders.Config cfg = DshGoProviders.loadConfig(appCtx);
             if (DshGoProviders.MODE_EMBEDDED.equals(cfg.mode) && (cfg.apiKey == null || cfg.apiKey.trim().length() == 0)) {
@@ -941,13 +1342,29 @@ public class HanAiPilotCard extends LinearLayout {
                 }
 
                 public void onRealtimeToolEvent(final String toolName, final boolean done, final String summary) {
+                    if (released) return;
                     ui.post(new Runnable() {
                         public void run() {
+                            if (released) return;
                             if (activeRealtimeReply == null) {
                                 activeRealtimeReply = new ChatEntry(false, "");
                                 appendEntry(activeRealtimeReply);
                             }
-                            activeRealtimeReply.toolChips.add((done ? "✓ " : "… ") + shortToolLabel(toolName));
+                            String label = shortToolLabel(toolName);
+                            String pendingChip = "… " + label;
+                            String doneChip = "✓ " + label;
+                            int idx = activeRealtimeReply.toolChips.indexOf(pendingChip);
+                            if (done) {
+                                if (idx >= 0) activeRealtimeReply.toolChips.set(idx, doneChip);
+                                else if (!activeRealtimeReply.toolChips.contains(doneChip)) activeRealtimeReply.toolChips.add(doneChip);
+                            } else {
+                                if (idx < 0) activeRealtimeReply.toolChips.add(pendingChip);
+                                if (summary != null && summary.trim().length() > 0) {
+                                    subHeaderTv.setText(label + " · " + summary.trim());
+                                    subHeaderTv.setTextColor(HanSpace.textSecondary(light));
+                                    subHeaderTv.setVisibility(VISIBLE);
+                                }
+                            }
                             rebuildChatViews();
                             if (done && host != null) host.onLayoutOrTelemetryChanged();
                         }
@@ -955,8 +1372,10 @@ public class HanAiPilotCard extends LinearLayout {
                 }
 
                 public void onRealtimeFallbackToLocal(final String reason) {
+                    if (released) return;
                     ui.post(new Runnable() {
                         public void run() {
+                            if (released) return;
                             realtimeActive = false;
                             activeRealtimeReply = null;
                             subHeaderTv.setText("本地语音降级");
@@ -971,8 +1390,10 @@ public class HanAiPilotCard extends LinearLayout {
                 }
 
                 public void onRealtimeResponseDone(final String responseId, final String status) {
+                    if (released) return;
                     ui.post(new Runnable() {
                         public void run() {
+                            if (released) return;
                             activeRealtimeReply = null;
                             speakingActive = false;
                             avatarView.setSyntheticSpeaking(false);
@@ -980,54 +1401,7 @@ public class HanAiPilotCard extends LinearLayout {
                     });
                 }
             });
-            voiceEngine.setApprovalHandler(new DshGoSafetyGate.ApprovalHandler() {
-                public boolean approve(final String toolName, final JSONObject args, final String reason, final long timeoutMs) {
-                    final boolean[] result = {false};
-                    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-                    final HanModalSheet[] holder = new HanModalSheet[1];
-                    ui.post(new Runnable() {
-                        public void run() {
-                            try {
-                                String title = "高风险语音操作确认：" + shortToolLabel(toolName);
-                                String msg = (reason != null && reason.length() > 0 ? reason : "涉及车辆安全状态变更，请驾驶员确认执行。")
-                                    + "\n\n（未操作将在 " + Math.max(10, timeoutMs / 1000L) + " 秒后自动取消）";
-                                HanModalSheet sheet = HanModalSheet.showConfirm(
-                                    getContext(), light, title, msg, "确认执行", "取消", false,
-                                    new Runnable() {
-                                        public void run() {
-                                            result[0] = true;
-                                            latch.countDown();
-                                        }
-                                    },
-                                    new Runnable() {
-                                        public void run() {
-                                            result[0] = false;
-                                            latch.countDown();
-                                        }
-                                    });
-                                holder[0] = sheet;
-                                if (!sheet.isShowing()) {
-                                    latch.countDown();
-                                }
-                            } catch (Throwable ignored) {
-                                latch.countDown();
-                            }
-                        }
-                    });
-                    try {
-                        long waitMs = timeoutMs > 0L ? Math.min(60000L, timeoutMs) : 60000L;
-                        latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-                    } catch (InterruptedException ignored) { }
-                    ui.post(new Runnable() {
-                        public void run() {
-                            if (holder[0] != null && holder[0].isShowing()) {
-                                holder[0].dismiss();
-                            }
-                        }
-                    });
-                    return result[0];
-                }
-            });
+            voiceEngine.setApprovalHandler(createSafetyApprovalHandler());
             voiceEngine.setWakeListener(new DshGoVoiceEngine.WakeListener() {
                 public void onWakeTriggered(final String wakeWord, final String remainderCommand, final boolean noWakeQuick) {
                     ui.post(new Runnable() {
@@ -1375,9 +1749,11 @@ public class HanAiPilotCard extends LinearLayout {
         subHeaderTv.setTextColor(HanSpace.textSecondary(light));
         titleHeaderTv.setTextColor(HanSpace.textPrimary(light));
         styleCornerIcons();
+        rebuildTopBanners();
     }
 
     private static String shortToolLabel(String name) {
+        if ("byd_query_vehicle_status".equals(name)) return "车况查询";
         if ("byd_control_ac".equals(name)) return "空调";
         if ("byd_control_seat_comfort".equals(name)) return "座椅";
         if ("byd_control_windows_sunroof".equals(name)) return "车窗天窗";
@@ -1386,6 +1762,13 @@ public class HanAiPilotCard extends LinearLayout {
         if ("byd_control_door_lock".equals(name)) return "门锁";
         if ("china_navigate".equals(name)) return "高德导航";
         if ("china_play_music".equals(name)) return "音乐";
+        if ("car_media_control".equals(name)) return "媒体控制";
+        if ("car_launch_app".equals(name)) return "启动应用";
+        if ("obd_diagnose_health".equals(name)) return "车辆诊断";
+        if ("dmi_energy_advisor".equals(name)) return "能耗建议";
+        if ("dmi_maintenance_manager".equals(name)) return "保养提醒";
+        if ("china_weather_air".equals(name)) return "天气空气";
+        if ("dshgo_scene_macro".equals(name)) return "场景宏";
         if ("byd_trip_energy_ledger".equals(name)) return "行程账本";
         if ("byd_sentry_guardian".equals(name)) return "驻车哨兵";
         if ("byd_telemetry_push".equals(name)) return "遥测";
@@ -1393,6 +1776,7 @@ public class HanAiPilotCard extends LinearLayout {
         if ("cockpit_layout_compose".equals(name)) return "座舱布局";
         if ("whale_persona_voice".equals(name)) return "大肥鱼语音";
         if ("byd_xiaodi_cabin_system".equals(name)) return "小迪座舱";
+        if ("dshgo_remote_agent".equals(name)) return "DSH-Go 远端";
         return name != null ? name : "工具";
     }
 

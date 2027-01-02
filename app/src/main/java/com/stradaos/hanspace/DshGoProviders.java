@@ -922,10 +922,24 @@ public final class DshGoProviders {
             HttpURLConnection conn = null;
             try {
                 conn = Net.open(url, 4500);
+                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("GET");
                 if (nonEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
                 int code = conn.getResponseCode();
                 if (code >= 200 && code < 300) {
+                    if ("/dsh-go/v1/capabilities".equals(paths[i])) {
+                        String body = readStreamCapped(conn.getInputStream(), 16384);
+                        try {
+                            JSONObject root = new JSONObject(body);
+                            JSONObject caps = root.optJSONObject("capabilities");
+                            if (caps != null) {
+                                boolean mem = caps.optBoolean("memory", false);
+                                boolean pa = caps.optBoolean("proactive", false);
+                                return "OK: DSH-Go 主机连通正常（记忆 " + (mem ? "✓" : "—")
+                                        + " · PA " + (pa ? "✓" : "—") + "）";
+                            }
+                        } catch (Throwable ignored) { }
+                    }
                     return "OK: DSH-Go 主机连通正常 (" + paths[i] + " HTTP " + code + ")";
                 }
                 if (code == 401 || code == 403) {

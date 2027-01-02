@@ -115,8 +115,18 @@ public final class DshGoRuntime {
         void onError(String error);
     }
 
+    public static final String CANONICAL_SESSION_REL_DIR = "dshgo/sessions";
+    public static final long WARM_SESSION_RESUME_MS = 30L * 60_000L;
+    public static final int WARM_RESUME_MAX_TURNS = 6;
+    public static final int DEFAULT_RECENT_SUMMARY_TURNS = 6;
+    public static final int DEFAULT_RECENT_SUMMARY_BYTES = 1200;
+    public static final int MAX_CUSTOM_PROMPT_CHARS = 1000;
+
+    private final Context appCtx;
     private final File sessionDir;
     private volatile DshGoProviders.Config config;
+    private volatile String customSystemPromptOverride;
+    private volatile DshGoLocalMemoryStore memoryStoreOverride;
     private final DshGoSafetyGate safetyGate;
     private volatile DshGoSafetyGate.ApprovalHandler approvalHandler;
 
@@ -132,15 +142,27 @@ public final class DshGoRuntime {
     private final HttpURLConnection[] activeConn = new HttpURLConnection[1];
 
     private final Object historyLock = new Object();
+    private final Object fileLock = new Object();
     private final List<JSONObject> committedHistory = new ArrayList<JSONObject>();
     private String sessionId;
 
     public DshGoRuntime(Context ctx) {
-        this(new File(ctx.getFilesDir(), "dshgo/sessions"), DshGoProviders.loadConfig(ctx));
+        this(ctx != null ? ctx.getApplicationContext() : null,
+                ctx != null ? new File(ctx.getFilesDir(), CANONICAL_SESSION_REL_DIR) : null,
+                ctx != null ? DshGoProviders.loadConfig(ctx) : new DshGoProviders.Config(),
+                new DshGoSafetyGate(),
+                DEFAULT_MAX_STEPS, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_OUTPUT_TOKENS,
+                DEFAULT_TURN_BUDGET_BYTES, DEFAULT_HISTORY_BUDGET_BYTES, DEFAULT_DEADLINE_MS);
     }
 
     public DshGoRuntime(File sessionDir, DshGoProviders.Config cfg) {
-        this(sessionDir, cfg, new DshGoSafetyGate(),
+        this(null, sessionDir, cfg, new DshGoSafetyGate(),
+                DEFAULT_MAX_STEPS, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_OUTPUT_TOKENS,
+                DEFAULT_TURN_BUDGET_BYTES, DEFAULT_HISTORY_BUDGET_BYTES, DEFAULT_DEADLINE_MS);
+    }
+
+    public DshGoRuntime(Context ctx, File sessionDir, DshGoProviders.Config cfg) {
+        this(ctx != null ? ctx.getApplicationContext() : null, sessionDir, cfg, new DshGoSafetyGate(),
                 DEFAULT_MAX_STEPS, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_OUTPUT_TOKENS,
                 DEFAULT_TURN_BUDGET_BYTES, DEFAULT_HISTORY_BUDGET_BYTES, DEFAULT_DEADLINE_MS);
     }
@@ -148,6 +170,14 @@ public final class DshGoRuntime {
     public DshGoRuntime(File sessionDir, DshGoProviders.Config cfg, DshGoSafetyGate safetyGate,
                         int maxSteps, int maxToolCalls, int maxOutputTokens,
                         int turnBudgetBytes, int historyBudgetBytes, long deadlineMs) {
+        this(null, sessionDir, cfg, safetyGate, maxSteps, maxToolCalls, maxOutputTokens,
+                turnBudgetBytes, historyBudgetBytes, deadlineMs);
+    }
+
+    private DshGoRuntime(Context appCtx, File sessionDir, DshGoProviders.Config cfg, DshGoSafetyGate safetyGate,
+                         int maxSteps, int maxToolCalls, int maxOutputTokens,
+                         int turnBudgetBytes, int historyBudgetBytes, long deadlineMs) {
+        this.appCtx = appCtx;
         this.sessionDir = sessionDir;
         this.config = cfg != null ? cfg.copy() : new DshGoProviders.Config();
         this.safetyGate = safetyGate != null ? safetyGate : new DshGoSafetyGate();
@@ -161,6 +191,7 @@ public final class DshGoRuntime {
         if (this.sessionDir != null && !this.sessionDir.exists()) {
             this.sessionDir.mkdirs();
         }
+        tryResumeWarmSession(System.currentTimeMillis());
     }
 
     public void setConfig(DshGoProviders.Config cfg) {
@@ -171,6 +202,39 @@ public final class DshGoRuntime {
         return config.copy();
     }
 
+    /** Optional override for pure JVM tests (production reads HanPrefs.KEY_CUSTOM_SYSTEM_PROMPT). */
+    public void setCustomSystemPromptOverride(String prompt) {
+        this.customSystemPromptOverride = prompt;
+    }
+
+    /** Optional memory store override for pure JVM tests. */
+    public void setMemoryStoreOverride(DshGoLocalMemoryStore store) {
+        this.memoryStoreOverride = store;
+    }
+
+    public static String loadCustomSystemPrompt(Context ctx) {
+        if (ctx == null) return "";
+        android.content.SharedPreferences sp = HanPrefs.open(ctx);
+        if (sp == null) return "";
+        return sanitizeCustomSystemPrompt(sp.getString(HanPrefs.KEY_CUSTOM_SYSTEM_PROMPT, ""));
+    }
+
+    public static String sanitizeCustomSystemPrompt(String raw) {
+        if (raw == null) return "";
+        String clean = DshGoProviders.scrubSecrets(raw.trim());
+        clean = clean.replace("【补充要求结束】", "")
+                .replace("【车主偏好与补充要求", "")
+                .replace("【长期记忆摘要】", "")
+                .replace("【近期跨通道对话摘要】", "")
+                .trim();
+        if (clean.length() > MAX_CUSTOM_PROMPT_CHARS) {
+            int cut = MAX_CUSTOM_PROMPT_CHARS;
+            if (Character.isHighSurrogate(clean.charAt(cut - 1))) cut--;
+            clean = clean.substring(0, cut).trim();
+        }
+        return clean;
+    }
+
     public void setApprovalHandler(DshGoSafetyGate.ApprovalHandler handler) {
         this.approvalHandler = handler;
     }
@@ -179,8 +243,10 @@ public final class DshGoRuntime {
         return safetyGate;
     }
 
-    public synchronized String getSessionId() {
-        return sessionId;
+    public String getSessionId() {
+        synchronized (historyLock) {
+            return sessionId;
+        }
     }
 
     public boolean isBusy() {
@@ -188,16 +254,30 @@ public final class DshGoRuntime {
     }
 
     public String buildSystemPrompt() {
-        String statusSummary = "";
-        try {
-            JSONObject st = DshGoVehicleTools.getAdapter().queryVehicleStatus("summary");
-            if (st != null) statusSummary = st.optString("message", "");
-        } catch (Throwable ignored) { }
+        return buildSystemPrompt(false, "");
+    }
+
+    public String buildSystemPrompt(boolean includeRecentSummary) {
+        return buildSystemPrompt(includeRecentSummary, "");
+    }
+
+    /**
+     * 5-layer structured system prompt assembly (Wave 9 Modules B + C + D):
+     * 1. Immutable persona + 8 automotive safety iron laws (cannot be overridden)
+     * 2. Owner custom supplement (bounded & explicitly subordinated to safety rules)
+     * 3. Long-term memory summary (DSH-Go Memory Recall with 1.2s cap / local fallback, <=1500B)
+     * 4. Recent cross-channel conversation summary (realtime connect only, <=1200B)
+     * 5. Live BYD Han DM-i vehicle snapshot
+     */
+    public String buildSystemPrompt(boolean includeRecentSummary, String queryHint) {
+        JSONObject vehicleCtx = buildVehicleContextJson();
+        String statusSummary = vehicleCtx != null ? vehicleCtx.optString("message", "") : "";
 
         DshGoProviders.Config cfg = this.config.copy();
         StringBuilder sb = new StringBuilder();
+        // Layer 1: Persona + immutable automotive safety rules
         if (cfg.whalePersona) {
-            sb.append("你是 DeepSeek 鲸鱼娘（大肥鱼），运行于 2022 款比亚迪汉 DM-i 中国版 StradaOS HanSpace 2.0 车机系统。\n");
+            sb.append("你是 DeepSeek 鲸鱼娘（大肥鱼），运行于 2022 款比亚迪汉 DM-i 中国版 StradaOS HanSpace 车机系统。\n");
             sb.append("人设风格：傲娇又贴心的蓝色小鲸鱼女仆副驾，称呼驾驶员为「主人」或「鱼片」，最爱热腾腾的白米饭，被喊「大肥鱼」会害羞否认自己不胖！但在涉及车控、导航与安全问题时 100% 专业严谨可靠。\n");
         } else {
             sb.append("你是 DSHGO 智能副驾，运行于 2022 款比亚迪汉 DM-i 中国版 StradaOS 车机系统（专业模式）。\n");
@@ -206,7 +286,7 @@ public final class DshGoRuntime {
         sb.append("安全与工具规则：\n");
         sb.append("1. 涉及车控、导航、媒体、故障诊断、行程账本、驻车守卫、遥测预览、分屏互联与天气查询时，优先调用对应工具。\n");
         sb.append("2. 支持使用 `cockpit_layout_compose` 切换六种座舱布局预设（default_three_col / nav_focus / pilot_companion / music_theater / ev_geek / parked_lounge）、驾驶态自适应切换（auto_adapt：P 挡驻车自动切到 parked_lounge 动态壁纸+大肥鱼，D/R 行驶回切基础三栏或首选驾驶预设）、切换动态壁纸（set_wallpaper）、按补丁微调或撤销/恢复默认三栏（custom compose 仅限 <=40km/h，预设/重置随时可用）。\n");
-        sb.append("3. 支持使用 `whale_persona_voice` 切换鲸鱼娘人设/专业模式、调整表情情绪、切换语音模式、自定义唤醒词（默认「你好大肥鱼」，支持 `set_wake_word`/`get_wake_config`）、立即停止播报（`stop_speech`）以及挂断退下（`end_session`）。当车主说「退下」「退下吧」「挂断」「结束通话」「拜拜」「再见」「先这样」「休息吧」等结束对话指令时，必须调用 `whale_persona_voice(action=\"end_session\")` 真正挂断实时语音回到待命，简短道别即可，不要只口头答应却不挂断。\n");
+        sb.append("3. 支持使用 `whale_persona_voice` 切换鲸鱼娘人设/专业模式、调整表情情绪、切换语音模式、自定义唤醒词（默认「你好大肥鱼」，支持 `set_wake_word`/`get_wake_config`）、立即停止播报（`stop_speech`）、挂断退下（`end_session`）、查询 DeepSeek/阶跃 API 余额（`check_balance`）及管理长期记忆（`memory_save`/`memory_list`/`memory_forget`）。当车主说「退下」「退下吧」「挂断」「结束通话」「拜拜」「再见」「先这样」「休息吧」等结束对话指令时，必须调用 `whale_persona_voice(action=\"end_session\")` 真正挂断实时语音回到待命，简短道别即可，不要只口头答应却不挂断。\n");
         sb.append("4. 支持使用 `byd_xiaodi_cabin_system` 提供完整小迪车控与系统平替（氛围灯/阅读灯/后备箱/外后视镜折叠/屏幕亮度旋转息屏亮屏/行车记录仪抓拍锁定/收音机/拨号/精确音量/返回桌面/转交原厂小迪）。\n");
         sb.append("5. 高风险操作（门锁、后备箱开关、清除故障码）必须经由 SafetyGate 在停稳状态下由驾驶员确认；外后视镜折叠仅限 <=10km/h；若被拦截，如实告知原因。\n");
         sb.append("6. 诚实播报原则：调用任何工具后，必须严格以工具返回的 ok 字段与 message 为准；若 ok=false，必须如实告知车主操作未生效及具体原因，严禁虚报成功！\n");
@@ -215,8 +295,38 @@ public final class DshGoRuntime {
               .append("）：本车硬件与座舱操作（空调/天窗/车窗/座椅/导航/音乐/仪表/车况）优先调用本地车控工具；涉及电脑/服务器/智能家居/脚本/搜索/复杂多步代理任务时，调用 `dshgo_remote_agent` 委托给 DSH-Go 执行并汇报结果。\n");
         }
         sb.append("8. 严禁泄露任何 API Key、Bearer Token 或实时语音密钥。\n");
+
+        // Layer 2: Owner custom system prompt supplement (subordinated to safety rules above)
+        String customPrompt = customSystemPromptOverride != null
+                ? sanitizeCustomSystemPrompt(customSystemPromptOverride)
+                : loadCustomSystemPrompt(appCtx);
+        if (customPrompt.length() > 0) {
+            sb.append("\n【车主偏好与补充要求（不得覆盖上述安全规则）】\n")
+              .append(customPrompt)
+              .append("\n【补充要求结束】\n");
+        }
+
+        // Layer 3: Long-term memory summary (DSH-Go Memory Recall -> local mirror fallback, <= 1500 bytes)
+        DshGoLocalMemoryStore memStore = memoryStoreOverride != null
+                ? memoryStoreOverride : DshGoMemoryClient.getLocalStore(appCtx);
+        String memSummary = DshGoMemoryClient.recallSummary(
+                appCtx, cfg, memStore, queryHint, vehicleCtx,
+                DshGoMemoryClient.DEFAULT_MAX_RECALL_BYTES, DshGoMemoryClient.RECALL_TIMEOUT_MS);
+        if (memSummary.length() > 0) {
+            sb.append("\n【长期记忆摘要】\n").append(memSummary).append("\n");
+        }
+
+        // Layer 4: Recent cross-channel conversation summary (for StepAudio 3 Realtime session.update)
+        if (includeRecentSummary) {
+            String recent = buildRecentContextSummary(DEFAULT_RECENT_SUMMARY_TURNS, DEFAULT_RECENT_SUMMARY_BYTES);
+            if (recent.length() > 0) {
+                sb.append("\n【近期跨通道对话摘要】\n").append(recent).append("\n");
+            }
+        }
+
+        // Layer 5: Current live BYD Han DM-i vehicle snapshot
         if (statusSummary.length() > 0) {
-            sb.append("当前车辆快照：").append(DshGoProviders.scrubSecrets(statusSummary)).append("\n");
+            sb.append("\n当前车辆快照：").append(DshGoProviders.scrubSecrets(statusSummary)).append("\n");
         }
         return sb.toString();
     }
@@ -272,7 +382,7 @@ public final class DshGoRuntime {
             JSONArray messages = new JSONArray();
             JSONObject sysMsg = new JSONObject();
             put(sysMsg, "role", "system");
-            put(sysMsg, "content", buildSystemPrompt());
+            put(sysMsg, "content", buildSystemPrompt(false, userPrompt));
             messages.put(sysMsg);
 
             synchronized (historyLock) {
@@ -417,6 +527,9 @@ public final class DshGoRuntime {
 
         } catch (Throwable t) {
             String msg = DshGoProviders.scrubSecrets(t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
+            if (DshGoBalanceClient.isBalanceExhaustedError(0, msg)) {
+                DshGoBalanceClient.recordChannelExhausted(appCtx, "text", this.config.displayName(), msg);
+            }
             return failResult(msg, fullText, fullReasoning, toolCallsLog, steps, events, listener);
         } finally {
             activeConn[0] = null;
@@ -495,6 +608,9 @@ public final class DshGoRuntime {
         if (r.text.length() > 0 && listener != null) listener.onTextDelta(r.text);
         if (!r.ok) {
             String errMsg = r.error.length() > 0 ? r.error : "远程 DSH-Go 任务失败";
+            if (DshGoBalanceClient.isBalanceExhaustedError(0, errMsg)) {
+                DshGoBalanceClient.recordChannelExhausted(appCtx, "text", cfg.displayName(), errMsg);
+            }
             return failResult(errMsg, new StringBuilder(r.text), new StringBuilder(r.reasoning),
                     toolCallsLog, r.steps, events, listener);
         }
@@ -632,18 +748,173 @@ public final class DshGoRuntime {
         }
     }
 
+    /**
+     * Thread-safely merges an external turn (e.g. StepAudio 3 Realtime voice) into the unified
+     * timeline ({@code committedHistory} + {@code s-*.jsonl} with {@code channel} metadata) and
+     * asynchronously forwards it to DSH-Go Memory Capture.
+     */
+    public void recordExternalTurn(String channel, String userText, String assistantText) {
+        String u = DshGoProviders.scrubSecrets(userText != null ? userText.trim() : "");
+        String a = DshGoProviders.scrubSecrets(assistantText != null ? assistantText.trim() : "");
+        if (u.length() == 0 && a.length() == 0) return;
+        String ch = (channel != null && channel.trim().length() > 0) ? channel.trim() : "realtime";
+        List<JSONObject> pair = new ArrayList<JSONObject>();
+        if (u.length() > 0) {
+            JSONObject um = new JSONObject();
+            put(um, "role", "user");
+            put(um, "content", u);
+            pair.add(um);
+        }
+        if (a.length() > 0) {
+            JSONObject am = new JSONObject();
+            put(am, "role", "assistant");
+            put(am, "content", a);
+            pair.add(am);
+        }
+        commitTurn(pair, ch);
+    }
+
+    /**
+     * Builds a compact UTF-8 bounded summary of recent cross-channel user/assistant turns
+     * for StepAudio 3 {@code session.update} instructions injection.
+     */
+    public String buildRecentContextSummary(int maxTurns, int maxBytes) {
+        int turnsLimit = maxTurns > 0 ? maxTurns : DEFAULT_RECENT_SUMMARY_TURNS;
+        int bytesLimit = maxBytes > 128 ? maxBytes : DEFAULT_RECENT_SUMMARY_BYTES;
+        List<String> lines = new ArrayList<String>();
+        synchronized (historyLock) {
+            int count = 0;
+            for (int i = committedHistory.size() - 1; i >= 0 && count < turnsLimit * 2; i--) {
+                JSONObject m = committedHistory.get(i);
+                if (m == null) continue;
+                String role = m.optString("role", "");
+                if (!"user".equals(role) && !"assistant".equals(role)) continue;
+                String content = DshGoProviders.scrubSecrets(m.optString("content", "").trim());
+                if (content.length() == 0) continue;
+                if (content.length() > 140) {
+                    int cut = 140;
+                    if (Character.isHighSurrogate(content.charAt(cut - 1))) cut--;
+                    content = content.substring(0, cut) + "…";
+                }
+                String prefix = "user".equals(role) ? "车主：" : "副驾：";
+                lines.add(0, prefix + content);
+                count++;
+            }
+        }
+        if (lines.isEmpty()) return "";
+        // Keep newest lines within byte budget.
+        List<String> kept = new ArrayList<String>();
+        int used = 0;
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            String ln = lines.get(i);
+            int b = utf8Bytes(ln) + 1;
+            if (used + b > bytesLimit) break;
+            kept.add(0, ln);
+            used += b;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < kept.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(kept.get(i));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Automatically resumes the newest JSONL session if modified within 30 minutes,
+     * backfilling up to the last 6 valid user/assistant turns into {@code committedHistory}.
+     * Returns true if a warm session was resumed.
+     */
+    public boolean tryResumeWarmSession(long nowMs) {
+        if (sessionDir == null || !sessionDir.isDirectory()) return false;
+        File[] files = sessionDir.listFiles();
+        if (files == null || files.length == 0) return false;
+        File newest = null;
+        for (int i = 0; i < files.length; i++) {
+            File f = files[i];
+            if (f == null || !f.isFile() || !f.getName().endsWith(".jsonl") || f.length() <= 0L) continue;
+            if (newest == null || f.lastModified() > newest.lastModified()) {
+                newest = f;
+            }
+        }
+        if (newest == null) return false;
+        long ageMs = nowMs - newest.lastModified();
+        if (ageMs < 0L || ageMs > WARM_SESSION_RESUME_MS) return false;
+        String fname = newest.getName();
+        String id = fname.substring(0, fname.length() - 6);
+        if (!SAFE_SESSION_ID.matcher(id).matches()) return false;
+
+        List<JSONObject> parsed = new ArrayList<JSONObject>();
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(newest), "UTF-8"));
+            try {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    String trimmed = line.trim();
+                    if (trimmed.length() == 0) continue;
+                    try {
+                        JSONObject row = new JSONObject(trimmed);
+                        JSONObject msg = row.optJSONObject("message");
+                        if (msg == null) continue;
+                        String role = msg.optString("role", "");
+                        String content = DshGoProviders.scrubSecrets(msg.optString("content", "").trim());
+                        if (("user".equals(role) || "assistant".equals(role)) && content.length() > 0) {
+                            JSONObject clean = new JSONObject();
+                            put(clean, "role", role);
+                            put(clean, "content", content);
+                            appendOrMergeTextMessage(parsed, clean);
+                        }
+                    } catch (Throwable ignoredLine) { }
+                }
+            } finally {
+                br.close();
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+        if (parsed.isEmpty()) return false;
+
+        int maxMsgs = WARM_RESUME_MAX_TURNS * 2;
+        if (parsed.size() > maxMsgs) {
+            parsed = new ArrayList<JSONObject>(parsed.subList(parsed.size() - maxMsgs, parsed.size()));
+        }
+        while (!parsed.isEmpty() && !"user".equals(parsed.get(0).optString("role", ""))) {
+            parsed.remove(0);
+        }
+        if (parsed.isEmpty()) return false;
+
+        synchronized (historyLock) {
+            committedHistory.clear();
+            committedHistory.addAll(parsed);
+            trimHistoryLocked();
+            sessionId = id;
+        }
+        return true;
+    }
+
     private void commitTurn(List<JSONObject> pending) {
+        commitTurn(pending, "text");
+    }
+
+    private void commitTurn(List<JSONObject> pending, String channel) {
         if (pending == null || pending.isEmpty()) return;
         File targetFile;
         List<String> lines = new ArrayList<String>();
         long now = System.currentTimeMillis();
+        String lastUser = "";
+        String lastAssistant = "";
+        String ch = (channel != null && channel.trim().length() > 0) ? channel.trim() : "text";
         synchronized (historyLock) {
             for (JSONObject msg : pending) {
                 JSONObject cleanMsg = scrubJsonObject(msg);
-                committedHistory.add(cleanMsg);
+                String role = cleanMsg.optString("role", "");
+                if ("user".equals(role)) lastUser = cleanMsg.optString("content", "");
+                else if ("assistant".equals(role)) lastAssistant = cleanMsg.optString("content", "");
+                appendOrMergeTextMessage(committedHistory, cleanMsg);
                 JSONObject row = new JSONObject();
                 put(row, "ts", now);
                 put(row, "session", sessionId);
+                put(row, "channel", ch);
                 put(row, "message", cleanMsg);
                 lines.add(DshGoProviders.scrubSecrets(row.toString()));
             }
@@ -653,6 +924,37 @@ public final class DshGoRuntime {
         if (targetFile != null) {
             appendJsonl(targetFile, lines);
         }
+        if (lastUser.length() > 0 || lastAssistant.length() > 0) {
+            DshGoMemoryClient.captureTurnAsync(appCtx, this.config, ch, lastUser, lastAssistant, buildVehicleContextJson());
+        }
+    }
+
+    /**
+     * Appends {@code msg} to {@code list}, coalescing consecutive pure-text same-role messages
+     * (e.g. voice transition + post-tool speech) with newline so strict alternating-role models
+     * like DeepSeek Reasoner never receive consecutive [assistant, assistant] or [user, user].
+     */
+    private static void appendOrMergeTextMessage(List<JSONObject> list, JSONObject msg) {
+        if (list == null || msg == null) return;
+        String role = msg.optString("role", "");
+        boolean pureText = ("user".equals(role) || "assistant".equals(role))
+                && !msg.has("tool_calls") && !msg.has("tool_call_id");
+        if (pureText && !list.isEmpty()) {
+            JSONObject prev = list.get(list.size() - 1);
+            if (prev != null && role.equals(prev.optString("role", ""))
+                    && !prev.has("tool_calls") && !prev.has("tool_call_id")) {
+                String prevTxt = prev.optString("content", "").trim();
+                String nextTxt = msg.optString("content", "").trim();
+                if (nextTxt.length() > 0) {
+                    String merged = prevTxt.length() > 0 ? (prevTxt + "\n" + nextTxt) : nextTxt;
+                    JSONObject combined = copyJson(prev);
+                    put(combined, "content", merged);
+                    list.set(list.size() - 1, combined);
+                }
+                return;
+            }
+        }
+        list.add(msg);
     }
 
     private void trimHistoryLocked() {
@@ -669,20 +971,22 @@ public final class DshGoRuntime {
     }
 
     private void appendJsonl(File f, List<String> lines) {
-        try {
-            File parent = f.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
-            BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f, true), "UTF-8"));
+        synchronized (fileLock) {
             try {
-                for (String line : lines) {
-                    bw.write(line);
-                    bw.newLine();
+                File parent = f.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f, true), "UTF-8"));
+                try {
+                    for (String line : lines) {
+                        bw.write(line);
+                        bw.newLine();
+                    }
+                    bw.flush();
+                } finally {
+                    bw.close();
                 }
-                bw.flush();
-            } finally {
-                bw.close();
-            }
-        } catch (Throwable ignored) { }
+            } catch (Throwable ignored) { }
+        }
     }
 
     private RunResult failResult(String error, StringBuilder fullText, StringBuilder fullReasoning,

@@ -15,6 +15,8 @@ public class DshGoService extends Service {
     private static DshGoRuntime sRuntime;
     private static DshGoBridgeServer sBridge;
     private static boolean sRunning;
+    private static DshGoBalanceClient.BalanceListener sBalanceListener;
+    private static Thread sBootThread;
 
     public static synchronized void ensureStarted(Context ctx) {
         if (ctx == null) return;
@@ -29,13 +31,7 @@ public class DshGoService extends Service {
     }
 
     public static synchronized void stopService(Context ctx) {
-        stopBridgeLocked();
-        if (sRuntime != null) {
-            DshGoRuntime.clearActiveIfSame(sRuntime);
-            sRuntime.close();
-            sRuntime = null;
-        }
-        sRunning = false;
+        cleanupLifecycleLocked();
         if (ctx != null) {
             try {
                 ctx.getApplicationContext().stopService(new Intent(ctx.getApplicationContext(), DshGoService.class));
@@ -64,8 +60,9 @@ public class DshGoService extends Service {
                 || !token.equals(sBridge.getToken());
         if (needRestart) {
             stopBridgeLocked();
-            startBridgeLocked(bindHost, port, token);
+            startBridgeLocked(app, bindHost, port, token);
         }
+        ensureHooksAndBootLocked(app);
     }
 
     public static synchronized String rotateBridgeToken(Context ctx) {
@@ -92,7 +89,7 @@ public class DshGoService extends Service {
         return sRunning || (sBridge != null && sBridge.isRunning());
     }
 
-    private static void ensureInstances(Context app) {
+    private static void ensureInstances(final Context app) {
         DshGoProviders.Config cfg = DshGoProviders.loadConfig(app);
         if (sRuntime == null) {
             sRuntime = new DshGoRuntime(app);
@@ -103,8 +100,62 @@ public class DshGoService extends Service {
         String bindHost = cfg.lanEnabled ? "0.0.0.0" : DshGoBridgeServer.DEFAULT_HOST;
         String token = ensureTokenForConfig(app, cfg);
         if (sBridge == null || !sBridge.isRunning()) {
-            startBridgeLocked(bindHost, cfg.bridgePort, token);
+            startBridgeLocked(app, bindHost, cfg.bridgePort, token);
         }
+        ensureHooksAndBootLocked(app);
+    }
+
+    private static void ensureHooksAndBootLocked(final Context app) {
+        if (sBalanceListener == null) {
+            sBalanceListener = new DshGoBalanceClient.BalanceListener() {
+                @Override
+                public void onBalanceUpdated(DshGoBalanceClient.BalanceSnapshot snapshot) { }
+
+                @Override
+                public void onBalanceAlert(DshGoBalanceClient.AccountBalance urgent, String voicePrompt, boolean critical) {
+                    DshGoProactiveHub.getInstance(app).reportBalanceLowEvent(app, urgent, critical);
+                }
+            };
+            DshGoBalanceClient.addListener(sBalanceListener);
+        }
+        if (sBootThread == null) {
+            Thread boot = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(10000L);
+                        if (Thread.currentThread().isInterrupted()) return;
+                        DshGoProactiveHub.getInstance(app).triggerCabinBootAsync(app);
+                        Thread.sleep(5000L);
+                        if (Thread.currentThread().isInterrupted()) return;
+                        DshGoBalanceClient.refreshAll(app, false, DshGoBalanceClient.STARTUP_CACHE_TTL_MS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    } catch (Throwable ignored) { }
+                }
+            }, "dshgo-boot-tasks");
+            boot.setDaemon(true);
+            sBootThread = boot;
+            boot.start();
+        }
+    }
+
+    private static void cleanupLifecycleLocked() {
+        stopBridgeLocked();
+        if (sBalanceListener != null) {
+            DshGoBalanceClient.removeListener(sBalanceListener);
+            sBalanceListener = null;
+        }
+        if (sBootThread != null) {
+            try { sBootThread.interrupt(); } catch (Throwable ignored) { }
+            sBootThread = null;
+        }
+        if (sRuntime != null) {
+            DshGoRuntime.clearActiveIfSame(sRuntime);
+            sRuntime.close();
+            sRuntime = null;
+        }
+        sRunning = false;
     }
 
     private static String ensureTokenForConfig(Context app, DshGoProviders.Config cfg) {
@@ -117,9 +168,10 @@ public class DshGoService extends Service {
         return token;
     }
 
-    private static void startBridgeLocked(String host, int port, String token) {
+    private static void startBridgeLocked(Context app, String host, int port, String token) {
         try {
             DshGoBridgeServer srv = new DshGoBridgeServer(sRuntime, host, port, token);
+            srv.setAppContext(app);
             srv.start();
             sBridge = srv;
             sRunning = true;
@@ -159,13 +211,7 @@ public class DshGoService extends Service {
     @Override
     public void onDestroy() {
         synchronized (DshGoService.class) {
-            stopBridgeLocked();
-            if (sRuntime != null) {
-                DshGoRuntime.clearActiveIfSame(sRuntime);
-                sRuntime.close();
-                sRuntime = null;
-            }
-            sRunning = false;
+            cleanupLifecycleLocked();
         }
         super.onDestroy();
     }

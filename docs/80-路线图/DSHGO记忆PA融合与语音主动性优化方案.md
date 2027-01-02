@@ -2,9 +2,9 @@
 id: roadmap-dshgo-memory-pa-voice-v44
 title: HanSpace v4.4.0：DSH-Go 记忆与 PA 融合、语音主动汇报与 API 余额守护方案
 type: canonical
-status: planned
+status: implemented
 owner: hanspace-architecture
-updated_at: 2027-01-02
+updated_at: 2027-01-01
 ---
 
 # HanSpace v4.4.0：DSH-Go 记忆与 PA 融合、语音主动汇报与 API 余额守护方案

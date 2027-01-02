@@ -44,6 +44,41 @@ public final class DshGoOfflineIntent {
         String lower = raw.toLowerCase(Locale.US);
         boolean isOff = containsAny(lower, "关闭", "关掉", "关了", "停止", "取消") || lower.equals("关");
 
+        // 0. Explicit Memory & API Balance fast-paths (Wave 9 Modules B + E — must run BEFORE AC/window/nav
+        //    so phrases like "记住我空调喜欢23度" save a preference rather than actuating AC immediately).
+        if (containsAny(lower, "查余额", "查一下余额", "查api余额", "查一下api余额", "api余额", "api 余额",
+                "deepseek余额", "deepseek 余额", "阶跃余额", "阶跃还剩多少钱", "语音余额",
+                "账户余额", "模型余额")
+                || (lower.contains("还剩多少钱") && containsAny(lower, "api", "模型", "语音", "deepseek", "阶跃", "额度", "大肥鱼"))) {
+            JSONObject a = obj("action", "check_balance");
+            put(a, "force_refresh", true);
+            return call("whale_persona_voice", a, "查询 API 账户余额");
+        }
+        if (containsAny(lower, "查看你记住了什么", "你记住了什么", "你记得什么", "查看记忆", "我的记忆", "长期记忆")) {
+            return call("whale_persona_voice", obj("action", "memory_list"), "查看长期记忆");
+        }
+        Matcher forgetMatcher = Pattern.compile("(?:忘掉关于|忘记关于|删除关于|忘掉|忘记)(.+?)(?:的记忆|记忆)?$").matcher(raw);
+        if (forgetMatcher.find() && (lower.contains("记忆") || containsAny(lower, "忘掉关于", "忘记关于", "删除关于", "忘掉我", "忘记我"))) {
+            String q = stripTail(forgetMatcher.group(1));
+            if (q.length() >= 1) {
+                JSONObject a = obj2("action", "memory_forget", "memory_query", q);
+                return call("whale_persona_voice", a, "遗忘记忆：" + q);
+            }
+        }
+        Matcher memSaveMatcher = Pattern.compile("^(?:请|帮我)?记住(?:一下)?[：:，,\\s]*(.{2,120})").matcher(raw);
+        if (memSaveMatcher.find()) {
+            String memText = stripTail(memSaveMatcher.group(1));
+            if (memText.length() >= 2) {
+                String mType = (memText.contains("家在") || memText.contains("公司在") || memText.contains("地址") || memText.contains("小区"))
+                        ? "place"
+                        : ((memText.contains("喜欢") || memText.contains("习惯") || memText.contains("空调") || memText.contains("称呼"))
+                            ? "preference" : "fact");
+                JSONObject a = obj2("action", "memory_save", "memory_text", memText);
+                put(a, "memory_type", mType);
+                return call("whale_persona_voice", a, "记住偏好/事实");
+            }
+        }
+
         // 1. Scene macros (highest priority for combined comfort actions).
         if (containsAny(lower, "极速降温", "一键降温", "太热了", "快热死了")) {
             return call("dshgo_scene_macro", obj("scene", "cool_down"), "极速降温");
@@ -59,6 +94,9 @@ public final class DshGoOfflineIntent {
         }
         if (containsAny(lower, "露营小憩", "小憩模式", "午休模式", "休息模式")) {
             return call("dshgo_scene_macro", obj("scene", "camp_rest"), "露营小憩");
+        }
+        if (containsAny(lower, "一键通勤", "通勤模式")) {
+            return call("dshgo_scene_macro", obj("scene", "commute"), "一键通勤");
         }
 
         // 2. Door lock (ALWAYS routed to tool so SafetyGate enforces parked + approval).

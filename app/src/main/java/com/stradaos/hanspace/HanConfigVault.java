@@ -82,6 +82,8 @@ public final class HanConfigVault {
         HanPrefs.KEY_GLASS_MATERIAL,
         HanPrefs.KEY_DRIVING_PRESET,
         HanPrefs.KEY_LAYOUT_JSON,
+        HanPrefs.KEY_CUSTOM_SYSTEM_PROMPT,
+        HanPrefs.KEY_LOCAL_MEMORY_SNAPSHOT,
         "music_app",
         "hanspace_ota_mirror",
         "hanspace_ota_custom_mirror"
@@ -98,6 +100,11 @@ public final class HanConfigVault {
         HanPrefs.KEY_AUTO_DRIVE_LAYOUT,
         HanPrefs.KEY_MAP_BACKDROP,
         HanPrefs.KEY_HIDE_NAVBAR,
+        HanPrefs.KEY_BALANCE_ALERT_VOICE,
+        HanPrefs.KEY_BALANCE_ALERT_WEBHOOK,
+        HanPrefs.KEY_DSHGO_MEMORY_PA_LINK,
+        HanPrefs.KEY_PA_ENABLED,
+        HanPrefs.KEY_PA_VOICE_ENABLED,
         BydAdbKeeper.PREF_ADB_KEEPALIVE,
         "hanspace_ota_auto_check"
     };
@@ -112,7 +119,8 @@ public final class HanConfigVault {
 
     private static final String[] FLOAT_KEYS = {
         BydEnergyDataSync.PREF_ELEC_PRICE,
-        BydEnergyDataSync.PREF_FUEL_PRICE
+        BydEnergyDataSync.PREF_FUEL_PRICE,
+        HanPrefs.KEY_BALANCE_ALERT_THRESHOLD
     };
 
     private static final char[] B64_ENC =
@@ -236,22 +244,32 @@ public final class HanConfigVault {
         return candidateVaultFiles().get(0).getAbsolutePath();
     }
 
+    private static final java.util.concurrent.ExecutorService BACKUP_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "HanVaultBackup");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
     public static void backupAsync(final Context ctx) {
         if (ctx == null) return;
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        new Thread(new Runnable() {
+        BACKUP_EXEC.execute(new Runnable() {
             @Override
             public void run() {
                 backupNow(app);
             }
-        }, "HanVaultBackup").start();
+        });
     }
 
     /**
      * Encrypts and writes current API keys & cockpit configuration to uninstall-proof public paths.
      * Falls back to Shizuku shell write if storage permission is not granted.
      */
-    public static VaultResult backupNow(Context ctx) {
+    public static synchronized VaultResult backupNow(Context ctx) {
         if (ctx == null) {
             return new VaultResult(false, false, "", "", "Context 不可用");
         }

@@ -1203,6 +1203,7 @@ public final class HanSystemSheets {
                                         BydAutoServiceClient.ensureConnected(c);
                                         HanConfigVault.VaultResult vr = HanConfigVault.restoreIfNeeded(c);
                                         if (vr != null && vr.ok && vr.restored) {
+                                            DshGoMemoryClient.reloadLocalStore(c);
                                             DshGoService.reloadConfig(c);
                                         }
                                     }
@@ -1343,6 +1344,264 @@ public final class HanSystemSheets {
         r3lp.topMargin = sheet.px(8);
         vCard.addView(r3, r3lp);
         sheet.addSection(vCard, 0);
+
+        // ── Wave 9 Module E: Multi-Provider API Balance Monitor & Alert Guard ──
+        LinearLayout balCard = sheet.sectionCard("API 账户余额与低余额预警");
+        final TextView balInfoTv = addInfoText(c, balCard, formatBalanceCardText(c, DshGoBalanceClient.loadCached(c)), light, sheet.px(6));
+        LinearLayout balBtnRow = new LinearLayout(c);
+        final boolean[] balRefreshing = {false};
+        addToggleBtn(c, balBtnRow, "立即刷新余额", true, light, sheet.px(46), 0, new View.OnClickListener() {
+            public void onClick(View v) {
+                if (balRefreshing[0]) return;
+                balRefreshing[0] = true;
+                final Context app = c.getApplicationContext();
+                sheet.showInlineFeedback("正在查询云端与 StepAudio 3 账户余额…", true);
+                new Thread(new Runnable() {
+                    public void run() {
+                        final DshGoBalanceClient.BalanceSnapshot bs = DshGoBalanceClient.refreshAll(app, true, 0L);
+                        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                            public void run() {
+                                balRefreshing[0] = false;
+                                if (!sheet.isShowing() || sheet.isDismissing()) return;
+                                if (balInfoTv.getParent() != null) {
+                                    balInfoTv.setText(formatBalanceCardText(app, bs));
+                                }
+                                sheet.showInlineFeedback(bs != null ? bs.formatVoiceSummary() : "余额查询未返回结果", bs != null);
+                            }
+                        });
+                    }
+                }, "HanBalanceRefresh").start();
+            }
+        });
+        LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(-1, -2);
+        bblp.topMargin = sheet.px(8);
+        balCard.addView(balBtnRow, bblp);
+
+        TextView thTitle = HanModalSheet.tv(c, "余额预警阈值（低于阈值时 24 小时最多提醒一次，≤¥1 或 402 立即提醒）",
+            11.5f, HanDesignTokens.textSecondary(light), true);
+        LinearLayout.LayoutParams ttlp = new LinearLayout.LayoutParams(-1, -2);
+        ttlp.topMargin = sheet.px(10);
+        balCard.addView(thTitle, ttlp);
+        final float[] thVals = {0f, 2f, 5f, 10f, 20f};
+        final String[] thLabels = {"关闭", "¥2", "¥5", "¥10", "¥20"};
+        float curTh = DshGoBalanceClient.getAlertThreshold(c);
+        int thIdx = 2;
+        for (int i = 0; i < thVals.length; i++) {
+            if (Math.abs(curTh - thVals[i]) < 0.25f) { thIdx = i; break; }
+        }
+        HanUiControls.HanSegmentedBar thSeg = new HanUiControls.HanSegmentedBar(c, thLabels, null, thIdx, light, 44);
+        thSeg.setOnSegmentSelectedListener(new HanUiControls.OnSegmentSelectedListener() {
+            public void onSegmentSelected(int index) {
+                Context app = c.getApplicationContext();
+                DshGoBalanceClient.setAlertThreshold(app, thVals[index]);
+                DshGoBalanceClient.notifyThresholdChanged(app);
+                HanConfigVault.backupAsync(app);
+                sheet.showInlineFeedback(thVals[index] <= 0f ? "已关闭低余额主动提醒" : ("已设置低余额阈值：" + thLabels[index]), true);
+            }
+        });
+        LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(-1, -2);
+        tslp.topMargin = sheet.px(6);
+        balCard.addView(thSeg, tslp);
+
+        balCard.addView(HanUiControls.insetDivider(c, light, sheet.px(8)));
+        balCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "低余额空闲轻语音提醒",
+            "仅在非通话空闲时段轻声提醒一次，绝不打断实时对话",
+            DshGoBalanceClient.isVoiceAlertEnabled(c),
+            new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    DshGoBalanceClient.setVoiceAlertEnabled(c, next);
+                    HanConfigVault.backupAsync(c);
+                }
+            }));
+        balCard.addView(HanUiControls.insetDivider(c, light, sheet.px(4)));
+        balCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "低余额同步推送到 Webhook",
+            "通过已配置的企业微信 / 飞书 / 钉钉 Webhook 同步通知手机",
+            DshGoBalanceClient.isWebhookAlertEnabled(c),
+            new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    DshGoBalanceClient.setWebhookAlertEnabled(c, next);
+                    HanConfigVault.backupAsync(c);
+                }
+            }));
+        sheet.addSection(balCard, 12);
+
+        // ── Wave 9 Module B: DSH-Go Memory & Proactive Assistant (PA) ──
+        SharedPreferences sp = HanPrefs.open(c);
+        boolean remoteLink = sp == null || sp.getBoolean(HanPrefs.KEY_DSHGO_MEMORY_PA_LINK, true);
+        DshGoLocalMemoryStore memStore = DshGoMemoryClient.getLocalStore(c);
+        final int memCount = memStore != null ? memStore.listAll().size() : 0;
+        LinearLayout paCard = sheet.sectionCard("DSH-Go 记忆与 PA 主动副驾");
+        final TextView memStatusTv = addInfoText(c, paCard,
+            "本机离线记忆镜像：" + memCount + " / " + DshGoLocalMemoryStore.MAX_ITEMS + " 条（已自动纳入配置保险箱）"
+                + "\n行驶中所有 PA 建议均采用非阻塞顶部轻横幅，点击执行仍严格经过 SafetyGate 安全门控。",
+            light, sheet.px(6));
+        paCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "开启 PA 主动副驾建议",
+            "响应上车开机、P↔D 换挡、低电/低续航与远程 DSH-Go 主动建议（30 分钟防打扰冷却）",
+            DshGoProactiveHub.isPaEnabled(c),
+            new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    DshGoProactiveHub.setPaEnabled(c, next);
+                    HanConfigVault.backupAsync(c);
+                    sheet.showInlineFeedback(next ? "已开启 PA 主动副驾" : "已暂停 PA 主动副驾", true);
+                }
+            }));
+        paCard.addView(HanUiControls.insetDivider(c, light, sheet.px(4)));
+        paCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "PA 建议空闲轻语音播报",
+            "仅在空闲且允许播报时轻声提示，语音对话期间自动静音",
+            DshGoProactiveHub.isPaVoiceEnabled(c),
+            new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    DshGoProactiveHub.setPaVoiceEnabled(c, next);
+                    HanConfigVault.backupAsync(c);
+                }
+            }));
+        paCard.addView(HanUiControls.insetDivider(c, light, sheet.px(4)));
+        paCard.addView(HanUiControls.settingSwitchRow(c, light,
+            "联动远程 DSH-Go 记忆与 PA 能力",
+            "自动探测主机 /dsh-go/v1/capabilities；主机离线或 404 时静默退回本机记忆",
+            remoteLink,
+            new HanUiControls.OnCheckedChangeListener() {
+                public void onCheckedChanged(boolean next) {
+                    SharedPreferences.Editor ed = HanPrefs.edit(c);
+                    if (ed != null) ed.putBoolean(HanPrefs.KEY_DSHGO_MEMORY_PA_LINK, next).apply();
+                    HanConfigVault.backupAsync(c);
+                }
+            }));
+        LinearLayout memRow = new LinearLayout(c);
+        addNavChip(c, memRow, "查看已记住内容", 0, sheet.px(44), light, new View.OnClickListener() {
+            public void onClick(View v) {
+                sheet.showInlineFeedback(DshGoMemoryClient.listMemoriesSummary(c), true);
+            }
+        });
+        final TextView clearMemBtn = HanModalSheet.pill(c, "清空本机记忆",
+            HanDesignTokens.accentWash(HanDesignTokens.STATUS_DANGER, light),
+            HanDesignTokens.STATUS_DANGER, 12.5f);
+        clearMemBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                HanMotion.armOrExecute(clearMemBtn, "再点确认清空",
+                    HanDesignTokens.STATUS_DANGER, 0xFFFFFFFF,
+                    new Runnable() {
+                        public void run() {
+                            DshGoLocalMemoryStore st = DshGoMemoryClient.getLocalStore(c);
+                            if (st != null) st.clearAll();
+                            HanConfigVault.backupAsync(c);
+                            memStatusTv.setText("本机离线记忆镜像：0 / " + DshGoLocalMemoryStore.MAX_ITEMS + " 条（已清空）");
+                            sheet.showInlineFeedback("已清空本机长期记忆", true);
+                        }
+                    }, 2800L);
+            }
+        });
+        LinearLayout.LayoutParams cml = new LinearLayout.LayoutParams(0, sheet.px(44), 1f);
+        cml.leftMargin = sheet.px(8);
+        memRow.addView(clearMemBtn, cml);
+        LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(-1, -2);
+        mrlp.topMargin = sheet.px(8);
+        paCard.addView(memRow, mrlp);
+        sheet.addSection(paCard, 12);
+
+        // ── Wave 9 Module D: Customizable System Prompt Supplement (<=1000 chars) ──
+        String curCustomPrompt = sp != null ? sp.getString(HanPrefs.KEY_CUSTOM_SYSTEM_PROMPT, "") : "";
+        if (curCustomPrompt == null) curCustomPrompt = "";
+        LinearLayout promptCard = sheet.sectionCard("自定义系统提示词（人设与习惯补充）");
+        addInfoText(c, promptCard,
+            "8 条车控安全底线不可覆盖，您的补充内容会自动追加在安全规则之后，并同步加密备份至配置保险箱。",
+            light, sheet.px(6));
+        final EditText customPromptEt = new EditText(c);
+        customPromptEt.setSingleLine(false);
+        customPromptEt.setMinLines(3);
+        customPromptEt.setMaxLines(6);
+        customPromptEt.setGravity(Gravity.TOP | Gravity.START);
+        customPromptEt.setHint("例如：请始终称呼我为「舰长」，回复不超过 30 字，偏好空调 23°C 轻风，每周五提醒检查胎压。");
+        customPromptEt.setHintTextColor(HanDesignTokens.textMuted(light));
+        customPromptEt.setTextColor(HanDesignTokens.textPrimary(light));
+        customPromptEt.setFilters(new android.text.InputFilter[] {
+            new android.text.InputFilter.LengthFilter(DshGoRuntime.MAX_CUSTOM_PROMPT_CHARS)
+        });
+        customPromptEt.setText(curCustomPrompt);
+        customPromptEt.setPadding(sheet.px(12), sheet.px(10), sheet.px(12), sheet.px(10));
+        customPromptEt.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.surfaceControl(light), 12, HanDesignTokens.hairline(light)));
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(-1, -2);
+        cpLp.topMargin = sheet.px(8);
+        promptCard.addView(customPromptEt, cpLp);
+
+        final TextView counterTv = HanModalSheet.tv(c,
+            curCustomPrompt.length() + " / " + DshGoRuntime.MAX_CUSTOM_PROMPT_CHARS + " 字",
+            11.5f, HanDesignTokens.textMuted(light), false);
+        counterTv.setGravity(Gravity.END);
+        LinearLayout.LayoutParams cntLp = new LinearLayout.LayoutParams(-1, -2);
+        cntLp.topMargin = sheet.px(4);
+        promptCard.addView(counterTv, cntLp);
+        customPromptEt.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                int len = s != null ? s.length() : 0;
+                counterTv.setText(len + " / " + DshGoRuntime.MAX_CUSTOM_PROMPT_CHARS + " 字");
+            }
+            public void afterTextChanged(android.text.Editable s) { }
+        });
+
+        LinearLayout pBtnRow = new LinearLayout(c);
+        addToggleBtn(c, pBtnRow, "保存补充提示词", true, light, sheet.px(46), 0, new View.OnClickListener() {
+            public void onClick(View v) {
+                String clean = DshGoRuntime.sanitizeCustomSystemPrompt(customPromptEt.getText().toString());
+                SharedPreferences.Editor ed = HanPrefs.edit(c);
+                if (ed != null) ed.putString(HanPrefs.KEY_CUSTOM_SYSTEM_PROMPT, clean).apply();
+                customPromptEt.setText(clean);
+                HanConfigVault.backupAsync(c);
+                DshGoService.reloadConfig(c);
+                sheet.showInlineFeedback(clean.length() > 0 ? "已保存自定义提示词并备份（下轮对话生效）" : "已清空补充提示词，使用默认人设", true);
+            }
+        });
+        final TextView resetPromptBtn = HanModalSheet.pill(c, "恢复默认",
+            HanDesignTokens.surfaceControl(light), HanDesignTokens.textPrimary(light), 12.5f);
+        resetPromptBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                HanMotion.armOrExecute(resetPromptBtn, "再点确认恢复",
+                    HanDesignTokens.STATUS_WARN, 0xFFFFFFFF,
+                    new Runnable() {
+                        public void run() {
+                            customPromptEt.setText("");
+                            SharedPreferences.Editor ed = HanPrefs.edit(c);
+                            if (ed != null) ed.putString(HanPrefs.KEY_CUSTOM_SYSTEM_PROMPT, "").apply();
+                            HanConfigVault.backupAsync(c);
+                            DshGoService.reloadConfig(c);
+                            sheet.showInlineFeedback("已恢复默认系统提示词", true);
+                        }
+                    }, 2800L);
+            }
+        });
+        LinearLayout.LayoutParams rpl = new LinearLayout.LayoutParams(0, sheet.px(46), 1f);
+        rpl.leftMargin = sheet.px(8);
+        pBtnRow.addView(resetPromptBtn, rpl);
+        LinearLayout.LayoutParams pbrLp = new LinearLayout.LayoutParams(-1, -2);
+        pbrLp.topMargin = sheet.px(8);
+        promptCard.addView(pBtnRow, pbrLp);
+        sheet.addSection(promptCard, 12);
+    }
+
+    private static String formatBalanceCardText(Context c, DshGoBalanceClient.BalanceSnapshot snap) {
+        if (snap == null) {
+            return "尚未查询过 API 账户余额。点击「立即刷新余额」可读取 DeepSeek / StepAudio 3 / 硅基流动 / Kimi 官方余额。";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (snap.realtimeAccount != null) {
+            sb.append("实时语音 · ").append(snap.realtimeAccount.formatCompact());
+        }
+        if (snap.textAccount != null) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append("文本模型 · ").append(snap.textAccount.formatCompact());
+        }
+        if (snap.checkedAtMs > 0L) {
+            try {
+                String t = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new java.util.Date(snap.checkedAtMs));
+                sb.append("\n上次查询：").append(t);
+            } catch (Throwable ignored) { }
+        }
+        return sb.toString();
     }
 
     private static String findVoiceLabel(String voiceId) {
@@ -1463,7 +1722,7 @@ public final class HanSystemSheets {
                             new Thread(new Runnable() {
                                 public void run() {
                                     final String res = DshGoProviders.testRemoteDshGo(u, tk);
-                                    final boolean ok = res != null && res.startsWith("连接成功");
+                                    final boolean ok = res != null && (res.startsWith("OK:") || res.startsWith("连接成功"));
                                     new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
                                         public void run() {
                                             if (sheet.isShowing()) sheet.showInlineFeedback(res, ok);
@@ -1596,6 +1855,8 @@ public final class HanSystemSheets {
                         nc.realtimeVoice = selVoice[0];
                         nc.realtimeEchoGuard = echoGuard[0];
                         DshGoProviders.saveConfig(c, nc);
+                        DshGoBalanceClient.clearCache(c);
+                        DshGoMemoryClient.invalidateCapabilitiesCache();
                         HanConfigVault.backupAsync(c);
                         DshGoService.reloadConfig(c);
                         if (act != null) act.onReloadVoiceSettings();
@@ -2506,6 +2767,7 @@ public final class HanSystemSheets {
             public void onClick(View v) {
                 HanConfigVault.VaultResult r = HanConfigVault.restoreNow(c);
                 if (r.ok) {
+                    DshGoMemoryClient.reloadLocalStore(c);
                     DshGoService.reloadConfig(c);
                     if (act != null) act.onReloadVoiceSettings();
                 }

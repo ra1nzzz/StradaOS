@@ -63,9 +63,135 @@ public final class DshGoVoiceEngine {
     private static final long IDLE_WATCHDOG_TICK_MS = 5000L;
     private static final long AUTO_END_SAFETY_MS = 4500L;
     private static final long AUTO_END_DRAIN_MS = 450L;
-    private static final long TOOL_AUDIO_WAIT_MS = 2000L;
+    private static final long POST_TOOL_FLUSH_DELAY_MS = 120L;
+    private static final long POST_TOOL_WATCHDOG_MS = 6000L;
+    private static final long LONG_TOOL_FEEDBACK_MS = 2500L;
     private static final long WAKE_DEDUP_WINDOW_MS = 1400L;
     private static final long VAD_WAKE_COOLDOWN_MS = 2400L;
+
+    /**
+     * Event-driven post-tool {@code response.create} state machine (Wave 9 Module A).
+     * Guarantees 100% proactive voice reporting even when model transition speech outlasts
+     * fast tool completion (>2s) — never clears pending state on a busy reject and never
+     * double-sends {@code response.create}.
+     */
+    public static final class PostToolReportGate {
+        private final AtomicInteger activeTools = new AtomicInteger(0);
+        private final AtomicBoolean pendingReady = new AtomicBoolean(false);
+        private final AtomicInteger watchdogRetries = new AtomicInteger(0);
+        private int turnEpoch = 0;
+        private boolean userSpeaking = false;
+
+        /** Registers an active tool call and returns the current turn epoch to guard against barge-in. */
+        public synchronized int onToolStarted() {
+            activeTools.incrementAndGet();
+            return turnEpoch;
+        }
+
+        /** Backwards-compatible overload for current epoch; returns true when all tools finished and report is armed. */
+        public synchronized boolean onToolFinished(boolean outputSubmitted) {
+            return onToolFinished(turnEpoch, outputSubmitted);
+        }
+
+        /**
+         * Completes a tool started at {@code startedEpoch}. If the user barged in mid-tool
+         * ({@code startedEpoch != turnEpoch}), avoids arming a stale post-tool {@code response.create}.
+         */
+        public synchronized boolean onToolFinished(int startedEpoch, boolean outputSubmitted) {
+            int remaining = activeTools.decrementAndGet();
+            if (remaining < 0) {
+                activeTools.set(0);
+                remaining = 0;
+            }
+            if (outputSubmitted && startedEpoch == turnEpoch) {
+                pendingReady.set(true);
+            }
+            if (remaining == 0 && pendingReady.get()) {
+                watchdogRetries.set(0);
+                return true;
+            }
+            return false;
+        }
+
+        /** Called on server_vad speech_started: advances turn epoch, marks user speaking, cancels stale pending flush. */
+        public synchronized void onSpeechStarted() {
+            turnEpoch++;
+            userSpeaking = true;
+            pendingReady.set(false);
+            watchdogRetries.set(0);
+        }
+
+        /** Called on server_vad speech_stopped: clears userSpeaking flag. */
+        public synchronized void onSpeechStopped() {
+            userSpeaking = false;
+        }
+
+        public synchronized boolean isUserSpeaking() {
+            return userSpeaking;
+        }
+
+        public synchronized int getTurnEpoch() {
+            return turnEpoch;
+        }
+
+        public int activeToolCount() {
+            return activeTools.get();
+        }
+
+        public boolean isPendingReady() {
+            return pendingReady.get();
+        }
+
+        public synchronized boolean isReadyToFlush() {
+            return activeTools.get() == 0 && pendingReady.get() && !userSpeaking;
+        }
+
+        /**
+         * Attempts to flush a single {@code response.create} when idle.
+         * Never clears {@code pendingReady} if transition speech is still playing, the user is
+         * currently speaking, or the server still has an active response.
+         */
+        public synchronized boolean tryFlush(DshGoRealtimeClient client, boolean speaking) {
+            if (client == null || !client.isConnected()) return false;
+            if (activeTools.get() > 0 || !pendingReady.get() || userSpeaking) return false;
+            if (speaking || client.hasActiveResponse()) return false;
+            if (client.sendResponseCreateIfIdle()) {
+                pendingReady.set(false);
+                watchdogRetries.set(0);
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * 6s watchdog recovery: resets wedged {@code responseInProgress} once (e.g. lost packet)
+         * and retries sending a single {@code response.create}.
+         */
+        public synchronized boolean tryWatchdogRecover(DshGoRealtimeClient client) {
+            if (client == null || !client.isConnected()) return false;
+            if (activeTools.get() > 0 || !pendingReady.get() || userSpeaking) return false;
+            if (watchdogRetries.getAndIncrement() >= 1) return false;
+            client.forceResetResponseIdle();
+            if (client.sendResponseCreateIfIdle()) {
+                pendingReady.set(false);
+                return true;
+            }
+            return false;
+        }
+
+        public synchronized void reset() {
+            activeTools.set(0);
+            pendingReady.set(false);
+            watchdogRetries.set(0);
+            turnEpoch++;
+            userSpeaking = false;
+        }
+
+        public synchronized void clearPendingOnly() {
+            pendingReady.set(false);
+            watchdogRetries.set(0);
+        }
+    }
 
     public interface Listener {
         void onStateChanged(String state);
@@ -119,8 +245,8 @@ public final class DshGoVoiceEngine {
     private final AtomicBoolean standbyUnavailableNotified = new AtomicBoolean(false);
     private final AtomicInteger sessionGen = new AtomicInteger(0);
     private final AtomicInteger ttsSeq = new AtomicInteger(0);
-    private final AtomicInteger activeToolCount = new AtomicInteger(0);
-    private final AtomicBoolean pendingToolResponseCreate = new AtomicBoolean(false);
+    private final PostToolReportGate postToolGate = new PostToolReportGate();
+    private volatile int postToolTargetGen = -1;
     private final AtomicBoolean pendingAutoEndSession = new AtomicBoolean(false);
     private final AtomicBoolean autoEndDrainArmed = new AtomicBoolean(false);
     private final AtomicInteger vadWakeGen = new AtomicInteger(0);
@@ -138,6 +264,7 @@ public final class DshGoVoiceEngine {
     private volatile long lastWakeAtMs = 0L;
     private volatile String lastAssistantSpoken = "";
     private volatile long lastAssistantSpokenAtMs = 0L;
+    private volatile String activeRealtimeUserTurn = "";
     private volatile String standbyStatusDetail = "";
 
     private long standbyBackoffMs = STANDBY_BACKOFF_MIN_MS;
@@ -152,6 +279,25 @@ public final class DshGoVoiceEngine {
     };
     private final Runnable idleWatchdogTask = new Runnable() {
         @Override public void run() { onIdleWatchdogTick(); }
+    };
+    private final Runnable postToolFlushTask = new Runnable() {
+        @Override public void run() {
+            final DshGoRealtimeClient c = rtClient;
+            final int gen = postToolTargetGen;
+            if (c == null || released.get() || pendingAutoEndSession.get()) return;
+            if (!realtimeSessionActive.get() || sessionGen.get() != gen) return;
+            tryFlushPostToolResponseAsync(c, gen, false);
+        }
+    };
+    private final Runnable postToolWatchdogTask = new Runnable() {
+        @Override public void run() {
+            final DshGoRealtimeClient c = rtClient;
+            final int gen = postToolTargetGen;
+            if (c == null || released.get() || pendingAutoEndSession.get()) return;
+            if (!realtimeSessionActive.get() || sessionGen.get() != gen) return;
+            if (!postToolGate.isReadyToFlush()) return;
+            tryFlushPostToolResponseAsync(c, gen, true);
+        }
     };
     private final Runnable autoEndSessionTask = new Runnable() {
         @Override public void run() {
@@ -434,10 +580,14 @@ public final class DshGoVoiceEngine {
         speaking.set(false);
         lastPlaybackWriteMs = 0L;
         lastSpeakerRms = 0f;
+        activeRealtimeUserTurn = "";
         continuousUntilMs = 0L;
-        pendingToolResponseCreate.set(false);
+        postToolGate.reset();
+        postToolTargetGen = -1;
         pendingAutoEndSession.set(false);
         autoEndDrainArmed.set(false);
+        main.removeCallbacks(postToolFlushTask);
+        main.removeCallbacks(postToolWatchdogTask);
         main.removeCallbacks(autoEndSessionTask);
         main.removeCallbacks(idleWatchdogTask);
         releaseLatches();
@@ -454,6 +604,9 @@ public final class DshGoVoiceEngine {
         emitState("idle");
         if (wasActive) {
             emitRealtimeState(false, (reason != null && reason.length() > 0) ? reason : "实时语音已挂断", 0);
+            if (appCtx != null) {
+                DshGoBalanceClient.refreshAsync(appCtx, false, DshGoBalanceClient.POST_VOICE_CACHE_TTL_MS);
+            }
         }
         scheduleStandbyResumeIfNeeded();
     }
@@ -473,6 +626,9 @@ public final class DshGoVoiceEngine {
         }
         pendingAutoEndReason = (reason != null && reason.length() > 0) ? reason : "已退下，回到待命";
         boolean newlyArmed = pendingAutoEndSession.compareAndSet(false, true);
+        postToolGate.clearPendingOnly();
+        main.removeCallbacks(postToolFlushTask);
+        main.removeCallbacks(postToolWatchdogTask);
         stopMicCapture();
         if (newlyArmed) {
             autoEndDrainArmed.set(false);
@@ -483,8 +639,8 @@ public final class DshGoVoiceEngine {
 
     private void maybeArmFastAutoEndDrain() {
         if (pendingAutoEndSession.get()
-                && activeToolCount.get() == 0
-                && !pendingToolResponseCreate.get()
+                && postToolGate.activeToolCount() == 0
+                && !postToolGate.isPendingReady()
                 && autoEndDrainArmed.compareAndSet(false, true)) {
             main.removeCallbacks(autoEndSessionTask);
             main.postDelayed(autoEndSessionTask, AUTO_END_DRAIN_MS);
@@ -495,6 +651,9 @@ public final class DshGoVoiceEngine {
         DshGoRealtimeClient c = rtClient;
         if (c == null || !c.isConnected() || !realtimeSessionActive.get()) return false;
         touchActivity();
+        if (text != null && text.trim().length() > 0) {
+            activeRealtimeUserTurn = text.trim();
+        }
         if (audioTrack != null && speaking.get()) {
             try {
                 audioTrack.pause();
@@ -563,9 +722,12 @@ public final class DshGoVoiceEngine {
         wakeStandbyActive.set(false);
         standbyPausedForTts = false;
         continuousUntilMs = 0L;
-        pendingToolResponseCreate.set(false);
+        postToolGate.reset();
+        postToolTargetGen = -1;
         pendingAutoEndSession.set(false);
         autoEndDrainArmed.set(false);
+        main.removeCallbacks(postToolFlushTask);
+        main.removeCallbacks(postToolWatchdogTask);
         main.removeCallbacks(autoEndSessionTask);
         main.removeCallbacks(standbyRestartTask);
         main.removeCallbacks(idleWatchdogTask);
@@ -632,7 +794,9 @@ public final class DshGoVoiceEngine {
         int elapsed = (int) Math.max(0L, (now - realtimeStartMs) / 1000L);
         long idleMs = Math.max(0L, now - lastActivityMs);
         int idleLimit = activeIdleTimeoutSec;
-        if (idleLimit > 0 && !speaking.get() && activeToolCount.get() == 0 && idleMs >= idleLimit * 1000L) {
+        if (idleLimit > 0 && !speaking.get()
+                && postToolGate.activeToolCount() == 0 && !postToolGate.isPendingReady()
+                && idleMs >= idleLimit * 1000L) {
             stopRealtimeSession("实时语音空闲超时，已自动挂断回待命");
             return;
         }
@@ -1375,6 +1539,7 @@ public final class DshGoVoiceEngine {
                 try {
                     final DshGoRealtimeClient[] selfRef = new DshGoRealtimeClient[1];
                     final StringBuilder currentAssistantTurn = new StringBuilder();
+                    activeRealtimeUserTurn = "";
                     client = new DshGoRealtimeClient(cfg.realtimeWsUrl, cfg.realtimeApiKey, new DshGoRealtimeClient.Listener() {
                         @Override public void onConnected() { }
                         @Override public void onSessionUpdated() { }
@@ -1401,8 +1566,10 @@ public final class DshGoVoiceEngine {
                             if (released.get() || !realtimeSessionActive.get() || rtClient != selfRef[0]) return;
                             touchActivity();
                             if (delta != null && delta.length() > 0) {
-                                currentAssistantTurn.append(delta);
-                                lastAssistantSpoken = currentAssistantTurn.toString();
+                                synchronized (currentAssistantTurn) {
+                                    currentAssistantTurn.append(delta);
+                                    lastAssistantSpoken = currentAssistantTurn.toString();
+                                }
                                 lastAssistantSpokenAtMs = System.currentTimeMillis();
                             }
                             if (listener != null) listener.onAssistantTranscriptDelta(delta);
@@ -1415,6 +1582,9 @@ public final class DshGoVoiceEngine {
                                 return;
                             }
                             touchActivity();
+                            if (transcript != null && transcript.trim().length() > 0) {
+                                activeRealtimeUserTurn = transcript.trim();
+                            }
                             // Realtime mode emits user transcript ONLY via RealtimeEventListener (never emitFinal).
                             emitRealtimeUserTranscript(transcript);
                             if (DshGoLocalReflex.matchesEndSession(transcript)) {
@@ -1431,6 +1601,9 @@ public final class DshGoVoiceEngine {
                         }
                         @Override public void onError(String message) {
                             if (released.get() || rtClient != selfRef[0]) return;
+                            if (appCtx != null && DshGoBalanceClient.isBalanceExhaustedError(0, message)) {
+                                DshGoBalanceClient.recordChannelExhausted(appCtx, "realtime", "阶跃星辰 StepAudio 3", message);
+                            }
                             emitError(message);
                         }
                         @Override public void onClosed() {
@@ -1441,10 +1614,14 @@ public final class DshGoVoiceEngine {
                                 speaking.set(false);
                                 lastPlaybackWriteMs = 0L;
                                 lastSpeakerRms = 0f;
+                                activeRealtimeUserTurn = "";
                                 continuousUntilMs = 0L;
-                                pendingToolResponseCreate.set(false);
+                                postToolGate.reset();
+                                postToolTargetGen = -1;
                                 pendingAutoEndSession.set(false);
                                 autoEndDrainArmed.set(false);
+                                main.removeCallbacks(postToolFlushTask);
+                                main.removeCallbacks(postToolWatchdogTask);
                                 main.removeCallbacks(autoEndSessionTask);
                                 main.removeCallbacks(idleWatchdogTask);
                                 releaseLatches();
@@ -1452,6 +1629,9 @@ public final class DshGoVoiceEngine {
                                 emitTtsRms(0f);
                                 emitState("idle");
                                 emitRealtimeState(false, "实时语音连接已断开", 0);
+                                if (appCtx != null) {
+                                    DshGoBalanceClient.refreshAsync(appCtx, false, DshGoBalanceClient.POST_VOICE_CACHE_TTL_MS);
+                                }
                                 scheduleStandbyResumeIfNeeded();
                             }
                         }
@@ -1463,6 +1643,13 @@ public final class DshGoVoiceEngine {
                             if (released.get() || rtClient != selfRef[0]) return;
                             touchActivity();
                             releaseLatches();
+                            // User initiated a fresh utterance: advance turn epoch & cancel stale deferred post-tool flush.
+                            postToolGate.onSpeechStarted();
+                            synchronized (currentAssistantTurn) {
+                                currentAssistantTurn.setLength(0);
+                            }
+                            main.removeCallbacks(postToolFlushTask);
+                            main.removeCallbacks(postToolWatchdogTask);
                             speaking.set(false);
                             lastPlaybackWriteMs = 0L;
                             lastSpeakerRms = 0f;
@@ -1476,7 +1663,11 @@ public final class DshGoVoiceEngine {
                             emitTtsRms(0f);
                             emitBargeIn();
                         }
-                        @Override public void onSpeechStopped() { touchActivity(); }
+                        @Override public void onSpeechStopped() {
+                            if (released.get() || rtClient != selfRef[0]) return;
+                            touchActivity();
+                            postToolGate.onSpeechStopped();
+                        }
                         @Override public void onThinkingDelta(String delta) {
                             if (released.get() || rtClient != selfRef[0]) return;
                             touchActivity();
@@ -1490,7 +1681,10 @@ public final class DshGoVoiceEngine {
                             lastPlaybackWriteMs = System.currentTimeMillis();
                             lastSpeakerRms = 0f;
                             emitTtsRms(0f);
-                            if (realtimeSessionActive.get() && !pendingAutoEndSession.get()) emitState("listening");
+                            if (realtimeSessionActive.get() && !pendingAutoEndSession.get()) {
+                                emitState("listening");
+                                schedulePostToolFlushIfReady(myGen);
+                            }
                             maybeArmFastAutoEndDrain();
                         }
                         @Override public void onResponseDone(String responseId, String status) {
@@ -1499,14 +1693,47 @@ public final class DshGoVoiceEngine {
                             releaseLatches();
                             speaking.set(false);
                             lastSpeakerRms = 0f;
-                            if (currentAssistantTurn.length() > 0) {
-                                lastAssistantSpoken = currentAssistantTurn.toString();
-                                lastAssistantSpokenAtMs = System.currentTimeMillis();
-                                currentAssistantTurn.setLength(0);
+                            boolean isCancelled = "cancelled".equalsIgnoreCase(status);
+                            boolean toolsPending = postToolGate.activeToolCount() > 0 || postToolGate.isPendingReady();
+                            if (isCancelled) {
+                                synchronized (currentAssistantTurn) {
+                                    currentAssistantTurn.setLength(0);
+                                }
+                            } else if (toolsPending) {
+                                // Transition speech finished while tool(s) are still executing or pending final report:
+                                // hold activeRealtimeUserTurn and keep transition transcript to merge with post-tool speech.
+                                synchronized (currentAssistantTurn) {
+                                    if (currentAssistantTurn.length() > 0) {
+                                        lastAssistantSpoken = currentAssistantTurn.toString();
+                                        lastAssistantSpokenAtMs = System.currentTimeMillis();
+                                        currentAssistantTurn.append('\n');
+                                    }
+                                }
+                            } else {
+                                String spokenTurn;
+                                synchronized (currentAssistantTurn) {
+                                    spokenTurn = currentAssistantTurn.toString().trim();
+                                    if (spokenTurn.length() > 0) {
+                                        lastAssistantSpoken = spokenTurn;
+                                        lastAssistantSpokenAtMs = System.currentTimeMillis();
+                                    }
+                                    currentAssistantTurn.setLength(0);
+                                }
+                                String userTurn = activeRealtimeUserTurn;
+                                if (userTurn.length() > 0 || spokenTurn.length() > 0) {
+                                    activeRealtimeUserTurn = "";
+                                    DshGoRuntime rt = DshGoRuntime.getActive();
+                                    if (rt != null) {
+                                        rt.recordExternalTurn("realtime", userTurn, spokenTurn);
+                                    }
+                                }
                             }
                             emitTtsRms(0f);
                             emitRealtimeResponseDone(responseId, status);
-                            if (realtimeSessionActive.get() && !pendingAutoEndSession.get()) emitState("listening");
+                            if (realtimeSessionActive.get() && !pendingAutoEndSession.get()) {
+                                emitState("listening");
+                                schedulePostToolFlushIfReady(myGen);
+                            }
                             maybeArmFastAutoEndDrain();
                         }
                     });
@@ -1525,7 +1752,7 @@ public final class DshGoVoiceEngine {
                     client.awaitSessionCreated(3000L);
                     JSONArray tools = DshGoVehicleTools.toolSchemas();
                     DshGoRuntime activeRt = DshGoRuntime.getActive();
-                    String instr = activeRt != null ? activeRt.buildSystemPrompt() : "";
+                    String instr = activeRt != null ? activeRt.buildSystemPrompt(true, "") : "";
                     int safeSilenceMs = effectiveVadSilenceMs(cfg.realtimeVadSilenceMs);
                     int safeEnergy = Math.max(3000, cfg.realtimeVadEnergy);
                     boolean updated = client.sendSessionUpdate(
@@ -1558,8 +1785,12 @@ public final class DshGoVoiceEngine {
                     if (released.get() || sessionGen.get() != myGen) return;
                     realtimeSessionActive.set(false);
                     stopMicCapture();
+                    String rawErr = String.valueOf(e.getMessage());
+                    if (appCtx != null && DshGoBalanceClient.isBalanceExhaustedError(0, rawErr)) {
+                        DshGoBalanceClient.recordChannelExhausted(appCtx, "realtime", "阶跃星辰 StepAudio 3", rawErr);
+                    }
                     String reason = "实时语音连接失败，已自动降级到本地 ASR："
-                            + DshGoProviders.scrubSecrets(String.valueOf(e.getMessage()));
+                            + DshGoProviders.scrubSecrets(rawErr);
                     if (allowFallback) {
                         emitRealtimeFallback(reason);
                         startHybridRecognizer();
@@ -1575,14 +1806,57 @@ public final class DshGoVoiceEngine {
         t.start();
     }
 
+    private void schedulePostToolFlushIfReady(int expectedGen) {
+        if (released.get() || pendingAutoEndSession.get() || !realtimeSessionActive.get()) return;
+        if (sessionGen.get() != expectedGen || !postToolGate.isReadyToFlush()) return;
+        postToolTargetGen = expectedGen;
+        main.removeCallbacks(postToolFlushTask);
+        main.postDelayed(postToolFlushTask, POST_TOOL_FLUSH_DELAY_MS);
+    }
+
+    private void tryFlushPostToolResponseAsync(final DshGoRealtimeClient client, final int expectedGen, final boolean watchdogMode) {
+        Thread ft = new Thread(new Runnable() {
+            @Override public void run() {
+                if (released.get() || pendingAutoEndSession.get() || !realtimeSessionActive.get()) return;
+                if (sessionGen.get() != expectedGen || rtClient != client || !client.isConnected()) return;
+                if (watchdogMode) {
+                    // Clear potentially stuck playback state if server audio.done packet was lost.
+                    speaking.set(false);
+                    lastPlaybackWriteMs = 0L;
+                    lastSpeakerRms = 0f;
+                }
+                boolean sent = watchdogMode
+                        ? postToolGate.tryWatchdogRecover(client)
+                        : postToolGate.tryFlush(client, speaking.get());
+                if (sent) {
+                    main.removeCallbacks(postToolWatchdogTask);
+                }
+            }
+        }, watchdogMode ? "dshgo-rt-watchdog" : "dshgo-rt-flush");
+        ft.setDaemon(true);
+        ft.start();
+    }
+
     private void handleRealtimeToolCall(final DshGoRealtimeClient client, final int expectedGen,
                                         final String callId, final String toolName, final String rawArgs) {
         if (client == null || !client.isConnected() || released.get()) return;
-        activeToolCount.incrementAndGet();
-        pendingToolResponseCreate.set(true);
+        final int toolEpoch = postToolGate.onToolStarted();
+        postToolTargetGen = expectedGen;
         touchActivity();
+        final AtomicBoolean toolDoneFlag = new AtomicBoolean(false);
+        final Runnable slowToolHint = new Runnable() {
+            @Override public void run() {
+                if (!toolDoneFlag.get() && !released.get() && realtimeSessionActive.get()
+                        && sessionGen.get() == expectedGen && !speaking.get()) {
+                    emitRealtimeTool(toolName, false, "正在查询结果…");
+                }
+            }
+        };
+        main.postDelayed(slowToolHint, LONG_TOOL_FEEDBACK_MS);
+
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
+                boolean outputSubmitted = false;
                 try {
                     JSONObject argsObj;
                     try {
@@ -1600,27 +1874,39 @@ public final class DshGoVoiceEngine {
                     emitRealtimeTool(toolName, true, summary);
 
                     if (!released.get() && sessionGen.get() == expectedGen && client.isConnected()) {
-                        client.sendToolOutputOnly(callId, result);
+                        outputSubmitted = client.sendToolOutputOnly(callId, result);
                     }
                 } catch (Throwable e) {
-                    emitRealtimeTool(toolName, true, "工具执行异常");
+                    String errMsg = "工具执行异常：" + DshGoProviders.scrubSecrets(String.valueOf(e.getMessage()));
+                    emitRealtimeTool(toolName, true, errMsg);
+                    if (!released.get() && sessionGen.get() == expectedGen && client.isConnected()) {
+                        JSONObject errOut = new JSONObject();
+                        try {
+                            errOut.put("ok", false);
+                            errOut.put("message", errMsg);
+                        } catch (JSONException ignored) { }
+                        outputSubmitted = client.sendToolOutputOnly(callId, errOut);
+                    }
                 } finally {
+                    toolDoneFlag.set(true);
+                    main.removeCallbacks(slowToolHint);
                     touchActivity();
-                    int remaining = activeToolCount.decrementAndGet();
-                    // Coalesce parallel & staggered tool calls into ONE single response.create after response.done.
-                    if (remaining <= 0) {
-                        if (!released.get() && sessionGen.get() == expectedGen
+                    boolean allDone = postToolGate.onToolFinished(toolEpoch, outputSubmitted);
+                    if (allDone) {
+                        if (pendingAutoEndSession.get()) {
+                            postToolGate.clearPendingOnly();
+                            maybeArmFastAutoEndDrain();
+                        } else if (!released.get() && sessionGen.get() == expectedGen
                                 && realtimeSessionActive.get() && rtClient == client && client.isConnected()) {
-                            client.awaitResponseIdle(TOOL_AUDIO_WAIT_MS);
-                            CountDownLatch al = audioDoneLatch;
-                            if (speaking.get() && al != null) {
-                                try { al.await(800L, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { }
-                            }
-                            if (activeToolCount.get() == 0
-                                    && pendingToolResponseCreate.compareAndSet(true, false)
-                                    && !released.get() && sessionGen.get() == expectedGen
-                                    && realtimeSessionActive.get() && rtClient == client && client.isConnected()) {
-                                client.sendResponseCreateIfIdle();
+                            postToolTargetGen = expectedGen;
+                            // Try immediate flush if model already finished speaking; otherwise keep pendingReady=true
+                            // and arm 6s watchdog so onAudioDone/onResponseDone triggers 100% proactive speech!
+                            boolean flushedNow = postToolGate.tryFlush(client, speaking.get());
+                            if (!flushedNow) {
+                                main.removeCallbacks(postToolWatchdogTask);
+                                main.postDelayed(postToolWatchdogTask, POST_TOOL_WATCHDOG_MS);
+                            } else {
+                                main.removeCallbacks(postToolWatchdogTask);
                             }
                         }
                     }

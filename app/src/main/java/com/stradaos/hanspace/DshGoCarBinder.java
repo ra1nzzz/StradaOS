@@ -646,6 +646,14 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             BydHal.setAcTemp(app, 2, 23);
             BydHal.setAcWindLevel(app, 2);
             msg = "已执行「露营小憩」：空调恒温 23°C 轻风，关闭车窗天窗与遮阳帘。";
+        } else if ("commute".equals(sc) || "通勤".equals(sc) || "一键通勤".equals(sc)) {
+            BydHal.setAcPower(app, true);
+            BydHal.setAcTemp(app, 1, 23);
+            BydHal.setAcTemp(app, 2, 23);
+            BydHal.setAcWindLevel(app, 3);
+            BydHal.setAcCycle(app, false);
+            BydHal.setAirPurifier(app, true);
+            msg = "已执行「一键通勤」：空调恒温 23°C 3 档风，开启绿净空气净化，一路顺风。";
         } else {
             put(o, "ok", false);
             put(o, "scene", sc);
@@ -1027,6 +1035,55 @@ public final class DshGoCarBinder implements DshGoVehicleTools.DshGoVehicleAdapt
             if (bridge != null) bridge.onEndVoiceSessionRequested();
             put(o, "ok", true);
             put(o, "message", "已退下并结束实时语音通话，回到待命。");
+            return o;
+        }
+        if ("check_balance".equals(action)) {
+            boolean force = args == null || args.optBoolean("force_refresh", args.optBoolean("force", true));
+            DshGoBalanceClient.BalanceSnapshot bs = DshGoBalanceClient.refreshAll(
+                    app, force, DshGoBalanceClient.POST_VOICE_CACHE_TTL_MS);
+            put(o, "ok", true);
+            put(o, "action", "check_balance");
+            if (bs != null) {
+                put(o, "balance", bs.toJson());
+                put(o, "message", bs.formatVoiceSummary());
+            } else {
+                put(o, "message", "未能读取 API 账户余额。");
+            }
+            return o;
+        }
+        if ("memory_save".equals(action)) {
+            String note = args != null ? args.optString("memory_text", args.optString("note", "")).trim() : "";
+            String tag = args != null ? args.optString("memory_type", args.optString("memory_tag", DshGoLocalMemoryStore.TYPE_FACT)).trim() : DshGoLocalMemoryStore.TYPE_FACT;
+            if (note.length() == 0) {
+                put(o, "ok", false);
+                put(o, "message", "请说明要记住的内容。");
+                return o;
+            }
+            String msg = DshGoMemoryClient.saveExplicitMemory(app, tag, note);
+            HanConfigVault.backupAsync(app);
+            put(o, "ok", true);
+            put(o, "memory_text", DshGoProviders.scrubSecrets(note));
+            put(o, "message", msg);
+            return o;
+        }
+        if ("memory_list".equals(action)) {
+            String summary = DshGoMemoryClient.listMemoriesSummary(app);
+            put(o, "ok", true);
+            put(o, "action", "memory_list");
+            put(o, "message", summary);
+            return o;
+        }
+        if ("memory_forget".equals(action)) {
+            String target = args != null ? args.optString("memory_query", args.optString("memory_text", args.optString("keyword", ""))).trim() : "";
+            if (target.length() == 0) {
+                put(o, "ok", false);
+                put(o, "message", "请说明要忘掉哪条记忆关键词。");
+                return o;
+            }
+            String msg = DshGoMemoryClient.forgetMemory(app, target);
+            HanConfigVault.backupAsync(app);
+            put(o, "ok", true);
+            put(o, "message", msg);
             return o;
         }
         put(o, "ok", true);

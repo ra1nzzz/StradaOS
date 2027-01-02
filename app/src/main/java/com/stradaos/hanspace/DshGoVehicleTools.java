@@ -344,9 +344,9 @@ public final class DshGoVehicleTools {
                         "city", prop("string", "可选城市名"))));
 
         arr.put(def("dshgo_scene_macro",
-                "执行一键座舱场景宏（极速降温、冬季暖车、雾霾绿净、长途保电、露营小憩）。",
+                "执行一键座舱场景宏（极速降温、冬季暖车、雾霾绿净、长途保电、露营小憩、一键通勤）。",
                 schema(new String[]{"scene"},
-                        "scene", propEnum("string", "场景标识", new String[]{"cool_down", "warm_up", "purify_air", "highway_save", "camp_rest"}))));
+                        "scene", propEnum("string", "场景标识", new String[]{"cool_down", "warm_up", "purify_air", "highway_save", "camp_rest", "commute"}))));
 
         arr.put(def("byd_trip_energy_ledger",
                 "查询 2022 汉 DM-i 行程账本、充电记录、驻车掉电（vampire drain）、7日能耗趋势及基于真实电耗的预估纯电续航。",
@@ -384,16 +384,24 @@ public final class DshGoVehicleTools {
                         "layout", prop("object", "完整布局 JSON（可选）"))));
 
         arr.put(def("whale_persona_voice",
-                "控制 DeepSeek 鲸鱼娘（大肥鱼）人设开关、表情情绪、语音模式、自定义唤醒词（默认「你好大肥鱼」）、立即停止播报以及挂断/退下结束实时语音通话。",
+                "控制 DeepSeek 鲸鱼娘（大肥鱼）人设开关、表情情绪、语音模式、自定义唤醒词（默认「你好大肥鱼」）、立即停止播报、挂断/退下、查询 DeepSeek/阶跃星辰 API 账户余额（check_balance），以及管理长期记忆（memory_save/memory_list/memory_forget）。",
                 schema(new String[]{"action"},
-                        "action", propEnum("string", "人设/语音/唤醒操作", new String[]{"status", "set_persona", "set_emotion", "voice_mode", "stop_speech", "end_session", "set_wake_word", "get_wake_config"}),
+                        "action", propEnum("string", "人设/语音/唤醒/余额/记忆操作", new String[]{
+                            "status", "set_persona", "set_emotion", "voice_mode",
+                            "stop_speech", "end_session", "set_wake_word", "get_wake_config",
+                            "check_balance", "memory_save", "memory_list", "memory_forget"
+                        }),
                         "enabled", prop("boolean", "是否启用鲸鱼娘人设（false=专业模式）"),
                         "emotion", propEnum("string", "表情情绪", new String[]{"neutral", "smile", "happy", "shy_tsundere", "thinking_up", "surprised", "sleepy", "alert"}),
                         "voice_mode", propEnum("string", "语音模式（auto=实时优先自动降级本地/realtime_ws/hybrid）", new String[]{DshGoProviders.VOICE_MODE_AUTO, DshGoProviders.VOICE_MODE_REALTIME_WS, DshGoProviders.VOICE_MODE_HYBRID}),
                         "wake_word", prop("string", "自定义唤醒词（逗号分隔，每个 2-16 字）"),
                         "wake_enabled", prop("boolean", "是否启用语音唤醒待命"),
                         "continuous_dialog_sec", prop("integer", "连续对话窗口时长（0-120秒）"),
-                        "nowake_quick", prop("boolean", "是否允许免唤醒安全高频指令"))));
+                        "nowake_quick", prop("boolean", "是否允许免唤醒安全高频指令"),
+                        "force_refresh", prop("boolean", "check_balance 是否强制联网刷新余额（默认 true）"),
+                        "memory_text", prop("string", "要记住的车主偏好/常去地点/事实（memory_save）"),
+                        "memory_type", propEnum("string", "记忆类别", new String[]{"user", "preference", "place", "fact"}),
+                        "memory_query", prop("string", "要遗忘的记忆关键词（memory_forget）"))));
 
         arr.put(def("byd_xiaodi_cabin_system",
                 "比亚迪原厂小迪车控与系统平替：氛围灯、阅读灯、电动后备箱（高风险停稳确认）、外后视镜折叠（<=10km/h）、屏幕亮度/旋转/息屏/亮屏、记录仪抓拍锁定、收音机、拨号（仅跳转拨号盘）、精确音量、返回桌面、转交原厂小迪。",
@@ -1091,10 +1099,14 @@ public final class DshGoVehicleTools {
             } else if ("highway_save".equals(sc)) {
                 driveMode = "HEV"; targetSocPct = 50; energyFeedback = 1;
                 msg = "已执行「长途保电」：切换 HEV 混动模式，SOC 保电目标 50%，动能回收标准。";
-            } else if ("camp_rest".equals(sc)) {
+            } else if ("camp_rest".equals(sc) || "camping".equals(sc) || "露营小憩".equals(sc)) {
                 acOn = true; driverTempC = 23; passengerTempC = 23; windLevel = 2;
                 sunshadePct = 0; sunroofPct = 0; windowsState = "closed";
                 msg = "已执行「露营小憩」：空调恒温 23°C 轻风，关闭车窗与遮阳帘。";
+            } else if ("commute".equals(sc) || "通勤".equals(sc) || "一键通勤".equals(sc)) {
+                acOn = true; driverTempC = 23; passengerTempC = 23; windLevel = 3;
+                cycleMode = "EXTERNAL"; purifierOn = true;
+                msg = "已执行「一键通勤」：空调恒温 23°C 3 档风，开启绿净空气净化，一路顺风。";
             } else {
                 JSONObject err = new JSONObject();
                 put(err, "ok", false);
@@ -1512,6 +1524,16 @@ public final class DshGoVehicleTools {
                 msg = "已立即停止语音播报。";
             } else if ("end_session".equals(action)) {
                 msg = "已退下并结束实时语音通话，回到待命状态。";
+            } else if ("check_balance".equals(action)) {
+                msg = "API 账户余额（演示）：阶跃星辰 StepAudio 3 ¥18.50；DeepSeek ¥32.40。";
+            } else if ("memory_save".equals(action)) {
+                String txt = args != null ? args.optString("memory_text", "").trim() : "";
+                msg = txt.length() > 0 ? ("好的，已记住：「" + txt + "」。") : "请告诉我需要记住的内容。";
+            } else if ("memory_list".equals(action)) {
+                msg = "当前本地记忆（演示）：喜欢空调 22°C；默认唤醒词「你好大肥鱼」。";
+            } else if ("memory_forget".equals(action)) {
+                String q = args != null ? args.optString("memory_query", "").trim() : "";
+                msg = q.length() > 0 ? ("已遗忘关于「" + q + "」的记忆。") : "请告知需要遗忘的关键词。";
             } else {
                 msg = String.format(Locale.US, "当前人设：%s，表情：%s，语音模式：%s，唤醒词「%s」。",
                         whalePersonaEnabled ? "鲸鱼娘（大肥鱼）" : "专业模式", whaleEmotion, voiceMode, wakeWord);

@@ -50,7 +50,8 @@ public final class DshGoSafetyGate {
         "china_play_music",
         "car_media_control",
         "car_launch_app",
-        "dmi_maintenance_manager"
+        "dmi_maintenance_manager",
+        "dshgo_remote_agent"
     ));
 
     private static final Set<String> HIGH_RISK_TOOLS = new HashSet<String>(Arrays.asList(
@@ -141,12 +142,14 @@ public final class DshGoSafetyGate {
             return Risk.HIGH_RISK;
         }
         if ("whale_persona_voice".equals(name)) {
-            if (action.isEmpty() || "status".equals(action) || "get_wake_config".equals(action)) {
+            if (action.isEmpty() || "status".equals(action) || "get_wake_config".equals(action)
+                    || "check_balance".equals(action) || "memory_list".equals(action)) {
                 return Risk.SAFE_READ;
             }
             if ("set_persona".equals(action) || "set_emotion".equals(action)
                     || "voice_mode".equals(action) || "stop_speech".equals(action)
-                    || "end_session".equals(action) || "set_wake_word".equals(action)) {
+                    || "end_session".equals(action) || "set_wake_word".equals(action)
+                    || "memory_save".equals(action) || "memory_forget".equals(action)) {
                 return Risk.CABIN_ACTUATION;
             }
             return Risk.HIGH_RISK;

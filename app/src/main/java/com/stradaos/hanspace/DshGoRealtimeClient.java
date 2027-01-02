@@ -339,7 +339,10 @@ public final class DshGoRealtimeClient {
         String respHdr = readHttpHeaders(in);
         if (!respHdr.startsWith("HTTP/1.1 101") && !respHdr.startsWith("HTTP/1.0 101")) {
             close();
-            throw new IOException("WebSocket upgrade failed");
+            int eol = respHdr.indexOf('\r');
+            if (eol < 0) eol = respHdr.indexOf('\n');
+            String statusLine = (eol > 0 ? respHdr.substring(0, eol) : respHdr).trim();
+            throw new IOException("WebSocket upgrade failed: " + DshGoProviders.scrubSecrets(statusLine));
         }
         String expectedAccept = computeAccept(wsKey);
         if (!headerContainsValue(respHdr, "sec-websocket-accept", expectedAccept)) {
@@ -474,7 +477,27 @@ public final class DshGoRealtimeClient {
         JSONObject createResp = new JSONObject();
         put(createResp, "event_id", "client_" + EVENT_SEQ.incrementAndGet());
         put(createResp, "type", "response.create");
-        return sendText(createResp.toString());
+        boolean sent = sendText(createResp.toString());
+        if (!sent) {
+            synchronized (stateLock) {
+                if (responseCreateSentAtMs == now) responseCreateSentAtMs = 0L;
+            }
+        }
+        return sent;
+    }
+
+    /**
+     * Watchdog recovery hook: clears a wedged responseInProgress state if a server response.done
+     * packet was dropped by transient mobile-network loss.
+     */
+    public void forceResetResponseIdle() {
+        synchronized (stateLock) {
+            activeResponseIds.clear();
+            currentResponseId = "";
+            responseInProgress = false;
+            responseCreateSentAtMs = 0L;
+            stateLock.notifyAll();
+        }
     }
 
     public boolean sendToolOutput(String callId, JSONObject output) {
@@ -690,6 +713,7 @@ public final class DshGoRealtimeClient {
             }
         } else if ("response.audio.done".equals(type)) {
             String rid = extractResponseId(msg);
+            if (isStaleOrDiscarded(rid)) return;
             if (lc != null) lc.onAudioDone(rid);
         } else if ("response.audio_transcript.delta".equals(type) || "response.text.delta".equals(type)) {
             String rid = extractResponseId(msg);
@@ -712,6 +736,8 @@ public final class DshGoRealtimeClient {
             String status = resp != null ? resp.optString("status", "")
                     : ("response.cancelled".equals(type) ? "cancelled" : msg.optString("status", ""));
             boolean wasDiscarded = isDiscarded(rid);
+            // Dispatch any function_call outputs BEFORE releasing responseInProgress so parallel tool
+            // handlers register with PostToolReportGate before any single fast tool can fire response.create.
             if (!wasDiscarded && !"cancelled".equalsIgnoreCase(status) && resp != null) {
                 JSONArray outputs = resp.optJSONArray("output");
                 if (outputs != null) {
@@ -727,21 +753,23 @@ public final class DshGoRealtimeClient {
                 }
             }
             synchronized (stateLock) {
+                boolean removedActive = false;
                 if (rid.length() > 0) {
-                    activeResponseIds.remove(rid);
+                    removedActive = activeResponseIds.remove(rid);
                     discardedResponseIds.remove(rid);
                     if (rid.equals(currentResponseId)) currentResponseId = "";
-                } else {
+                } else if (!wasDiscarded) {
+                    removedActive = responseInProgress || !activeResponseIds.isEmpty();
                     activeResponseIds.clear();
                     currentResponseId = "";
                 }
-                if (activeResponseIds.isEmpty()) {
+                if (!wasDiscarded && (removedActive || activeResponseIds.isEmpty()) && activeResponseIds.isEmpty()) {
                     responseInProgress = false;
                     responseCreateSentAtMs = 0L;
                     stateLock.notifyAll();
                 }
             }
-            if (lc != null) lc.onResponseDone(rid, status);
+            if (!wasDiscarded && lc != null) lc.onResponseDone(rid, status);
         } else if ("error".equals(type)) {
             JSONObject errObj = msg.optJSONObject("error");
             String errCode = errObj != null ? errObj.optString("code", "") : "";

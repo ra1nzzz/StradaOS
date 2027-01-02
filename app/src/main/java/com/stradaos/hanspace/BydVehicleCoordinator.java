@@ -35,6 +35,9 @@ public final class BydVehicleCoordinator {
             try {
                 BydAutomationEngine.getInstance(c).onSnapshot(c, s);
             } catch (Throwable ignored) { }
+            try {
+                DshGoProactiveHub.getInstance(c).onSnapshot(c, s);
+            } catch (Throwable ignored) { }
         }
     };
 

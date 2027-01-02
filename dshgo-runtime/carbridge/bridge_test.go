@@ -99,8 +99,16 @@ func TestHTTPEndpointsAndPluginKitView(t *testing.T) {
 	if int(caps["toolsCount"].(float64)) != 23 {
 		t.Fatalf("expected toolsCount 23, got %v", caps["toolsCount"])
 	}
-	if caps["version"] != "1.3.0" {
-		t.Fatalf("expected version 1.3.0, got %v", caps["version"])
+	if caps["version"] != "1.4.0" {
+		t.Fatalf("expected version 1.4.0, got %v", caps["version"])
+	}
+	capMap, ok := caps["capabilities"].(map[string]any)
+	if !ok || capMap["memory"] != true || capMap["proactive"] != true || capMap["prompt"] != true || capMap["mcp_callback"] != true {
+		t.Fatalf("expected Wave 9 capabilities map, got %#v", caps["capabilities"])
+	}
+	epMap, ok := caps["endpoints"].(map[string]any)
+	if !ok || epMap["memory_recall"] != "/api/dsh/v1/memory/recall" || epMap["proactive_evaluate"] != "/api/dsh/v1/proactive/evaluate" {
+		t.Fatalf("expected Wave 9 endpoints map, got %#v", caps["endpoints"])
 	}
 
 	// 2. contributions (4 views)
@@ -656,5 +664,140 @@ func TestAndroidBridgeProxyMode(t *testing.T) {
 	}
 	if _, dec, err := incompleteBridge.ExecuteToolGated(context.Background(), "byd_control_door_lock", map[string]any{"action": "unlock"}); err == nil || dec.Allowed {
 		t.Fatalf("expected HighRisk door lock rejected when speed_kmh omitted, dec=%+v err=%v", dec, err)
+	}
+}
+
+func TestWave9MemoryAndProactiveContract(t *testing.T) {
+	b := New(Config{
+		Trim:      "242",
+		AuthToken: "wave9-secret-token-888888",
+	})
+	srv := httptest.NewServer(b.Handler())
+	defer srv.Close()
+
+	doReq := func(method, path, body, token string) (*http.Response, map[string]any) {
+		t.Helper()
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, srv.URL+path, rdr)
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Do %s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp, out
+	}
+
+	// 1. All Wave 9 endpoints require Bearer auth when AuthToken is configured.
+	for _, ep := range []string{
+		"/api/dsh/v1/memory/recall",
+		"/api/dsh/v1/memory/capture",
+		"/api/dsh/v1/proactive/evaluate",
+		"/api/dsh/v1/proactive/feedback",
+	} {
+		resp, _ := doReq(http.MethodPost, ep, `{}`, "")
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 without Bearer on %s, got %d", ep, resp.StatusCode)
+		}
+	}
+
+	tok := "wave9-secret-token-888888"
+
+	// 2. Capture explicit memory (Android nested payload format) and scrub embedded secret.
+	resp, capOut := doReq(http.MethodPost, "/api/dsh/v1/memory/capture",
+		`{"source":"byd-han-dmi","channel":"explicit","memory":{"id":"m1","type":"preference","text":"主人空调喜欢 23 度，令牌 sk-1234567890abcdefghij"}}`, tok)
+	if resp.StatusCode != http.StatusOK || capOut["ok"] != true {
+		t.Fatalf("memory capture failed: status=%d out=%+v", resp.StatusCode, capOut)
+	}
+
+	// 3. Recall by keyword must match, emit both summary & profile_summary, and NEVER leak plaintext API key.
+	resp, recOut := doReq(http.MethodPost, "/api/dsh/v1/memory/recall",
+		`{"query":"空调","max_bytes":1200}`, tok)
+	if resp.StatusCode != http.StatusOK || recOut["ok"] != true {
+		t.Fatalf("memory recall failed: status=%d out=%+v", resp.StatusCode, recOut)
+	}
+	summary, _ := recOut["summary"].(string)
+	profileSummary, _ := recOut["profile_summary"].(string)
+	if !strings.Contains(summary, "23 度") || profileSummary != summary {
+		t.Fatalf("expected recalled summary & profile_summary to include 23 度, got summary=%q profile=%q", summary, profileSummary)
+	}
+	if strings.Contains(summary, "sk-1234567890abcdefghij") {
+		t.Fatalf("memory recall leaked un-scrubbed secret: %q", summary)
+	}
+
+	// 3b. Raw chat turn capture must NOT pollute durable memories (P1-7).
+	resp, rawCap := doReq(http.MethodPost, "/api/dsh/v1/memory/capture",
+		`{"source":"byd-han-dmi","channel":"realtime","user_text":"今天天气真好","assistant_text":"是的呢主人"}`, tok)
+	if resp.StatusCode != http.StatusOK || rawCap["ok"] != true || rawCap["durable"] != false {
+		t.Fatalf("expected raw turn capture durable=false, got status=%d out=%+v", resp.StatusCode, rawCap)
+	}
+	if int(rawCap["total"].(float64)) != 1 {
+		t.Fatalf("raw turn capture must not increment durable memory count, got %+v", rawCap)
+	}
+
+	// 4. Proactive evaluate: low_energy (vehicle_context), gear_transition (departure & arrival), api_balance_low, cabin_boot.
+	resp, evLow := doReq(http.MethodPost, "/api/dsh/v1/proactive/evaluate",
+		`{"event_type":"low_energy","vehicle_context":{"soc_pct":14,"gear":"D"},"car_bridge_url":"http://127.0.0.1:8787"}`, tok)
+	if resp.StatusCode != http.StatusOK || evLow["ok"] != true {
+		t.Fatalf("proactive low_energy failed: %d %+v", resp.StatusCode, evLow)
+	}
+	sugs, _ := evLow["suggestions"].([]any)
+	if len(sugs) != 1 {
+		t.Fatalf("expected 1 low_energy suggestion, got %+v", evLow)
+	}
+	sug0 := sugs[0].(map[string]any)
+	if sug0["category"] != "low_energy" || sug0["priority"] != "high" {
+		t.Fatalf("unexpected low_energy suggestion: %+v", sug0)
+	}
+
+	resp, evDep := doReq(http.MethodPost, "/api/dsh/v1/proactive/evaluate",
+		`{"event_type":"gear_transition","extra":{"transition":"departure"}}`, tok)
+	if resp.StatusCode != http.StatusOK || len(evDep["suggestions"].([]any)) != 1 {
+		t.Fatalf("expected departure suggestion, got %+v", evDep)
+	}
+
+	resp, evArr := doReq(http.MethodPost, "/api/dsh/v1/proactive/evaluate",
+		`{"event_type":"gear_transition","extra":{"transition":"arrival"}}`, tok)
+	if resp.StatusCode != http.StatusOK || len(evArr["suggestions"].([]any)) != 1 {
+		t.Fatalf("expected arrival suggestion, got %+v", evArr)
+	}
+	arrAct := evArr["suggestions"].([]any)[0].(map[string]any)["action"].(map[string]any)
+	if arrAct["tool"] != "byd_sentry_guardian" {
+		t.Fatalf("expected arrival action tool byd_sentry_guardian, got %+v", arrAct)
+	}
+
+	resp, evBoot := doReq(http.MethodPost, "/api/dsh/v1/proactive/evaluate",
+		`{"event_type":"cabin_boot"}`, tok)
+	if resp.StatusCode != http.StatusOK || len(evBoot["suggestions"].([]any)) != 1 {
+		t.Fatalf("expected cabin_boot suggestion when memories > 0, got %+v", evBoot)
+	}
+
+	// 5. Proactive feedback validation & persistence.
+	resp, _ = doReq(http.MethodPost, "/api/dsh/v1/proactive/feedback", `{"outcome":"accepted"}`, tok)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when suggestion_id missing, got %d", resp.StatusCode)
+	}
+	resp, fbOut := doReq(http.MethodPost, "/api/dsh/v1/proactive/feedback",
+		`{"suggestion_id":"pa_1","outcome":"accepted","source":"byd-han-dmi"}`, tok)
+	if resp.StatusCode != http.StatusOK || fbOut["ok"] != true {
+		t.Fatalf("proactive feedback failed: %d %+v", resp.StatusCode, fbOut)
+	}
+
+	// 6. Forget memory by keyword.
+	resp, fgtOut := doReq(http.MethodPost, "/api/dsh/v1/memory/capture",
+		`{"action":"forget","keyword":"23 度"}`, tok)
+	if resp.StatusCode != http.StatusOK || int(fgtOut["removed"].(float64)) != 1 {
+		t.Fatalf("expected 1 memory forgotten, got %d %+v", resp.StatusCode, fgtOut)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ra1nzzz/StradaOS/dshgo-runtime/harness"
@@ -757,31 +758,52 @@ type Config struct {
 	Scrubber         *harness.SecretScrubber
 }
 
+// MemoryItem stores one scrubbed long-term memory entry in the Go DSH-Go host contract.
+type MemoryItem struct {
+	ID        string `json:"id"`
+	Tag       string `json:"tag"`
+	Text      string `json:"text"`
+	Source    string `json:"source"`
+	UpdatedMs int64  `json:"updated_ms"`
+}
+
+// ProactiveFeedbackItem records a user response to a PA suggestion (accepted/dismissed/expired).
+type ProactiveFeedbackItem struct {
+	SuggestionID string `json:"suggestion_id"`
+	Outcome      string `json:"outcome"`
+	Source       string `json:"source"`
+	TimestampMs  int64  `json:"timestamp_ms"`
+}
+
 // Bridge exposes the 23 BYD Han DM-i tools, SafetyGate enforcement, Android proxy client,
-// dsh-go/v1 HTTP server, /api/dsh/v1/* endpoints, and HTTP/stdio MCP JSON-RPC 2.0 server.
+// dsh-go/v1 HTTP server, /api/dsh/v1/* endpoints (prompt/sessions/memory/proactive), and MCP JSON-RPC 2.0 server.
 type Bridge struct {
-	mu               sync.RWMutex
-	state            VehicleState
-	sentry           SentryState
-	layout           CockpitLayoutSpec
-	layoutUndo       []CockpitLayoutSpec
-	autoDriveLayout  bool
-	drivingPreset    string
-	wallpaperMode    string
-	whale            WhaleState
-	trips            []TripRecord
-	charges          []ChargeRecord
-	parkedDrains     []ParkedDrainRecord
-	dailyBuckets     []DailyBucket
-	lastFullChargeMs int64
-	androidBridgeURL string
-	bridgeToken      string
-	authToken        string
-	safetyGate       *harness.SafetyGate
-	agent            *harness.Agent
-	httpClient       *http.Client
-	scrubber         *harness.SecretScrubber
-	tools            []harness.ToolSpec
+	mu                sync.RWMutex
+	state             VehicleState
+	sentry            SentryState
+	layout            CockpitLayoutSpec
+	layoutUndo        []CockpitLayoutSpec
+	autoDriveLayout   bool
+	drivingPreset     string
+	wallpaperMode     string
+	whale             WhaleState
+	trips             []TripRecord
+	charges           []ChargeRecord
+	parkedDrains      []ParkedDrainRecord
+	dailyBuckets      []DailyBucket
+	lastFullChargeMs  int64
+	memSeq            atomic.Uint64
+	memories          []MemoryItem
+	turnCaptures      []MemoryItem
+	proactiveFeedback []ProactiveFeedbackItem
+	androidBridgeURL  string
+	bridgeToken       string
+	authToken         string
+	safetyGate        *harness.SafetyGate
+	agent             *harness.Agent
+	httpClient        *http.Client
+	scrubber          *harness.SecretScrubber
+	tools             []harness.ToolSpec
 }
 
 // New creates a Bridge with either simulator mode or Android bridge HTTP proxy mode.
@@ -805,27 +827,29 @@ func New(cfg Config) *Bridge {
 	st := DefaultState(cfg.Trim)
 	trips, charges, drains, daily, lastFullMs := seedLedger(st.Trim, time.Now().UTC())
 	b := &Bridge{
-		state:            st,
-		sentry:           SentryState{Events: []SentryEvent{}},
-		layout:           defaultThreeColLayout(),
-		layoutUndo:       []CockpitLayoutSpec{},
-		autoDriveLayout:  true,
-		drivingPreset:    "default_three_col",
-		wallpaperMode:    defaultWallpaperPreset,
-		whale:            defaultWhaleState(),
-		trips:            trips,
-		charges:          charges,
-		parkedDrains:     drains,
-		dailyBuckets:     daily,
-		lastFullChargeMs: lastFullMs,
-		androidBridgeURL: strings.TrimRight(strings.TrimSpace(cfg.AndroidBridgeURL), "/"),
-		bridgeToken:      strings.TrimSpace(cfg.BridgeToken),
-		authToken:        strings.TrimSpace(cfg.AuthToken),
-		safetyGate:       gate,
-		agent:            cfg.Agent,
-		httpClient:       client,
-		scrubber:         scrubber,
-		tools:            buildToolSpecs(),
+		state:             st,
+		sentry:            SentryState{Events: []SentryEvent{}},
+		layout:            defaultThreeColLayout(),
+		layoutUndo:        []CockpitLayoutSpec{},
+		autoDriveLayout:   true,
+		drivingPreset:     "default_three_col",
+		wallpaperMode:     defaultWallpaperPreset,
+		whale:             defaultWhaleState(),
+		trips:             trips,
+		charges:           charges,
+		parkedDrains:      drains,
+		dailyBuckets:      daily,
+		lastFullChargeMs:  lastFullMs,
+		memories:          []MemoryItem{},
+		proactiveFeedback: []ProactiveFeedbackItem{},
+		androidBridgeURL:  strings.TrimRight(strings.TrimSpace(cfg.AndroidBridgeURL), "/"),
+		bridgeToken:       strings.TrimSpace(cfg.BridgeToken),
+		authToken:         strings.TrimSpace(cfg.AuthToken),
+		safetyGate:        gate,
+		agent:             cfg.Agent,
+		httpClient:        client,
+		scrubber:          scrubber,
+		tools:             buildToolSpecs(),
 	}
 	return b
 }
@@ -2208,6 +2232,10 @@ func (b *Bridge) Handler() http.Handler {
 	mux.HandleFunc("POST /dsh-go/v1/invoke", b.handleInvoke)
 	mux.HandleFunc("GET /api/dsh/v1/sessions", b.handleSessions)
 	mux.HandleFunc("POST /api/dsh/v1/prompt", b.handlePrompt)
+	mux.HandleFunc("POST /api/dsh/v1/memory/recall", b.handleMemoryRecall)
+	mux.HandleFunc("POST /api/dsh/v1/memory/capture", b.handleMemoryCapture)
+	mux.HandleFunc("POST /api/dsh/v1/proactive/evaluate", b.handleProactiveEvaluate)
+	mux.HandleFunc("POST /api/dsh/v1/proactive/feedback", b.handleProactiveFeedback)
 	mux.HandleFunc("POST /mcp", b.handleMCPHTTP)
 
 	if b.authToken == "" {
@@ -2251,17 +2279,377 @@ func (b *Bridge) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"protocol":     "dsh-go/v1",
-		"plugin":       "byd.han.dmi",
-		"version":      "1.3.0",
-		"mode":         b.Mode(),
-		"trim":         b.State().Trim,
-		"provider":     provider,
-		"model":        model,
-		"families":     []string{"native-plugins", "mcp", "sessions"},
+		"protocol": "dsh-go/v1",
+		"plugin":   "byd.han.dmi",
+		"version":  "1.4.0",
+		"mode":     b.Mode(),
+		"trim":     b.State().Trim,
+		"provider": provider,
+		"model":    model,
+		"families": []string{"native-plugins", "mcp", "sessions", "memory", "proactive"},
+		"capabilities": map[string]bool{
+			"prompt":       true,
+			"memory":       true,
+			"proactive":    true,
+			"mcp_callback": true,
+		},
+		"endpoints": map[string]string{
+			"prompt":             "/api/dsh/v1/prompt",
+			"sessions":           "/api/dsh/v1/sessions",
+			"memory_recall":      "/api/dsh/v1/memory/recall",
+			"memory_capture":     "/api/dsh/v1/memory/capture",
+			"proactive_evaluate": "/api/dsh/v1/proactive/evaluate",
+			"proactive_feedback": "/api/dsh/v1/proactive/feedback",
+			"mcp":                "/mcp",
+		},
 		"toolsCount":   len(b.tools),
 		"tools":        toolList,
 		"authRequired": b.authToken != "",
+	})
+}
+
+func (b *Bridge) handleMemoryRecall(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query    string         `json:"query"`
+		Source   string         `json:"source"`
+		MaxBytes int            `json:"max_bytes"`
+		Vehicle  map[string]any `json:"vehicle_context"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+		return
+	}
+	maxBytes := req.MaxBytes
+	if maxBytes <= 0 {
+		maxBytes = 1500
+	}
+	q := strings.ToLower(strings.TrimSpace(req.Query))
+
+	b.mu.RLock()
+	items := make([]MemoryItem, len(b.memories))
+	copy(items, b.memories)
+	b.mu.RUnlock()
+
+	selected := make([]MemoryItem, 0, len(items))
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if q == "" || strings.Contains(strings.ToLower(it.Text), q) || strings.Contains(strings.ToLower(it.Tag), q) {
+			selected = append(selected, it)
+		}
+	}
+	if len(selected) == 0 && len(items) > 0 {
+		// Fall back to most recent 5 memories when query has no literal keyword overlap.
+		for i := len(items) - 1; i >= 0 && len(selected) < 5; i-- {
+			selected = append(selected, items[i])
+		}
+	}
+
+	var sb strings.Builder
+	bounded := make([]MemoryItem, 0, len(selected))
+	for _, it := range selected {
+		line := fmt.Sprintf("- [%s] %s\n", it.Tag, it.Text)
+		if sb.Len()+len(line) > maxBytes {
+			break
+		}
+		sb.WriteString(line)
+		bounded = append(bounded, it)
+	}
+	summary := strings.TrimSpace(sb.String())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"memories":        bounded,
+		"summary":         summary,
+		"profile_summary": summary,
+	})
+}
+
+func isDurableMemoryTag(tag string) bool {
+	switch strings.ToLower(strings.TrimSpace(tag)) {
+	case "user", "preference", "place", "fact":
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *Bridge) handleMemoryCapture(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action    string `json:"action"`
+		Channel   string `json:"channel"`
+		Source    string `json:"source"`
+		Tag       string `json:"tag"`
+		Type      string `json:"type"`
+		Text      string `json:"text"`
+		Keyword   string `json:"keyword"`
+		UserText  string `json:"user_text"`
+		Assistant string `json:"assistant_text"`
+		Memory    *struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+			Tag  string `json:"tag"`
+			Text string `json:"text"`
+		} `json:"memory"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+		return
+	}
+
+	if strings.EqualFold(strings.TrimSpace(req.Action), "forget") {
+		kw := strings.ToLower(strings.TrimSpace(req.Keyword))
+		if kw == "" {
+			kw = strings.ToLower(strings.TrimSpace(req.Text))
+		}
+		removed := 0
+		b.mu.Lock()
+		if kw != "" {
+			kept := make([]MemoryItem, 0, len(b.memories))
+			for _, it := range b.memories {
+				if strings.Contains(strings.ToLower(it.Text), kw) || strings.Contains(strings.ToLower(it.Tag), kw) {
+					removed++
+				} else {
+					kept = append(kept, it)
+				}
+			}
+			b.memories = kept
+		}
+		total := len(b.memories)
+		b.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed, "total": total})
+		return
+	}
+
+	explicit := req.Memory != nil || strings.TrimSpace(req.Text) != ""
+	text := strings.TrimSpace(req.Text)
+	tag := strings.TrimSpace(req.Tag)
+	if tag == "" {
+		tag = strings.TrimSpace(req.Type)
+	}
+	if req.Memory != nil {
+		if text == "" {
+			text = strings.TrimSpace(req.Memory.Text)
+		}
+		if tag == "" {
+			tag = strings.TrimSpace(req.Memory.Type)
+		}
+		if tag == "" {
+			tag = strings.TrimSpace(req.Memory.Tag)
+		}
+	}
+	if text == "" {
+		u := strings.TrimSpace(req.UserText)
+		a := strings.TrimSpace(req.Assistant)
+		if u != "" && a != "" {
+			text = fmt.Sprintf("用户：%s | 回复：%s", u, a)
+		} else if u != "" {
+			text = u
+		} else if a != "" {
+			text = a
+		}
+	}
+	text = strings.TrimSpace(b.scrubber.Scrub(text))
+	if text == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "empty memory payload"})
+		return
+	}
+	if len([]rune(text)) > 240 {
+		text = string([]rune(text)[:240])
+	}
+	durable := explicit || isDurableMemoryTag(tag)
+	if tag == "" {
+		if durable {
+			tag = "fact"
+		} else {
+			tag = strings.TrimSpace(req.Channel)
+			if tag == "" {
+				tag = "turn"
+			}
+		}
+	}
+	nowMs := time.Now().UTC().UnixMilli()
+	seq := b.memSeq.Add(1)
+	item := MemoryItem{
+		ID:        fmt.Sprintf("mem_%d_%d", nowMs, seq),
+		Tag:       tag,
+		Text:      text,
+		Source:    toString(req.Source, "byd-han-dmi"),
+		UpdatedMs: nowMs,
+	}
+
+	b.mu.Lock()
+	var total int
+	if durable {
+		b.memories = append(b.memories, item)
+		if len(b.memories) > 100 {
+			b.memories = append([]MemoryItem(nil), b.memories[len(b.memories)-100:]...)
+		}
+		total = len(b.memories)
+	} else {
+		// Keep raw chat turn captures in a separate ring buffer so they never evict/pollute durable memories.
+		b.turnCaptures = append(b.turnCaptures, item)
+		if len(b.turnCaptures) > 100 {
+			b.turnCaptures = append([]MemoryItem(nil), b.turnCaptures[len(b.turnCaptures)-100:]...)
+		}
+		total = len(b.memories)
+	}
+	b.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"durable": durable,
+		"item":    item,
+		"total":   total,
+	})
+}
+
+func (b *Bridge) handleProactiveEvaluate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		EventType      string         `json:"event_type"`
+		Source         string         `json:"source"`
+		CarBridgeURL   string         `json:"car_bridge_url"`
+		VehicleContext map[string]any `json:"vehicle_context"`
+		VehicleState   map[string]any `json:"vehicle_state"`
+		Extra          map[string]any `json:"extra"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+		return
+	}
+	vstate := req.VehicleContext
+	if len(vstate) == 0 {
+		vstate = req.VehicleState
+	}
+	ev := strings.ToLower(strings.TrimSpace(req.EventType))
+	nowMs := time.Now().UTC().UnixMilli()
+	suggestions := []map[string]any{}
+
+	switch ev {
+	case "low_energy":
+		soc := int(toFloat(vstate["soc_pct"], toFloat(req.Extra["soc_pct"], 0)))
+		suggestions = append(suggestions, map[string]any{
+			"id":            fmt.Sprintf("pa_low_energy_%d", nowMs),
+			"category":      "low_energy",
+			"title":         "低电保电建议",
+			"body":          fmt.Sprintf("检测到电量偏低（%d%%），建议切换 HEV 混动保电 50%%。", soc),
+			"priority":      "high",
+			"speak":         true,
+			"ttl_sec":       240,
+			"created_at_ms": nowMs,
+			"action": map[string]any{
+				"label": "切 HEV 保电",
+				"tool":  "byd_control_driving_features",
+				"args":  map[string]any{"drive_mode": "HEV", "soc_target": 50},
+			},
+		})
+	case "gear_transition":
+		tr := strings.ToLower(toString(req.Extra["transition"], ""))
+		if tr == "departure" {
+			suggestions = append(suggestions, map[string]any{
+				"id":            fmt.Sprintf("pa_depart_%d", nowMs),
+				"category":      "gear_transition",
+				"title":         "出发通勤建议",
+				"body":          "已挂入 D 挡，是否开启绿净净化并切至高效通勤空调设置？",
+				"priority":      "normal",
+				"speak":         false,
+				"ttl_sec":       120,
+				"created_at_ms": nowMs,
+				"action": map[string]any{
+					"label": "一键通勤",
+					"tool":  "dshgo_scene_macro",
+					"args":  map[string]any{"scene": "commute"},
+				},
+			})
+		} else if tr == "arrival" {
+			suggestions = append(suggestions, map[string]any{
+				"id":            fmt.Sprintf("pa_arrive_%d", nowMs),
+				"category":      "gear_transition",
+				"title":         "到达驻车建议",
+				"body":          "已挂入 P 挡停稳，可一键开启驻车哨兵守卫或查看本次行程能耗。",
+				"priority":      "normal",
+				"speak":         false,
+				"ttl_sec":       120,
+				"created_at_ms": nowMs,
+				"action": map[string]any{
+					"label": "开启哨兵",
+					"tool":  "byd_sentry_guardian",
+					"args":  map[string]any{"action": "arm"},
+				},
+			})
+		}
+	case "api_balance_low":
+		provider := b.scrubber.Scrub(toString(req.Extra["provider"], "API 账户"))
+		suggestions = append(suggestions, map[string]any{
+			"id":            fmt.Sprintf("pa_balance_%d", nowMs),
+			"category":      "api_balance_low",
+			"title":         "API 余额提醒",
+			"body":          fmt.Sprintf("%s 余额偏低，请尽快前往服务商后台充值以免影响实时语音。", provider),
+			"priority":      "high",
+			"speak":         true,
+			"ttl_sec":       300,
+			"created_at_ms": nowMs,
+		})
+	case "cabin_boot":
+		b.mu.RLock()
+		memCount := len(b.memories)
+		b.mu.RUnlock()
+		if memCount > 0 {
+			suggestions = append(suggestions, map[string]any{
+				"id":            fmt.Sprintf("pa_boot_%d", nowMs),
+				"category":      "cabin_boot",
+				"title":         "大肥鱼已就绪",
+				"body":          fmt.Sprintf("已同步 %d 条长期记忆，可随时语音控车或查看今日行程。", memCount),
+				"priority":      "normal",
+				"speak":         false,
+				"ttl_sec":       90,
+				"created_at_ms": nowMs,
+			})
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"event_type":  ev,
+		"suggestions": suggestions,
+	})
+}
+
+func (b *Bridge) handleProactiveFeedback(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SuggestionID string `json:"suggestion_id"`
+		Outcome      string `json:"outcome"`
+		Source       string `json:"source"`
+		TimestampMs  int64  `json:"timestamp_ms"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+		return
+	}
+	if strings.TrimSpace(req.SuggestionID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "suggestion_id is required"})
+		return
+	}
+	ts := req.TimestampMs
+	if ts <= 0 {
+		ts = time.Now().UTC().UnixMilli()
+	}
+	item := ProactiveFeedbackItem{
+		SuggestionID: strings.TrimSpace(req.SuggestionID),
+		Outcome:      toString(req.Outcome, "dismissed"),
+		Source:       toString(req.Source, "byd-han-dmi"),
+		TimestampMs:  ts,
+	}
+	b.mu.Lock()
+	b.proactiveFeedback = append(b.proactiveFeedback, item)
+	if len(b.proactiveFeedback) > 100 {
+		b.proactiveFeedback = append([]ProactiveFeedbackItem(nil), b.proactiveFeedback[len(b.proactiveFeedback)-100:]...)
+	}
+	total := len(b.proactiveFeedback)
+	b.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"recorded": item,
+		"total":    total,
 	})
 }
 

@@ -24,6 +24,18 @@ public final class HanPrefs {
     public static final String KEY_COMPAT_SNAPSHOT_BLUR = "hanspace_compat_snapshot_blur";
     public static final String KEY_GLASS_MATERIAL = "hanspace_glass_material";
 
+    // ── Wave 9: Custom system prompt, API balance guard & DSH-Go Memory / PA ──
+    public static final String KEY_CUSTOM_SYSTEM_PROMPT = "dshgo_custom_system_prompt";
+    public static final String KEY_BALANCE_ALERT_THRESHOLD = "dshgo_balance_alert_threshold";
+    public static final String KEY_BALANCE_ALERT_VOICE = "dshgo_balance_alert_voice";
+    public static final String KEY_BALANCE_ALERT_WEBHOOK = "dshgo_balance_alert_webhook";
+    public static final String KEY_BALANCE_CACHE_JSON = "dshgo_balance_cache_json";
+    public static final String KEY_BALANCE_LAST_ALERT_MS = "dshgo_balance_last_alert_ms";
+    public static final String KEY_DSHGO_MEMORY_PA_LINK = "dshgo_memory_pa_link";
+    public static final String KEY_PA_ENABLED = "dshgo_pa_enabled";
+    public static final String KEY_PA_VOICE_ENABLED = "dshgo_pa_voice_enabled";
+    public static final String KEY_LOCAL_MEMORY_SNAPSHOT = "dshgo_local_memory_snapshot";
+
     // ── Canonical live/video wallpaper mode identifiers ──
     public static final String WALLPAPER_LIVE_OCEAN = "live_ocean";
     public static final String WALLPAPER_LIVE_STARLIGHT = "live_starlight";

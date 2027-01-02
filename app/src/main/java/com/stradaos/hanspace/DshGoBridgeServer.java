@@ -44,8 +44,12 @@ public final class DshGoBridgeServer {
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 18765;
     public static final String RUNTIME_NAME = "stradaos-dshgo";
-    public static final String RUNTIME_VERSION = "1.3.0";
+    public static final String RUNTIME_VERSION = "1.4.0";
     public static final String VEHICLE_ID = "byd-han-dmi-2022";
+
+    public interface ProactivePushHandler {
+        DshGoProactiveHub.PushResult onProactivePush(JSONObject payload);
+    }
 
     private static final int MAX_HEADER_BYTES = 16384;
     private static final int MAX_BODY_BYTES = 1024 * 1024;
@@ -64,6 +68,8 @@ public final class DshGoBridgeServer {
     private Thread acceptThread;
     private ExecutorService pool;
     private volatile int boundPort;
+    private volatile Context appCtx;
+    private volatile ProactivePushHandler proactivePushHandler;
 
     public DshGoBridgeServer(DshGoRuntime runtime) {
         this(runtime, DEFAULT_HOST, DEFAULT_PORT, "");
@@ -82,6 +88,14 @@ public final class DshGoBridgeServer {
         } else {
             this.bearerToken = "";
         }
+    }
+
+    public void setAppContext(Context ctx) {
+        this.appCtx = ctx != null ? ctx.getApplicationContext() : null;
+    }
+
+    public void setProactivePushHandler(ProactivePushHandler handler) {
+        this.proactivePushHandler = handler;
     }
 
     public static String generateToken() {
@@ -256,7 +270,21 @@ public final class DshGoBridgeServer {
             fam.put("native-plugins");
             fam.put("mcp");
             fam.put("sessions");
+            fam.put("proactive");
             put(o, "families", fam);
+            JSONObject caps = new JSONObject();
+            put(caps, "prompt", true);
+            put(caps, "memory", false);
+            put(caps, "proactive", false);
+            put(caps, "proactive_push", true);
+            put(caps, "mcp_callback", true);
+            put(o, "capabilities", caps);
+            JSONObject eps = new JSONObject();
+            put(eps, "proactive_push", "/v1/proactive/push");
+            put(eps, "prompt", "/api/dsh/v1/prompt");
+            put(eps, "sessions", "/api/dsh/v1/sessions");
+            put(eps, "mcp", "/mcp");
+            put(o, "endpoints", eps);
             put(o, "toolsCount", DshGoVehicleTools.TOOL_NAMES.length);
             writeJson(out, 200, "OK", o);
             return;
@@ -305,12 +333,44 @@ public final class DshGoBridgeServer {
             return;
         }
 
+        if ("POST".equals(m) && ("/v1/proactive/push".equals(p) || "/dsh-go/v1/proactive/push".equals(p))) {
+            handleProactivePush(req.body, out);
+            return;
+        }
+
         if ("POST".equals(m) && "/mcp".equals(p)) {
             handleMcp(req.body, out);
             return;
         }
 
         writeJson(out, 404, "Not Found", errorJson("Unknown endpoint: " + p));
+    }
+
+    private void handleProactivePush(String body, OutputStream out) throws IOException {
+        JSONObject payload;
+        try {
+            payload = (body != null && body.trim().length() > 0) ? new JSONObject(body) : new JSONObject();
+        } catch (JSONException e) {
+            writeJson(out, 400, "Bad Request", errorJson("Invalid JSON body"));
+            return;
+        }
+        ProactivePushHandler custom = this.proactivePushHandler;
+        DshGoProactiveHub.PushResult res;
+        if (custom != null) {
+            res = custom.onProactivePush(payload);
+        } else {
+            res = DshGoProactiveHub.getInstance(appCtx).acceptIncomingPush(appCtx, payload);
+        }
+        JSONObject resp = new JSONObject();
+        boolean accepted = res != null && res.accepted;
+        put(resp, "ok", accepted);
+        put(resp, "accepted", accepted);
+        put(resp, "reason", res != null ? res.reason : "rejected");
+        if (res != null && res.suggestion != null) {
+            put(resp, "suggestion_id", res.suggestion.id);
+            put(resp, "allow_speak", res.allowSpeak);
+        }
+        writeJson(out, accepted ? 200 : 202, accepted ? "OK" : "Accepted", resp);
     }
 
     private JSONObject buildContributions() {
