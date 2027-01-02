@@ -811,22 +811,24 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
 
     public void refreshWallpaperAfterPick() {
         if (released) return;
+        mapBackdrop = false;
+        SharedPreferences.Editor ed = HanPrefs.edit(getContext());
+        if (ed != null) ed.putBoolean(PREF_MAP_BACKDROP, false).apply();
+        syncBackdropVisibility();
         wallpaperView.setMode(HanWallpaperView.loadMode(getContext()));
         wallpaperView.refreshCustomImageIfActive();
-        mapBackdrop = false;
-        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
-            .edit().putBoolean(PREF_MAP_BACKDROP, false).apply();
-        syncBackdropVisibility();
+        glassStage.invalidateBackdrop();
     }
 
     public void applyWallpaperMode(String mode) {
         if (released) return;
         HanWallpaperView.saveMode(getContext(), mode);
-        wallpaperView.setMode(mode);
         mapBackdrop = false;
-        getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
-            .edit().putBoolean(PREF_MAP_BACKDROP, false).apply();
+        SharedPreferences.Editor ed = HanPrefs.edit(getContext());
+        if (ed != null) ed.putBoolean(PREF_MAP_BACKDROP, false).apply();
         syncBackdropVisibility();
+        wallpaperView.setMode(mode);
+        glassStage.invalidateBackdrop();
         Toast.makeText(getContext(), "已切换壁纸：" + HanWallpaperView.modeLabel(mode), Toast.LENGTH_SHORT).show();
     }
 
@@ -1215,8 +1217,19 @@ public class HanSpaceView extends FrameLayout implements CockpitLayoutSpec.Layou
             public void run() {
                 if (released) return;
                 stage.render(spec);
+                String savedWall = HanWallpaperView.loadMode(getContext());
+                boolean hasUserWall = HanWallpaperView.hasUserSavedMode(getContext());
+                boolean isPresetDefaultWall = CockpitLayoutSpec.PRESET_PARKED_LOUNGE.equals(spec.presetId)
+                    || CockpitLayoutSpec.PRESET_CAR_STAGE.equals(spec.presetId);
                 if (spec.theme != null && spec.theme.wallpaperMode != null && spec.theme.wallpaperMode.length() > 0) {
-                    wallpaperView.setMode(spec.theme.wallpaperMode);
+                    if (!hasUserWall) {
+                        wallpaperView.setMode(spec.theme.wallpaperMode);
+                    } else if (!HanWallpaperView.isCustomLocalMode(savedWall)
+                            && !isPresetDefaultWall
+                            && !spec.theme.wallpaperMode.equals(savedWall)) {
+                        HanWallpaperView.saveMode(getContext(), spec.theme.wallpaperMode);
+                        wallpaperView.setMode(spec.theme.wallpaperMode);
+                    }
                 }
                 syncBackdropVisibility();
                 syncFloatingNavHudVisibility();

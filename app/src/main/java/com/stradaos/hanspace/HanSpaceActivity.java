@@ -2,6 +2,7 @@ package com.stradaos.hanspace;
 
 import android.app.Activity;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -11,8 +12,10 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -20,9 +23,12 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -30,16 +36,23 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * HanSpace 4.0 — Dedicated BYD Han DM-i (DiLink 4.0) Flagship Cockpit Activity (DEC-01).
@@ -468,24 +481,30 @@ public class HanSpaceActivity extends Activity {
                 ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
                 if (matches != null && !matches.isEmpty()) dshGoPanel.onVoiceResult(matches.get(0));
             }
-        } else if (req == REQ_WALL_VIDEO && data.getData() != null) {
-            Uri uri = data.getData();
+        } else if (req == REQ_WALL_VIDEO) {
+            final Uri uri = extractPickedUri(data);
+            if (uri == null) {
+                toast("未获取到视频文件，请重试");
+                return;
+            }
             if (SDK >= 19) {
                 try {
                     getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Throwable ignored) { }
             }
-            HanWallpaperView.saveVideoUri(this, uri.toString());
-            HanWallpaperView.saveMode(this, HanWallpaperView.MODE_VIDEO);
-            if (hanSpaceView != null) hanSpaceView.refreshWallpaperAfterPick();
-            toast("已应用本地静音循环视频壁纸");
-        } else if (req == REQ_WALL_IMAGE && data.getData() != null) {
-            final Uri uri = data.getData();
+            importVideoWallpaperAsync(uri);
+        } else if (req == REQ_WALL_IMAGE) {
+            final Uri uri = extractPickedUri(data);
+            if (uri == null) {
+                toast("未获取到图片文件，请重试");
+                return;
+            }
             saveOwnWallpaperAsync(new CarPhoto.Opener() {
                 public InputStream open() throws Exception { return getContentResolver().openInputStream(uri); }
             });
-        } else if (req == REQ_AVATAR_IMAGE && data.getData() != null) {
-            final Uri uri = data.getData();
+        } else if (req == REQ_AVATAR_IMAGE) {
+            final Uri uri = extractPickedUri(data);
+            if (uri == null) return;
             saveCustomAvatarAsync(new CarPhoto.Opener() {
                 public InputStream open() throws Exception { return getContentResolver().openInputStream(uri); }
             });
@@ -670,8 +689,8 @@ public class HanSpaceActivity extends Activity {
                 startByd();
                 if (hanSpaceView != null) hanSpaceView.refreshAll();
             }
-            public void onPickCustomWallpaperImage() { pickImage(REQ_WALL_IMAGE, "选择本地图片壁纸"); }
-            public void onPickCustomWallpaperVideo() { pickVideo(); }
+            public void onPickCustomWallpaperImage() { openLocalImageWallpaperSheet(); }
+            public void onPickCustomWallpaperVideo() { openLocalVideoWallpaperSheet(); }
             public void onPickCustomAvatarImage() { pickImage(REQ_AVATAR_IMAGE, "选择大肥鱼自定义形象图片"); }
             public void onScreenControl(String action, int value, String orientation) {
                 handleScreenControl(action, value, orientation);
@@ -1314,20 +1333,36 @@ public class HanSpaceActivity extends Activity {
 
     // ───────────────────────── Pickers, Screen Control & System Actions ─────────────────────────
 
+    private Uri extractPickedUri(Intent data) {
+        if (data == null) return null;
+        Uri u = data.getData();
+        if (u != null) return u;
+        if (SDK >= 16) {
+            try {
+                ClipData cd = data.getClipData();
+                if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0) != null) {
+                    return cd.getItemAt(0).getUri();
+                }
+            } catch (Throwable ignored) { }
+        }
+        return null;
+    }
+
     private void pickImage(int reqCode, String title) {
         try {
-            Intent i = null;
             if (SDK >= 19) {
                 Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 doc.addCategory(Intent.CATEGORY_OPENABLE);
                 doc.setType("image/*");
-                if (doc.resolveActivity(getPackageManager()) != null) i = doc;
+                doc.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (doc.resolveActivity(getPackageManager()) != null) {
+                    startActivityForResult(doc, reqCode);
+                    return;
+                }
             }
-            if (i == null) {
-                i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("image/*");
-            }
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
             startActivityForResult(Intent.createChooser(i, title), reqCode);
         } catch (Throwable e) {
             toast("无法打开图片选择器");
@@ -1336,23 +1371,514 @@ public class HanSpaceActivity extends Activity {
 
     private void pickVideo() {
         try {
-            Intent i = null;
             if (SDK >= 19) {
                 Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 doc.addCategory(Intent.CATEGORY_OPENABLE);
                 doc.setType("video/*");
                 doc.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                if (doc.resolveActivity(getPackageManager()) != null) i = doc;
+                if (doc.resolveActivity(getPackageManager()) != null) {
+                    startActivityForResult(doc, REQ_WALL_VIDEO);
+                    return;
+                }
             }
-            if (i == null) {
-                i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("video/*");
-            }
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("video/*");
             startActivityForResult(Intent.createChooser(i, "选择本地视频壁纸"), REQ_WALL_VIDEO);
         } catch (Throwable e) {
             toast("无法打开视频选择器");
         }
+    }
+
+    private static final class LocalMediaItem {
+        final String path;
+        final String name;
+        final int width;
+        final int height;
+        final long sizeBytes;
+        final int priority;
+
+        LocalMediaItem(String path, String name, int width, int height, long sizeBytes, int priority) {
+            this.path = path;
+            this.name = name;
+            this.width = width;
+            this.height = height;
+            this.sizeBytes = sizeBytes;
+            this.priority = priority;
+        }
+    }
+
+    private void openLocalVideoWallpaperSheet() {
+        final HanModalSheet sheet = new HanModalSheet(
+            this, "选择本地视频壁纸", "实时帧预览 · 点选车机本地 MP4/MOV 作为静音循环动态壁纸", lightMode, 0.78f, 0.84f);
+        final LinearLayout listWrap = new LinearLayout(this);
+        listWrap.setOrientation(LinearLayout.VERTICAL);
+        listWrap.addView(HanModalSheet.tv(this, "正在扫描车机本地视频…", 13f,
+            HanDesignTokens.textSecondary(lightMode), false));
+        sheet.addSection(listWrap, 0);
+
+        TextView sysBtn = HanModalSheet.pill(this, "从系统文件管理器选择…",
+            HanDesignTokens.surfaceControl(lightMode), HanDesignTokens.textPrimary(lightMode), 13.5f);
+        sysBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                sheet.dismiss();
+                pickVideo();
+            }
+        });
+        sysBtn.setMinimumHeight(sheet.px(46));
+        sheet.addSection(sysBtn, 12);
+        sheet.show();
+
+        final String curPath = HanWallpaperView.loadVideoUri(this);
+        final boolean curIsVideo = HanWallpaperView.MODE_VIDEO.equals(HanWallpaperView.loadMode(this));
+        new Thread(new Runnable() {
+            public void run() {
+                final List<LocalMediaItem> items = scanLocalVideos();
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (!sheet.isShowing()) return;
+                        listWrap.removeAllViews();
+                        if (items.isEmpty()) {
+                            listWrap.addView(HanModalSheet.tv(HanSpaceActivity.this,
+                                "未扫描到可读本地视频（可将 MP4 放入 /sdcard/Download/HanWallpapers，或点击下方系统文件管理器选择）",
+                                12.5f, HanDesignTokens.textSecondary(lightMode), false));
+                            return;
+                        }
+                        renderLocalMediaGallery(sheet, listWrap, items, true, curIsVideo ? curPath : "");
+                    }
+                });
+            }
+        }, "HanScanVideos").start();
+    }
+
+    private void openLocalImageWallpaperSheet() {
+        final HanModalSheet sheet = new HanModalSheet(
+            this, "选择本地图片壁纸", "高清缩略图预览 · 点选车机本地图片一键设为壁纸", lightMode, 0.78f, 0.84f);
+        final LinearLayout listWrap = new LinearLayout(this);
+        listWrap.setOrientation(LinearLayout.VERTICAL);
+        listWrap.addView(HanModalSheet.tv(this, "正在扫描车机本地图片…", 13f,
+            HanDesignTokens.textSecondary(lightMode), false));
+        sheet.addSection(listWrap, 0);
+
+        TextView sysBtn = HanModalSheet.pill(this, "从系统文件管理器选择…",
+            HanDesignTokens.surfaceControl(lightMode), HanDesignTokens.textPrimary(lightMode), 13.5f);
+        sysBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                sheet.dismiss();
+                pickImage(REQ_WALL_IMAGE, "选择本地图片壁纸");
+            }
+        });
+        sysBtn.setMinimumHeight(sheet.px(46));
+        sheet.addSection(sysBtn, 12);
+        sheet.show();
+
+        new Thread(new Runnable() {
+            public void run() {
+                final List<LocalMediaItem> items = scanLocalImages();
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (!sheet.isShowing()) return;
+                        listWrap.removeAllViews();
+                        if (items.isEmpty()) {
+                            listWrap.addView(HanModalSheet.tv(HanSpaceActivity.this,
+                                "未扫描到可读本地图片，请点击下方「从系统文件管理器选择…」导入",
+                                12.5f, HanDesignTokens.textSecondary(lightMode), false));
+                            return;
+                        }
+                        renderLocalMediaGallery(sheet, listWrap, items, false, "");
+                    }
+                });
+            }
+        }, "HanScanImages").start();
+    }
+
+    private void renderLocalMediaGallery(final HanModalSheet sheet, LinearLayout container,
+                                         List<LocalMediaItem> items, final boolean isVideo,
+                                         String activePath) {
+        final int limit = Math.min(items.size(), 24);
+        final ImageView[] thumbTargets = new ImageView[limit];
+        final String[] thumbPaths = new String[limit];
+        int cols = 2;
+
+        for (int i = 0; i < limit; i += cols) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int j = 0; j < cols; j++) {
+                int idx = i + j;
+                if (idx >= limit) {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+                    continue;
+                }
+                final LocalMediaItem it = items.get(idx);
+                boolean active = activePath != null && activePath.length() > 0 && it.path.equals(activePath);
+
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(sheet.px(8), sheet.px(8), sheet.px(8), sheet.px(10));
+                int bg = active
+                    ? HanDesignTokens.withAlpha(HanDesignTokens.ACCENT_PRIMARY, lightMode ? 0.16f : 0.24f)
+                    : HanDesignTokens.surfaceControl(lightMode);
+                int stroke = active ? HanDesignTokens.ACCENT_PRIMARY : HanDesignTokens.hairline(lightMode);
+                card.setBackground(HanModalSheet.roundBg(this, bg, 16, stroke));
+
+                // 16:9 visual preview frame
+                FrameLayout thumbBox = new FrameLayout(this);
+                GradientDrawable placeholder = HanWallpaperView.buildLivePreviewGradient(
+                    isVideo ? HanWallpaperView.MODE_LIVE_RAIN_NEON : HanWallpaperView.MODE_LIVE_OCEAN, false, lightMode);
+                placeholder.setCornerRadius(sheet.px(11));
+                thumbBox.setBackground(placeholder);
+                HanWallpaperView.clipRounded(thumbBox, sheet.px(11));
+
+                ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumbBox.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+                thumbTargets[idx] = iv;
+                thumbPaths[idx] = it.path;
+
+                View scrim = new View(this);
+                scrim.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x26000000, 0x00000000, 0x80040A18}));
+                thumbBox.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+
+                // Top-left resolution / format pill
+                String resBadge = isVideo
+                    ? (it.width >= 3800 ? "4K 视频" : (it.width > 0 ? (it.height + "P 视频") : "本地视频"))
+                    : (it.width >= 3800 ? "4K 图片" : (it.width > 0 ? (it.width + "×" + it.height) : "高清图片"));
+                TextView leftBadge = HanModalSheet.tv(this, resBadge, 10.5f, 0xFFFFFFFF, true);
+                leftBadge.setPadding(sheet.px(8), sheet.px(3), sheet.px(8), sheet.px(3));
+                leftBadge.setBackground(HanModalSheet.roundBg(this, 0x88081224, 8, 0x33FFFFFF));
+                FrameLayout.LayoutParams lblp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                lblp.topMargin = sheet.px(7);
+                lblp.leftMargin = sheet.px(7);
+                thumbBox.addView(leftBadge, lblp);
+
+                // Top-right status pill
+                TextView rightBadge = HanModalSheet.tv(this, active ? "当前使用" : "设为壁纸", 10.5f, 0xFFFFFFFF, true);
+                rightBadge.setPadding(sheet.px(8), sheet.px(3), sheet.px(8), sheet.px(3));
+                rightBadge.setBackground(HanModalSheet.roundBg(this,
+                    active ? HanDesignTokens.ACCENT_PRIMARY : 0x77081224, 8,
+                    active ? 0 : 0x33FFFFFF));
+                FrameLayout.LayoutParams rblp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+                rblp.topMargin = sheet.px(7);
+                rblp.rightMargin = sheet.px(7);
+                thumbBox.addView(rightBadge, rblp);
+
+                card.addView(thumbBox, new LinearLayout.LayoutParams(-1, sheet.px(142)));
+
+                TextView nameTv = HanModalSheet.tv(this, it.name, 13f,
+                    HanDesignTokens.textPrimary(lightMode), true);
+                nameTv.setSingleLine(true);
+                nameTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2);
+                nlp.topMargin = sheet.px(8);
+                nlp.leftMargin = sheet.px(4);
+                nlp.rightMargin = sheet.px(4);
+                card.addView(nameTv, nlp);
+
+                String parentName = new File(it.path).getParentFile() != null
+                    ? new File(it.path).getParentFile().getName() : "";
+                String meta = formatFileSize(it.sizeBytes) + (parentName.length() > 0 ? (" · " + parentName) : "");
+                TextView subTv = HanModalSheet.tv(this, meta, 11.5f,
+                    HanDesignTokens.textSecondary(lightMode), false);
+                subTv.setSingleLine(true);
+                subTv.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+                slp.topMargin = sheet.px(2);
+                slp.leftMargin = sheet.px(4);
+                slp.rightMargin = sheet.px(4);
+                card.addView(subTv, slp);
+
+                card.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        sheet.dismiss();
+                        if (isVideo) {
+                            applyLocalVideoWallpaperPath(it.path, it.name);
+                        } else {
+                            saveOwnWallpaperAsync(new CarPhoto.Opener() {
+                                public InputStream open() throws Exception { return new FileInputStream(it.path); }
+                            });
+                        }
+                    }
+                });
+
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (j > 0) clp.leftMargin = sheet.px(10);
+                row.addView(card, clp);
+            }
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            if (i > 0) rlp.topMargin = sheet.px(10);
+            container.addView(row, rlp);
+        }
+
+        // Decode thumbnails asynchronously off UI thread (cancels automatically if sheet closes)
+        new Thread(new Runnable() {
+            public void run() {
+                for (int k = 0; k < limit; k++) {
+                    if (!sheet.isShowing()) return;
+                    final ImageView iv = thumbTargets[k];
+                    final String path = thumbPaths[k];
+                    if (iv == null || path == null) continue;
+                    final Bitmap bm = isVideo
+                        ? HanWallpaperView.decodeVideoThumbnail(HanSpaceActivity.this, path, 420, 236)
+                        : HanWallpaperView.decodeImageThumbnail(path, 420, 236);
+                    if (bm != null && !bm.isRecycled()) {
+                        ui.post(new Runnable() {
+                            public void run() {
+                                if (sheet.isShowing() && !bm.isRecycled()) {
+                                    iv.setImageBitmap(bm);
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        }, isVideo ? "HanVidThumbs" : "HanImgThumbs").start();
+    }
+
+    private List<LocalMediaItem> scanLocalVideos() {
+        Map<String, LocalMediaItem> map = new LinkedHashMap<String, LocalMediaItem>();
+        Cursor cur = null;
+        try {
+            String[] proj = {
+                MediaStore.Video.Media.DATA,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.WIDTH,
+                MediaStore.Video.Media.HEIGHT,
+                MediaStore.Video.Media.SIZE
+            };
+            cur = getContentResolver().query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null,
+                MediaStore.Video.Media.DATE_MODIFIED + " DESC");
+            if (cur != null) {
+                while (cur.moveToNext()) {
+                    String path = cur.getString(0);
+                    String name = cur.getString(1);
+                    int w = cur.getInt(2);
+                    int h = cur.getInt(3);
+                    long sz = cur.getLong(4);
+                    addMediaCandidate(map, path, name, w, h, sz, true);
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (cur != null) { try { cur.close(); } catch (Throwable ignored) { } }
+        }
+        File ext = Environment.getExternalStorageDirectory();
+        if (ext != null) {
+            String[] dirs = {"Download", "Movies", "DCIM", "HanSpace"};
+            for (int i = 0; i < dirs.length; i++) {
+                scanMediaDir(new File(ext, dirs[i]), map, true, 0);
+            }
+        }
+        List<LocalMediaItem> out = new ArrayList<LocalMediaItem>(map.values());
+        Collections.sort(out, new Comparator<LocalMediaItem>() {
+            public int compare(LocalMediaItem a, LocalMediaItem b) {
+                if (a.priority != b.priority) return b.priority - a.priority;
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+        return out;
+    }
+
+    private List<LocalMediaItem> scanLocalImages() {
+        Map<String, LocalMediaItem> map = new LinkedHashMap<String, LocalMediaItem>();
+        Cursor cur = null;
+        try {
+            String[] proj = {
+                MediaStore.Images.Media.DATA,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.WIDTH,
+                MediaStore.Images.Media.HEIGHT,
+                MediaStore.Images.Media.SIZE
+            };
+            cur = getContentResolver().query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null,
+                MediaStore.Images.Media.DATE_MODIFIED + " DESC");
+            if (cur != null) {
+                while (cur.moveToNext()) {
+                    String path = cur.getString(0);
+                    String name = cur.getString(1);
+                    int w = cur.getInt(2);
+                    int h = cur.getInt(3);
+                    long sz = cur.getLong(4);
+                    addMediaCandidate(map, path, name, w, h, sz, false);
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (cur != null) { try { cur.close(); } catch (Throwable ignored) { } }
+        }
+        File ext = Environment.getExternalStorageDirectory();
+        if (ext != null) {
+            String[] dirs = {"Pictures", "Download", "DCIM", "HanSpace"};
+            for (int i = 0; i < dirs.length; i++) {
+                scanMediaDir(new File(ext, dirs[i]), map, false, 0);
+            }
+        }
+        List<LocalMediaItem> out = new ArrayList<LocalMediaItem>(map.values());
+        Collections.sort(out, new Comparator<LocalMediaItem>() {
+            public int compare(LocalMediaItem a, LocalMediaItem b) {
+                if (a.priority != b.priority) return b.priority - a.priority;
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+        return out;
+    }
+
+    private void scanMediaDir(File dir, Map<String, LocalMediaItem> map, boolean video, int depth) {
+        if (dir == null || !dir.isDirectory() || depth > 3 || map.size() >= 60) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (int i = 0; i < kids.length && map.size() < 60; i++) {
+            File f = kids[i];
+            String n = f.getName();
+            if (n.startsWith(".")) continue;
+            if (f.isDirectory()) {
+                scanMediaDir(f, map, video, depth + 1);
+            } else if (f.isFile()) {
+                String low = n.toLowerCase(Locale.US);
+                boolean match = video
+                    ? (low.endsWith(".mp4") || low.endsWith(".mov") || low.endsWith(".mkv") || low.endsWith(".webm"))
+                    : (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp"));
+                if (match) addMediaCandidate(map, f.getAbsolutePath(), n, 0, 0, f.length(), video);
+            }
+        }
+    }
+
+    private void addMediaCandidate(Map<String, LocalMediaItem> map, String path, String name,
+                                   int w, int h, long sz, boolean video) {
+        if (path == null || path.length() == 0) return;
+        File f = new File(path);
+        if (!f.exists() || !f.isFile() || !f.canRead()) return;
+        long realSz = f.length();
+        if (realSz < (video ? 32768L : 81920L)) return;
+        if (!video && w > 0 && h > 0 && Math.max(w, h) < 800) return;
+        String key = f.getAbsolutePath();
+        if (map.containsKey(key)) return;
+        String displayName = (name != null && name.trim().length() > 0) ? name.trim() : f.getName();
+        if (HanWallpaperView.isDashcamOrTimestampMedia(key, displayName, video)) return;
+        String lowPath = key.toLowerCase(Locale.US);
+        int prio = 50;
+        if (lowPath.contains("hanwallpapers") || displayName.contains("哲风壁纸")) prio += 45;
+        if (lowPath.contains("wallpaper") || lowPath.contains("/download/")) prio += 30;
+        if (lowPath.contains("/movies/") || lowPath.contains("/pictures/")) prio += 20;
+        if (video && w > 0 && w <= 1920) prio += 10;
+        map.put(key, new LocalMediaItem(key, displayName, w, h, realSz > 0 ? realSz : sz, prio));
+    }
+
+    private static String formatFileSize(long bytes) {
+        if (bytes < 1024L * 1024L) return Math.max(1L, bytes / 1024L) + " KB";
+        return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private void applyLocalVideoWallpaperPath(String path, String displayName) {
+        if (path == null || path.trim().length() == 0) {
+            toast("视频路径无效");
+            return;
+        }
+        HanWallpaperView.saveVideoUri(this, path.trim());
+        HanWallpaperView.saveMode(this, HanWallpaperView.MODE_VIDEO);
+        HanConfigVault.backupAsync(this);
+        if (hanSpaceView != null) hanSpaceView.refreshWallpaperAfterPick();
+        toast("已应用本地视频壁纸" + (displayName != null && displayName.length() > 0 ? ("：" + displayName) : ""));
+    }
+
+    private void importVideoWallpaperAsync(final Uri uri) {
+        toast("正在导入本地视频壁纸…");
+        new Thread(new Runnable() {
+            public void run() {
+                String resolved = resolveReadableFilePath(uri);
+                String name = "";
+                if (resolved != null && resolved.length() > 0) {
+                    name = new File(resolved).getName();
+                } else {
+                    File dst = HanWallpaperView.ownVideoFile(HanSpaceActivity.this);
+                    if (dst != null) {
+                        File tmp = new File(dst.getParentFile(), dst.getName() + ".tmp");
+                        InputStream in = null;
+                        FileOutputStream out = null;
+                        try {
+                            in = getContentResolver().openInputStream(uri);
+                            if (in != null) {
+                                out = new FileOutputStream(tmp);
+                                byte[] buf = new byte[65536];
+                                long total = 0L;
+                                long limit = 200L * 1024L * 1024L;
+                                int n;
+                                while ((n = in.read(buf)) > 0) {
+                                    total += n;
+                                    if (total > limit) throw new IllegalStateException("视频超过 200MB 上限");
+                                    out.write(buf, 0, n);
+                                }
+                                out.flush();
+                                out.close();
+                                out = null;
+                                if (total > 0L) {
+                                    if (dst.exists()) dst.delete();
+                                    if (tmp.renameTo(dst)) {
+                                        resolved = dst.getAbsolutePath();
+                                        name = "已导入视频";
+                                    }
+                                }
+                            }
+                        } catch (Throwable e) {
+                            Guard.log("HanSpace import video: " + e);
+                            try { if (tmp.exists()) tmp.delete(); } catch (Throwable ignored) { }
+                        } finally {
+                            if (in != null) { try { in.close(); } catch (Throwable ignored) { } }
+                            if (out != null) { try { out.close(); } catch (Throwable ignored) { } }
+                        }
+                    }
+                    if (resolved == null || resolved.length() == 0) {
+                        resolved = uri.toString();
+                    }
+                }
+                final String finalPath = resolved;
+                final String finalName = name;
+                ui.post(new Runnable() {
+                    public void run() {
+                        applyLocalVideoWallpaperPath(finalPath, finalName);
+                    }
+                });
+            }
+        }, "HanImportVideo").start();
+    }
+
+    private String resolveReadableFilePath(Uri uri) {
+        if (uri == null) return null;
+        try {
+            if ("file".equalsIgnoreCase(uri.getScheme())) {
+                String p = uri.getPath();
+                if (p != null) {
+                    File f = new File(p);
+                    if (f.exists() && f.isFile() && f.canRead() && f.length() > 0L) return f.getAbsolutePath();
+                }
+            }
+            if ("com.android.externalstorage.documents".equals(uri.getAuthority())) {
+                String seg = uri.getLastPathSegment();
+                if (seg != null && seg.startsWith("primary:")) {
+                    File ext = Environment.getExternalStorageDirectory();
+                    if (ext != null) {
+                        File f = new File(ext, seg.substring(8));
+                        if (f.exists() && f.isFile() && f.canRead() && f.length() > 0L) return f.getAbsolutePath();
+                    }
+                }
+            }
+            Cursor c = null;
+            try {
+                c = getContentResolver().query(uri, new String[]{"_data"}, null, null, null);
+                if (c != null && c.moveToFirst()) {
+                    String p = c.getString(0);
+                    if (p != null && p.length() > 0) {
+                        File f = new File(p);
+                        if (f.exists() && f.isFile() && f.canRead() && f.length() > 0L) return f.getAbsolutePath();
+                    }
+                }
+            } finally {
+                if (c != null) { try { c.close(); } catch (Throwable ignored) { } }
+            }
+        } catch (Throwable ignored) { }
+        return null;
     }
 
     private void saveOwnWallpaperAsync(final CarPhoto.Opener opener) {
@@ -1384,6 +1910,7 @@ public class HanSpaceActivity extends Activity {
                     public void run() {
                         if (!fok) { toast("无法读取所选图片"); return; }
                         HanWallpaperView.saveMode(HanSpaceActivity.this, "mirage:own");
+                        HanConfigVault.backupAsync(HanSpaceActivity.this);
                         if (hanSpaceView != null) hanSpaceView.refreshWallpaperAfterPick();
                         toast("已应用自定义本地图片壁纸");
                     }

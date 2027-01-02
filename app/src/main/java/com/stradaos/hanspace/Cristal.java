@@ -207,7 +207,9 @@ final class Cristal {
                 View v = getChildAt(i);
                 if (v.getVisibility() != VISIBLE) continue;
                 if (v instanceof LiveMapView) ((LiveMapView) v).snapshot(c);
-                else v.draw(c);
+                else if (v instanceof HanWallpaperView && ((HanWallpaperView) v).snapshotTo(c, bw, bh)) {
+                    // Rendered live video frame into low-res blur buffer.
+                } else v.draw(c);
             }
             Mirage.boxBlur(raw, Math.max(2, Math.round(9 * s / Q)), 3);
             Bitmap out = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);

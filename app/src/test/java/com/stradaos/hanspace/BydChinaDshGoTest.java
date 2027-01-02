@@ -3308,6 +3308,42 @@ public class BydChinaDshGoTest {
         }
     }
 
+    @Test
+    public void testLocalWallpaperKeysAndCustomModeGuards() {
+        assertEquals("hanspace_wall_mode", HanPrefs.KEY_WALL_MODE);
+        assertEquals("hanspace_wall_video", HanPrefs.KEY_WALL_VIDEO);
+        assertEquals(HanPrefs.KEY_WALL_MODE, HanWallpaperView.PREF_WALL_MODE);
+        assertEquals(HanPrefs.KEY_WALL_VIDEO, HanWallpaperView.PREF_WALL_VIDEO);
+        assertTrue(HanWallpaperView.isCustomLocalMode(HanWallpaperView.MODE_VIDEO));
+        assertTrue(HanWallpaperView.isCustomLocalMode("mirage:own"));
+        assertFalse(HanWallpaperView.isCustomLocalMode(HanWallpaperView.MODE_LIVE_OCEAN));
+        assertFalse(HanWallpaperView.isCustomLocalMode("mirage:boreal"));
+        assertFalse(HanWallpaperView.isCustomLocalMode(null));
+
+        // Dashcam & date/timestamp-named videos must be excluded from wallpaper gallery
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/xbfile/upload/1751199731379.MOV", "1751199731379.MOV", true));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/DVR/2023-04-27-19-09-33.mp4", "2023-04-27-19-09-33.mp4", true));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Recorder/Event/LOCK-AEB-2026-09-16-18-32-20.mp4", "LOCK-AEB-2026-09-16-18-32-20.mp4", true));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/AlarmVideo/A/20251023/1761228629966_1761228673149.mp4", "1761228629966_1761228673149.mp4", true));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/2025-09-15-18-37-52.mp4", "2025-09-15-18-37-52.mp4", true));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/VID_20251023_183000.mp4", "VID_20251023_183000.mp4", true));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/muse/raw/black.mp4", "black.mp4", true));
+        // Static image junk (dashcam camera photos, screenshots, WeChat/NetEase caches, skin icons) must be excluded
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/DCIM/Camera/IMG_20230502_184847.jpg", "IMG_20230502_184847.jpg", false));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Pictures/Screenshots/20230903_122431.png", "20230903_122431.png", false));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/2025-09-15-18-37-52.jpg", "2025-09-15-18-37-52.jpg", false));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/IMG_20250915_183752.jpg", "IMG_20250915_183752.jpg", false));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Tencent/MicroMsg/abc/user_68d9dc4c9b9044363f3230b7a7c35541.png", "user_68d9dc4c9b9044363f3230b7a7c35541.png", false));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/netease/cloudmusic/Cache/flashOn.webp", "flashOn.webp", false));
+        assertTrue(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Quark/Download/difans_ui5_1012/img/widget/control_ac_power0.png", "control_ac_power0.png", false));
+        // Real wallpaper videos & images must pass through
+        assertFalse(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/HanWallpapers/【哲风壁纸】DeepSeek拟人-Q版.mp4", "【哲风壁纸】DeepSeek拟人-Q版.mp4", true));
+        assertFalse(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/s/mylivewallpapers.com-Cyberpunk-Night-City.mp4", "mylivewallpapers.com-Cyberpunk-Night-City.mp4", true));
+        assertFalse(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/s/流浪地球2.mp4", "流浪地球2.mp4", true));
+        assertFalse(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/HanWallpapers/【哲风壁纸】deepseek-二次元.jpg", "【哲风壁纸】deepseek-二次元.jpg", false));
+        assertFalse(HanWallpaperView.isDashcamOrTimestampMedia("/sdcard/Download/HanWallpapers/【哲风壁纸】3D渲染-动漫.jpg", "【哲风壁纸】3D渲染-动漫.jpg", false));
+    }
+
     private static BydHal.Snapshot snapOf(String trim, int soc, int evRange, int odo, int evOdo, int hevOdo,
                                           float speed, String gear, String mode, float v12, float kw,
                                           boolean charging, boolean allLocked, int tyreFl, int pmIn,

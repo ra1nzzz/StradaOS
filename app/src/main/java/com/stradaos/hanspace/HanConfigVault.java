@@ -80,6 +80,8 @@ public final class HanConfigVault {
         BydSentryTelemetry.PREF_WEBHOOK_TYPE,
         BydHanDmiProfile.PREF_TRIM,
         HanPrefs.KEY_GLASS_MATERIAL,
+        HanPrefs.KEY_WALL_MODE,
+        HanPrefs.KEY_WALL_VIDEO,
         HanPrefs.KEY_DRIVING_PRESET,
         HanPrefs.KEY_LAYOUT_JSON,
         HanPrefs.KEY_CUSTOM_SYSTEM_PROMPT,

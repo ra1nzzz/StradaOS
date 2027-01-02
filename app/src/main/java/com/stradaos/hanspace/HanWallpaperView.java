@@ -3,24 +3,35 @@ package com.stradaos.hanspace;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * HanSpace 3.2 unified wallpaper engine (minSdk 16 safe):
@@ -33,8 +44,8 @@ import java.io.File;
  */
 public class HanWallpaperView extends FrameLayout {
 
-    public static final String PREF_WALL_MODE = "hanspace_wall_mode";
-    public static final String PREF_WALL_VIDEO = "hanspace_wall_video";
+    public static final String PREF_WALL_MODE = HanPrefs.KEY_WALL_MODE;
+    public static final String PREF_WALL_VIDEO = HanPrefs.KEY_WALL_VIDEO;
     public static final String MODE_LIVE_OCEAN = HanPrefs.WALLPAPER_LIVE_OCEAN;
     public static final String MODE_LIVE_STARLIGHT = HanPrefs.WALLPAPER_LIVE_STARLIGHT;
     public static final String MODE_LIVE_RAIN_NEON = HanPrefs.WALLPAPER_LIVE_RAIN_NEON;
@@ -47,6 +58,10 @@ public class HanWallpaperView extends FrameLayout {
     private TextureView videoView;
     private MediaPlayer mediaPlayer;
     private Surface videoSurface;
+    private String activeVideoSource = "";
+    private boolean mediaPrepared = false;
+    private final Paint snapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Rect snapDst = new Rect();
 
     private String mode = MODE_LIVE_OCEAN;
     private boolean light = false;
@@ -80,11 +95,206 @@ public class HanWallpaperView extends FrameLayout {
         setMode(loadMode(c));
     }
 
+    public static boolean isCustomLocalMode(String mode) {
+        return MODE_VIDEO.equals(mode) || "mirage:own".equals(mode);
+    }
+
+    public static boolean hasUserSavedMode(Context ctx) {
+        SharedPreferences sp = HanPrefs.open(ctx);
+        return sp != null && sp.contains(PREF_WALL_MODE);
+    }
+
+    private static final Pattern PAT_DATE_PREFIX = Pattern.compile(
+        "^20\\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\\d|3[01])(?:[-_ .t].*)?$",
+        Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_DASHCAM_PREFIX = Pattern.compile(
+        "^(?:lock|aeb|rec|event|dvr|cam|vid|mov|img|pic|photo|screenshot|screen|record|front|rear|left|right)[-_ ].*20\\d{2}.*$",
+        Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAT_NUMERIC_STAMP = Pattern.compile("^\\d{8,}(?:[-_]\\d+)*$");
+    private static final Pattern PAT_EMBEDDED_DATETIME = Pattern.compile(".*20\\d{2}[-_]\\d{2}[-_]\\d{2}[-_ ]\\d{2}[-_]\\d{2}.*");
+    private static final Pattern PAT_APP_ASSET_IMAGE = Pattern.compile(
+        "^(?:user_[0-9a-f]{16,}|(?:ic|ico|icon|btn|control|air_control|flashon|flashoff)(?:[_-].*)?)$",
+        Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Returns true for BYD dashcam / sentinel / recorder clips, app caches / UI skin icons,
+     * screenshots, or date/timestamp-named media that should never appear in the wallpaper gallery.
+     */
+    public static boolean isDashcamOrTimestampMedia(String fullPath, String fileName, boolean isVideo) {
+        String lowPath = fullPath != null ? fullPath.replace('\\', '/').toLowerCase(Locale.US) : "";
+        if (lowPath.contains("/dvr/") || lowPath.contains("/recorder/")
+                || lowPath.contains("/alarmvideo/") || lowPath.contains("/dashcam/")
+                || lowPath.contains("/drivingrecorder/") || lowPath.contains("/byddvr/")
+                || lowPath.contains("/sentry/") || lowPath.contains("/sentinel/")
+                || lowPath.contains("/muse/") || lowPath.contains("/muselocalserver/")
+                || lowPath.contains("/xbfile/")
+                || lowPath.contains("/cache/") || lowPath.contains("/tencent/")
+                || lowPath.contains("/micromsg/") || lowPath.contains("/netease/")
+                || lowPath.contains("/android/data/") || lowPath.contains("/android/obb/")
+                || lowPath.contains("/screenshots/") || lowPath.contains("/dcim/camera/")
+                || lowPath.contains("/difans_ui") || lowPath.contains("/.thumbnails/")
+                || lowPath.contains("/img/thumb/") || lowPath.contains("/img/navbar/")
+                || lowPath.contains("/img/widget/")) {
+            return true;
+        }
+        String base = fileName != null ? fileName.trim() : "";
+        if (base.length() == 0 && lowPath.length() > 0) {
+            int s = lowPath.lastIndexOf('/');
+            base = (s >= 0 && s + 1 < lowPath.length()) ? lowPath.substring(s + 1) : lowPath;
+        }
+        String lowBase = base.toLowerCase(Locale.US);
+        if (!isVideo && lowBase.endsWith(".svg")) return true;
+        int dot = base.lastIndexOf('.');
+        String stem = (dot > 0 ? base.substring(0, dot) : base).trim();
+        if (stem.length() == 0) return true;
+        if (PAT_DATE_PREFIX.matcher(stem).matches()
+                || PAT_DASHCAM_PREFIX.matcher(stem).matches()
+                || PAT_NUMERIC_STAMP.matcher(stem).matches()
+                || PAT_EMBEDDED_DATETIME.matcher(stem).matches()) {
+            return true;
+        }
+        return !isVideo && PAT_APP_ASSET_IMAGE.matcher(stem).matches();
+    }
+
+    public static File ownVideoFile(Context ctx) {
+        if (ctx == null) return null;
+        return new File(ctx.getApplicationContext().getFilesDir(), "han_wallpaper_video.mp4");
+    }
+
+    /** API 16+ safe rounded-corner outline clipping for wallpaper thumbnail cards. */
+    public static void clipRounded(View v, float radiusPx) {
+        if (v == null || radiusPx <= 0f) return;
+        if (Build.VERSION.SDK_INT >= 21) {
+            RoundClip21.apply(v, radiusPx);
+        }
+    }
+
+    private static final class RoundClip21 {
+        static void apply(View v, final float rad) {
+            v.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    int w = view.getWidth(), h = view.getHeight();
+                    if (w > 0 && h > 0) outline.setRoundRect(0, 0, w, h, rad);
+                }
+            });
+            v.setClipToOutline(true);
+        }
+    }
+
+    /** Builds a representative gradient preview for procedural live wallpapers or map backdrop. */
+    public static GradientDrawable buildLivePreviewGradient(String wallMode, boolean mapBackdrop, boolean light) {
+        int[] cols;
+        if (mapBackdrop) {
+            cols = light
+                ? new int[]{0xFFBFDDF5, 0xFF8CC5EA, 0xFF60A5FA}
+                : new int[]{0xFF0A1B33, 0xFF103052, 0xFF13486B};
+        } else if (MODE_LIVE_DAWN.equals(wallMode)) {
+            cols = light
+                ? new int[]{0xFFFCEFE8, 0xFFF7C9B0, 0xFF93C5FD}
+                : new int[]{0xFF281942, 0xFF6D355C, 0xFFEA8C46};
+        } else if (MODE_LIVE_RAIN_NEON.equals(wallMode)) {
+            cols = light
+                ? new int[]{0xFFD7E3F5, 0xFFB8D4EC, 0xFFC7B8EA}
+                : new int[]{0xFF080D1F, 0xFF163252, 0xFF4A184D};
+        } else if (MODE_LIVE_STARLIGHT.equals(wallMode)) {
+            cols = light
+                ? new int[]{0xFFE6EFFC, 0xFFC9DDF8, 0xFFB1CCF2}
+                : new int[]{0xFF030716, 0xFF0A173B, 0xFF18346B};
+        } else {
+            cols = light
+                ? new int[]{0xFFE6F0FC, 0xFFC8DFF9, 0xFFA2C9F5}
+                : new int[]{0xFF051128, 0xFF0B2B59, 0xFF0E4D7A};
+        }
+        GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
+        return gd;
+    }
+
+    /** Extracts an OOM-safe scaled preview frame from a local video path or URI (supports CJK paths). */
+    public static Bitmap decodeVideoThumbnail(Context ctx, String source, int maxW, int maxH) {
+        if (source == null || source.trim().length() == 0) return null;
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        FileInputStream fis = null;
+        ParcelFileDescriptor pfd = null;
+        Bitmap raw = null;
+        try {
+            String src = source.trim();
+            String path = src.startsWith("file://") ? Uri.parse(src).getPath() : (src.startsWith("/") ? src : null);
+            if (path != null && path.length() > 0) {
+                File f = new File(path);
+                if (!f.exists() || !f.canRead() || f.length() <= 0L) return null;
+                fis = new FileInputStream(f);
+                mmr.setDataSource(fis.getFD());
+            } else if (src.startsWith("content://") && ctx != null) {
+                Uri u = Uri.parse(src);
+                try { pfd = ctx.getContentResolver().openFileDescriptor(u, "r"); } catch (Throwable ignored) { pfd = null; }
+                if (pfd != null) mmr.setDataSource(pfd.getFileDescriptor());
+                else mmr.setDataSource(ctx, u);
+            } else {
+                mmr.setDataSource(src);
+            }
+            raw = mmr.getFrameAtTime(600000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (raw == null) raw = mmr.getFrameAtTime(-1L);
+            if (raw == null || raw.isRecycled()) return null;
+            return scaleDownBitmap(raw, maxW, maxH);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try { mmr.release(); } catch (Throwable ignored) { }
+            if (fis != null) { try { fis.close(); } catch (Throwable ignored) { } }
+            if (pfd != null) { try { pfd.close(); } catch (Throwable ignored) { } }
+        }
+    }
+
+    /** Decodes an OOM-safe downsampled thumbnail from a local image path. */
+    public static Bitmap decodeImageThumbnail(String path, int maxW, int maxH) {
+        if (path == null || path.trim().length() == 0) return null;
+        File f = new File(path);
+        if (!f.exists() || !f.canRead() || f.length() <= 0L) return null;
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, o);
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int ss = 1;
+            int tw = Math.max(64, maxW);
+            int th = Math.max(64, maxH);
+            while ((o.outWidth / (ss * 2)) >= tw && (o.outHeight / (ss * 2)) >= th) {
+                ss *= 2;
+            }
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = ss;
+            o2.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap decoded = BitmapFactory.decodeFile(path, o2);
+            if (decoded == null || decoded.isRecycled()) return null;
+            return scaleDownBitmap(decoded, tw, th);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Bitmap scaleDownBitmap(Bitmap src, int maxW, int maxH) {
+        if (src == null || src.isRecycled()) return null;
+        int w = src.getWidth(), h = src.getHeight();
+        int tw = Math.max(64, maxW), th = Math.max(64, maxH);
+        if (w <= tw && h <= th) return src;
+        float k = Math.min((float) tw / w, (float) th / h);
+        int nw = Math.max(1, Math.round(w * k));
+        int nh = Math.max(1, Math.round(h * k));
+        try {
+            Bitmap scaled = Bitmap.createScaledBitmap(src, nw, nh, true);
+            if (scaled != src) src.recycle();
+            return scaled;
+        } catch (Throwable ignored) {
+            return src;
+        }
+    }
+
     public static String loadMode(Context ctx) {
         if (ctx == null) return MODE_LIVE_OCEAN;
         try {
-            SharedPreferences sp = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE);
-            String m = sp.getString(PREF_WALL_MODE, MODE_LIVE_OCEAN);
+            SharedPreferences sp = HanPrefs.open(ctx);
+            String m = sp != null ? sp.getString(PREF_WALL_MODE, MODE_LIVE_OCEAN) : MODE_LIVE_OCEAN;
             return CockpitLayoutSpec.isAllowedWallpaperMode(m) ? m : MODE_LIVE_OCEAN;
         } catch (Throwable ignored) {
             return MODE_LIVE_OCEAN;
@@ -95,15 +305,16 @@ public class HanWallpaperView extends FrameLayout {
         if (ctx == null) return;
         String safe = CockpitLayoutSpec.isAllowedWallpaperMode(mode) ? mode : MODE_LIVE_OCEAN;
         try {
-            ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
-                .edit().putString(PREF_WALL_MODE, safe).apply();
+            SharedPreferences.Editor ed = HanPrefs.edit(ctx);
+            if (ed != null) ed.putString(PREF_WALL_MODE, safe).apply();
         } catch (Throwable ignored) { }
     }
 
     public static void saveVideoUri(Context ctx, String uriOrPath) {
         if (ctx == null) return;
         try {
-            SharedPreferences.Editor ed = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit();
+            SharedPreferences.Editor ed = HanPrefs.edit(ctx);
+            if (ed == null) return;
             if (uriOrPath == null || uriOrPath.trim().length() == 0) ed.remove(PREF_WALL_VIDEO);
             else ed.putString(PREF_WALL_VIDEO, uriOrPath.trim());
             ed.apply();
@@ -113,7 +324,8 @@ public class HanWallpaperView extends FrameLayout {
     public static String loadVideoUri(Context ctx) {
         if (ctx == null) return "";
         try {
-            String v = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).getString(PREF_WALL_VIDEO, "");
+            SharedPreferences sp = HanPrefs.open(ctx);
+            String v = sp != null ? sp.getString(PREF_WALL_VIDEO, "") : "";
             return v != null ? v.trim() : "";
         } catch (Throwable ignored) {
             return "";
@@ -212,7 +424,17 @@ public class HanWallpaperView extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (!released && liveView.getVisibility() == VISIBLE) liveView.setRunning(true);
+        if (released) return;
+        if (MODE_VIDEO.equals(mode)) {
+            if (mediaPlayer == null) {
+                String src = activeVideoSource.length() > 0 ? activeVideoSource : loadVideoUri(getContext());
+                if (src.length() > 0) startVideo(src);
+            } else if (mediaPrepared && getVisibility() == VISIBLE) {
+                try { if (!mediaPlayer.isPlaying()) mediaPlayer.start(); } catch (Throwable ignored) { }
+            }
+        } else if (liveView.getVisibility() == VISIBLE) {
+            liveView.setRunning(true);
+        }
     }
 
     @Override
@@ -227,13 +449,44 @@ public class HanWallpaperView extends FrameLayout {
         super.onVisibilityChanged(changedView, visibility);
         if (visibility != VISIBLE) {
             liveView.setRunning(false);
-            if (mediaPlayer != null) {
+            if (mediaPlayer != null && mediaPrepared) {
                 try { if (mediaPlayer.isPlaying()) mediaPlayer.pause(); } catch (Throwable ignored) { }
             }
         } else if (!released) {
-            if (liveView.getVisibility() == VISIBLE) liveView.setRunning(true);
-            if (mediaPlayer != null) {
-                try { mediaPlayer.start(); } catch (Throwable ignored) { }
+            if (MODE_VIDEO.equals(mode)) {
+                if (mediaPlayer == null) {
+                    String src = activeVideoSource.length() > 0 ? activeVideoSource : loadVideoUri(getContext());
+                    if (src.length() > 0) startVideo(src);
+                } else if (mediaPrepared) {
+                    try { if (!mediaPlayer.isPlaying()) mediaPlayer.start(); } catch (Throwable ignored) { }
+                }
+            } else if (liveView.getVisibility() == VISIBLE) {
+                liveView.setRunning(true);
+            }
+        }
+    }
+
+    /** Captures the live TextureView video frame into Cristal.Stage's low-res blur buffer. */
+    public boolean snapshotTo(Canvas c, int targetW, int targetH) {
+        if (c == null || !MODE_VIDEO.equals(mode) || videoView == null
+                || videoView.getVisibility() != VISIBLE || !videoView.isAvailable()) {
+            return false;
+        }
+        int vw = getWidth(), vh = getHeight();
+        if (vw <= 0 || vh <= 0) return false;
+        Bitmap frame = null;
+        try {
+            frame = videoView.getBitmap(Math.max(16, targetW), Math.max(16, targetH));
+            if (frame == null || frame.isRecycled()) return false;
+            snapDst.set(0, 0, vw, vh);
+            c.drawBitmap(frame, null, snapDst, snapPaint);
+            c.drawColor(light ? 0x26FFFFFF : 0x33050A16);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (frame != null && !frame.isRecycled()) {
+                try { frame.recycle(); } catch (Throwable ignored) { }
             }
         }
     }
@@ -270,13 +523,21 @@ public class HanWallpaperView extends FrameLayout {
         }, "HanWallDecode").start();
     }
 
-    private void startVideo(final String uriStr) {
+    private void startVideo(String uriStr) {
+        activeVideoSource = uriStr != null ? uriStr.trim() : "";
+        if (activeVideoSource.length() == 0) {
+            fallbackToOcean(null);
+            return;
+        }
         try {
             if (videoView == null) {
                 videoView = new TextureView(getContext());
+                videoView.setOpaque(true);
                 videoView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                     public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
-                        openMediaPlayer(st, uriStr);
+                        if (!released && MODE_VIDEO.equals(mode) && activeVideoSource.length() > 0) {
+                            openMediaPlayer(st, activeVideoSource);
+                        }
                     }
                     public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {
                         applyVideoCenterCrop();
@@ -291,44 +552,105 @@ public class HanWallpaperView extends FrameLayout {
             } else {
                 videoView.setVisibility(VISIBLE);
                 if (videoView.isAvailable()) {
-                    openMediaPlayer(videoView.getSurfaceTexture(), uriStr);
+                    openMediaPlayer(videoView.getSurfaceTexture(), activeVideoSource);
                 }
             }
-        } catch (Throwable ignored) {
-            fallbackToOcean();
+        } catch (Throwable e) {
+            Guard.log("HanWallpaperView: startVideo failed: " + e);
+            fallbackToOcean("视频壁纸初始化失败，已回退动态壁纸");
         }
     }
 
-    private void openMediaPlayer(SurfaceTexture st, String uriStr) {
+    private void openMediaPlayer(SurfaceTexture st, final String source) {
         releasePlayerOnly();
+        if (st == null || source == null || source.trim().length() == 0) {
+            fallbackToOcean(null);
+            return;
+        }
+        FileInputStream fis = null;
+        ParcelFileDescriptor pfd = null;
         try {
             videoSurface = new Surface(st);
-            MediaPlayer mp = new MediaPlayer();
+            final MediaPlayer mp = new MediaPlayer();
             mp.setSurface(videoSurface);
             mp.setLooping(true);
             mp.setVolume(0f, 0f);
             mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 public void onPrepared(MediaPlayer player) {
-                    if (released) { releasePlayerOnly(); return; }
+                    if (released || mediaPlayer != player) { return; }
+                    mediaPrepared = true;
                     applyVideoCenterCrop();
-                    try { player.start(); } catch (Throwable ignored) { fallbackToOcean(); }
+                    if (getVisibility() == VISIBLE) {
+                        try {
+                            player.start();
+                            notifyBackdropUpdated();
+                        } catch (Throwable e) {
+                            Guard.log("HanWallpaperView: start failed: " + e);
+                            fallbackToOcean("视频壁纸启动播放失败，已回退动态壁纸");
+                        }
+                    }
+                }
+            });
+            mp.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
+                public void onVideoSizeChanged(MediaPlayer player, int width, int height) {
+                    if (mediaPlayer == player) applyVideoCenterCrop();
+                }
+            });
+            mp.setOnInfoListener(new MediaPlayer.OnInfoListener() {
+                public boolean onInfo(MediaPlayer player, int what, int extra) {
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && mediaPlayer == player) {
+                        applyVideoCenterCrop();
+                        notifyBackdropUpdated();
+                    }
+                    return false;
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 public boolean onError(MediaPlayer player, int what, int extra) {
-                    fallbackToOcean();
+                    if (mediaPlayer != player) return true;
+                    Guard.log("HanWallpaperView: MediaPlayer error what=" + what + " extra=" + extra + " src=" + source);
+                    fallbackToOcean("视频壁纸解码失败（车机可能不支持该 4K/编码规格），已回退动态壁纸");
                     return true;
                 }
             });
-            if (uriStr.startsWith("content://") || uriStr.startsWith("file://")) {
-                mp.setDataSource(getContext(), Uri.parse(uriStr));
+
+            String path = null;
+            if (source.startsWith("file://")) {
+                path = Uri.parse(source).getPath();
+            } else if (source.startsWith("/")) {
+                path = source;
+            }
+            if (path != null && path.length() > 0) {
+                File f = new File(path);
+                if (!f.exists() || !f.canRead() || f.length() <= 0L) {
+                    Guard.log("HanWallpaperView: local video unreadable: " + path);
+                    fallbackToOcean("本地视频文件不存在或无读取权限，已回退动态壁纸");
+                    try { mp.release(); } catch (Throwable ignored) { }
+                    return;
+                }
+                fis = new FileInputStream(f);
+                mp.setDataSource(fis.getFD());
+            } else if (source.startsWith("content://")) {
+                Uri u = Uri.parse(source);
+                try {
+                    pfd = getContext().getContentResolver().openFileDescriptor(u, "r");
+                } catch (Throwable ignored) { pfd = null; }
+                if (pfd != null) {
+                    mp.setDataSource(pfd.getFileDescriptor());
+                } else {
+                    mp.setDataSource(getContext(), u);
+                }
             } else {
-                mp.setDataSource(uriStr);
+                mp.setDataSource(source);
             }
             mediaPlayer = mp;
             mp.prepareAsync();
-        } catch (Throwable ignored) {
-            fallbackToOcean();
+        } catch (Throwable e) {
+            Guard.log("HanWallpaperView: openMediaPlayer failed: " + e + " src=" + source);
+            fallbackToOcean("无法打开所选视频壁纸，已回退动态壁纸");
+        } finally {
+            if (fis != null) { try { fis.close(); } catch (Throwable ignored) { } }
+            if (pfd != null) { try { pfd.close(); } catch (Throwable ignored) { } }
         }
     }
 
@@ -349,7 +671,7 @@ public class HanWallpaperView extends FrameLayout {
         } catch (Throwable ignored) { }
     }
 
-    private void fallbackToOcean() {
+    private void fallbackToOcean(final String userHint) {
         post(new Runnable() {
             public void run() {
                 if (released) return;
@@ -358,6 +680,10 @@ public class HanWallpaperView extends FrameLayout {
                 liveView.setMode(MODE_LIVE_OCEAN);
                 liveView.setVisibility(VISIBLE);
                 liveView.setRunning(true);
+                notifyBackdropUpdated();
+                if (userHint != null && userHint.length() > 0) {
+                    try { Toast.makeText(getContext(), userHint, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) { }
+                }
             }
         });
     }
@@ -368,7 +694,12 @@ public class HanWallpaperView extends FrameLayout {
     }
 
     private void releasePlayerOnly() {
+        mediaPrepared = false;
         if (mediaPlayer != null) {
+            try { mediaPlayer.setOnPreparedListener(null); } catch (Throwable ignored) { }
+            try { mediaPlayer.setOnErrorListener(null); } catch (Throwable ignored) { }
+            try { mediaPlayer.setOnVideoSizeChangedListener(null); } catch (Throwable ignored) { }
+            try { mediaPlayer.setOnInfoListener(null); } catch (Throwable ignored) { }
             try { mediaPlayer.stop(); } catch (Throwable ignored) { }
             try { mediaPlayer.release(); } catch (Throwable ignored) { }
             mediaPlayer = null;

@@ -23,6 +23,8 @@ public final class HanPrefs {
     public static final String KEY_HIDE_NAVBAR = "hide_navbar";
     public static final String KEY_COMPAT_SNAPSHOT_BLUR = "hanspace_compat_snapshot_blur";
     public static final String KEY_GLASS_MATERIAL = "hanspace_glass_material";
+    public static final String KEY_WALL_MODE = "hanspace_wall_mode";
+    public static final String KEY_WALL_VIDEO = "hanspace_wall_video";
 
     // ── Wave 9: Custom system prompt, API balance guard & DSH-Go Memory / PA ──
     public static final String KEY_CUSTOM_SYSTEM_PROMPT = "dshgo_custom_system_prompt";

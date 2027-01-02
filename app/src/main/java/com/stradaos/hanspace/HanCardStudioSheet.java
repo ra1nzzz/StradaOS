@@ -1,17 +1,21 @@
 package com.stradaos.hanspace;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.Locale;
 
 /**
@@ -390,8 +394,105 @@ public final class HanCardStudioSheet {
                 perfCard.addView(blurHint, bhlp);
                 sheet.addSection(perfCard, 12);
 
-                // Section C: Backdrop & Live Wallpapers (zero emojis)
+                // Section C: Backdrop & Live Wallpapers with Active Preview Banner (zero emojis)
                 LinearLayout liveCard = sheet.sectionCard("全屏背景与实时动态壁纸");
+
+                // Active Wallpaper Visual Preview Banner (16:9 widescreen card)
+                FrameLayout previewBox = new FrameLayout(c);
+                GradientDrawable fallbackGrad = HanWallpaperView.buildLivePreviewGradient(curWall, mapBackdrop, light);
+                fallbackGrad.setCornerRadius(sheet.px(14));
+                previewBox.setBackground(fallbackGrad);
+                HanWallpaperView.clipRounded(previewBox, sheet.px(14));
+
+                final ImageView previewIv = new ImageView(c);
+                previewIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                previewBox.addView(previewIv, new FrameLayout.LayoutParams(-1, -1));
+
+                View scrim = new View(c);
+                scrim.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x10000000, 0x33040A18, 0xC8040A18}));
+                previewBox.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+
+                LinearLayout capRow = new LinearLayout(c);
+                capRow.setOrientation(LinearLayout.HORIZONTAL);
+                capRow.setGravity(Gravity.CENTER_VERTICAL);
+                capRow.setPadding(sheet.px(14), sheet.px(10), sheet.px(14), sheet.px(10));
+
+                LinearLayout capTxt = new LinearLayout(c);
+                capTxt.setOrientation(LinearLayout.VERTICAL);
+                String activeTitle = mapBackdrop ? "全屏高德地图" : HanWallpaperView.modeLabel(curWall);
+                String activeSub = mapBackdrop ? "实时矢量导航底图"
+                    : HanWallpaperView.MODE_VIDEO.equals(curWall)
+                        ? formatVideoSourceCaption(HanWallpaperView.loadVideoUri(c))
+                    : ("mirage:own".equals(curWall) ? "本地导入图片 · 离线保存"
+                    : (curWall.startsWith("mirage:") ? "内置高清静态壁纸 · 离线即用" : "实时程序化动态极光壁纸"));
+                TextView capTitleTv = HanModalSheet.tv(c, "当前壁纸 · " + activeTitle, 13.5f, 0xFFFFFFFF, true);
+                capTitleTv.setSingleLine(true);
+                capTitleTv.setEllipsize(TextUtils.TruncateAt.END);
+                capTxt.addView(capTitleTv);
+                TextView capSubTv = HanModalSheet.tv(c, activeSub, 11.5f, 0xD8E2ECFA, false);
+                capSubTv.setSingleLine(true);
+                capSubTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                LinearLayout.LayoutParams cslp = new LinearLayout.LayoutParams(-1, -2);
+                cslp.topMargin = sheet.px(2);
+                capTxt.addView(capSubTv, cslp);
+                capRow.addView(capTxt, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                if (!mapBackdrop && (HanWallpaperView.MODE_VIDEO.equals(curWall) || "mirage:own".equals(curWall))) {
+                    final boolean isVid = HanWallpaperView.MODE_VIDEO.equals(curWall);
+                    TextView quickBtn = HanModalSheet.tv(c, isVid ? "更换视频" : "更换图片", 12f, 0xFFFFFFFF, true);
+                    quickBtn.setPadding(sheet.px(12), sheet.px(6), sheet.px(12), sheet.px(6));
+                    quickBtn.setBackground(HanModalSheet.roundBg(c, 0x552E7BFF, 10, 0x9960A5FA));
+                    quickBtn.setOnClickListener(new View.OnClickListener() {
+                        public void onClick(View v) {
+                            sheet.dismiss();
+                            if (host != null) {
+                                if (isVid) host.onPickCustomWallpaperVideo();
+                                else host.onPickCustomWallpaperImage();
+                            }
+                        }
+                    });
+                    LinearLayout.LayoutParams qblp = new LinearLayout.LayoutParams(-2, -2);
+                    qblp.leftMargin = sheet.px(10);
+                    capRow.addView(quickBtn, qblp);
+                }
+                FrameLayout.LayoutParams crlp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+                previewBox.addView(capRow, crlp);
+
+                View borderOverlay = new View(c);
+                borderOverlay.setBackground(HanModalSheet.roundBg(c, 0x00000000, 14, HanDesignTokens.hairline(light)));
+                previewBox.addView(borderOverlay, new FrameLayout.LayoutParams(-1, -1));
+
+                LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, sheet.px(156));
+                pblp.topMargin = sheet.px(10);
+                liveCard.addView(previewBox, pblp);
+
+                if (!mapBackdrop && (HanWallpaperView.MODE_VIDEO.equals(curWall) || curWall.startsWith("mirage:"))) {
+                    final String snapWall = curWall;
+                    final String snapVid = HanWallpaperView.loadVideoUri(c);
+                    new Thread(new Runnable() {
+                        public void run() {
+                            Bitmap bm = null;
+                            try {
+                                if (HanWallpaperView.MODE_VIDEO.equals(snapWall)) {
+                                    bm = HanWallpaperView.decodeVideoThumbnail(c, snapVid, 640, 360);
+                                } else if (snapWall.startsWith("mirage:")) {
+                                    if (Mirage.app == null) Mirage.init(c.getApplicationContext(), HanPrefs.open(c));
+                                    bm = Mirage.decode(snapWall.substring(7), 640, 360);
+                                }
+                            } catch (Throwable ignored) { }
+                            final Bitmap res = bm;
+                            previewIv.post(new Runnable() {
+                                public void run() {
+                                    if (res != null && !res.isRecycled() && sheet.isShowing()) {
+                                        previewIv.setImageBitmap(res);
+                                    }
+                                }
+                            });
+                        }
+                    }, "HanWallCurPrev").start();
+                }
+
                 LinearLayout row1 = new LinearLayout(c);
                 addIconChip(c, row1, HanDockIcons.IconKind.NAV, "全屏高德地图", mapBackdrop, light, sheet.px(46), 0, new View.OnClickListener() {
                     public void onClick(View v) {
@@ -428,7 +529,7 @@ public final class HanCardStudioSheet {
                         if (host != null) host.onApplyWallpaperMode(HanWallpaperView.MODE_LIVE_DAWN);
                     }
                 });
-                addChip(c, row2, "本地相册图片", false, light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
+                addChip(c, row2, "本地相册图片", !mapBackdrop && "mirage:own".equals(curWall), light, sheet.px(46), sheet.px(8), new View.OnClickListener() {
                     public void onClick(View v) {
                         sheet.dismiss();
                         if (host != null) host.onPickCustomWallpaperImage();
@@ -445,31 +546,94 @@ public final class HanCardStudioSheet {
                 liveCard.addView(row2, r2lp);
                 sheet.addSection(liveCard, 12);
 
-                // Section D: 9 Built-in HD Static Wallpapers
-                LinearLayout hdCard = sheet.sectionCard("内置 9 款高清静态壁纸（离线即用）");
+                // Section D: 9 Built-in HD Static Wallpapers with Visual Thumbnail Previews
+                LinearLayout hdCard = sheet.sectionCard("内置 9 款高清静态壁纸（离线预览 · 一键套用）");
                 int cols = 3;
+                final ImageView[] thumbViews = new ImageView[Mirage.WALLS.length];
                 for (int i = 0; i < Mirage.WALLS.length; i += cols) {
                     LinearLayout row = new LinearLayout(c);
                     for (int j = 0; j < cols; j++) {
-                        int idx = i + j;
+                        final int idx = i + j;
                         if (idx >= Mirage.WALLS.length) {
                             row.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
                             continue;
                         }
                         final String modeId = "mirage:" + Mirage.WALLS[idx];
-                        addChip(c, row, Mirage.WALL_NAMES[idx], !mapBackdrop && modeId.equals(curWall),
-                            light, sheet.px(44), j == 0 ? 0 : sheet.px(8), new View.OnClickListener() {
-                                public void onClick(View v) {
-                                    sheet.dismiss();
-                                    if (host != null) host.onApplyWallpaperMode(modeId);
-                                }
-                            });
+                        boolean sel = !mapBackdrop && modeId.equals(curWall);
+                        FrameLayout tile = new FrameLayout(c);
+                        tile.setBackground(HanModalSheet.roundBg(c,
+                            HanDesignTokens.surfaceControl(light), 12,
+                            sel ? HanDesignTokens.ACCENT_PRIMARY : HanDesignTokens.hairline(light)));
+                        HanWallpaperView.clipRounded(tile, sheet.px(12));
+
+                        ImageView iv = new ImageView(c);
+                        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        tile.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+                        thumbViews[idx] = iv;
+
+                        View tileScrim = new View(c);
+                        tileScrim.setBackground(new GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0x26000000, 0xC8040A18}));
+                        tile.addView(tileScrim, new FrameLayout.LayoutParams(-1, -1));
+
+                        TextView lbl = HanModalSheet.tv(c, Mirage.WALL_NAMES[idx], 12.5f, 0xFFFFFFFF, true);
+                        lbl.setPadding(sheet.px(10), sheet.px(6), sheet.px(10), sheet.px(7));
+                        tile.addView(lbl, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+                        if (sel) {
+                            TextView badge = HanModalSheet.tv(c, "使用中", 10.5f, 0xFFFFFFFF, true);
+                            badge.setPadding(sheet.px(7), sheet.px(2), sheet.px(7), sheet.px(2));
+                            badge.setBackground(HanModalSheet.roundBg(c, HanDesignTokens.ACCENT_PRIMARY, 8, 0));
+                            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+                            blp.topMargin = sheet.px(6);
+                            blp.rightMargin = sheet.px(6);
+                            tile.addView(badge, blp);
+                        }
+
+                        View frameStroke = new View(c);
+                        frameStroke.setBackground(HanModalSheet.roundBg(c, 0x00000000, 12,
+                            sel ? HanDesignTokens.ACCENT_PRIMARY : HanDesignTokens.hairline(light)));
+                        tile.addView(frameStroke, new FrameLayout.LayoutParams(-1, -1));
+
+                        tile.setOnClickListener(new View.OnClickListener() {
+                            public void onClick(View v) {
+                                sheet.dismiss();
+                                if (host != null) host.onApplyWallpaperMode(modeId);
+                            }
+                        });
+                        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, sheet.px(102), 1f);
+                        if (j > 0) tlp.leftMargin = sheet.px(8);
+                        row.addView(tile, tlp);
                     }
                     LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
                     hlp.topMargin = sheet.px(8);
                     hdCard.addView(row, hlp);
                 }
                 sheet.addSection(hdCard, 12);
+
+                // Decode 9 built-in thumbnails asynchronously on one worker thread (zero UI jank)
+                new Thread(new Runnable() {
+                    public void run() {
+                        if (Mirage.app == null) Mirage.init(c.getApplicationContext(), HanPrefs.open(c));
+                        for (int k = 0; k < Mirage.WALLS.length; k++) {
+                            if (!sheet.isShowing()) return;
+                            final int pos = k;
+                            final Bitmap bm = Mirage.decode(Mirage.WALLS[k], 320, 180);
+                            if (bm != null && !bm.isRecycled()) {
+                                final ImageView target = thumbViews[pos];
+                                if (target != null) {
+                                    target.post(new Runnable() {
+                                        public void run() {
+                                            if (sheet.isShowing() && !bm.isRecycled()) {
+                                                target.setImageBitmap(bm);
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }, "HanWallThumbs").start();
                 sheet.getScrollView().post(new Runnable() {
                     public void run() {
                         if (sheet.isShowing() && !sheet.isDismissing() && gen == scrollGen[0]) {
@@ -687,6 +851,17 @@ public final class HanCardStudioSheet {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, hPx, 1f);
         lp.leftMargin = leftMarginPx;
         row.addView(b, lp);
+    }
+
+    private static String formatVideoSourceCaption(String src) {
+        if (src == null || src.trim().length() == 0) return "尚未选择本地视频文件";
+        String s = src.trim();
+        if (s.startsWith("/")) {
+            String name = new File(s).getName();
+            return (name != null && name.length() > 0) ? name : s;
+        }
+        int slash = s.lastIndexOf('/');
+        return (slash >= 0 && slash + 1 < s.length()) ? s.substring(slash + 1) : s;
     }
 
     private static void toast(Context c, String msg) {
